@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import type { CashSession, CashTransfer, CashTransferType } from '../types';
-import { cashSessionService, cashTransferService } from '../services/secretariaService';
+import type { CashSession, CashTransfer, CashTransferType, CashMovement } from '../types';
+import { cashSessionService, cashTransferService, cashService } from '../services/secretariaService';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getCurrentUser, logAccess } from '../../../lib/storage';
 import jsPDF from 'jspdf';
@@ -20,6 +20,9 @@ export default function MovimentacoesFechamentosPage() {
   const [filterStart, setFilterStart] = useState<string>('');
   const [filterEnd, setFilterEnd] = useState<string>('');
   const [filterType, setFilterType] = useState<CashTransferType | ''>('');
+  const [selectedSession, setSelectedSession] = useState<CashSession | null>(null);
+  const [detailMovements, setDetailMovements] = useState<CashMovement[]>([]);
+  const [loadingDetail, setLoadingDetail] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -48,6 +51,26 @@ export default function MovimentacoesFechamentosPage() {
     logAccess(user?.id ?? 'secretaria', user?.name ?? 'Secretária', user?.role ?? 'secretaria', 'Visualização', 'Movimentações e Fechamentos');
     loadData();
   }, [filterStart, filterEnd, filterType]);
+
+  const openSessionDetail = async (s: CashSession) => {
+    setSelectedSession(s);
+    setLoadingDetail(true);
+    try {
+      const movs = await cashService.listMovements({ sessionId: s.id });
+      setDetailMovements(movs);
+    } catch (e) {
+      console.error('[Detalhe fechamento]', e);
+      setDetailMovements([]);
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const transfersForSelectedSession = selectedSession
+    ? transfers.filter(
+        (t) => t.sourceSessionId === selectedSession.id || t.targetSessionId === selectedSession.id
+      )
+    : [];
 
   const exportCSV = () => {
     const rows: string[][] = [
@@ -198,7 +221,8 @@ export default function MovimentacoesFechamentosPage() {
                     {closedSessions.map((s) => (
                       <tr
                         key={s.id}
-                        className={`border-t ${isDark ? 'border-gray-700 hover:bg-gray-700/30' : 'border-gray-100 hover:bg-gray-50'}`}
+                        onClick={() => openSessionDetail(s)}
+                        className={`border-t cursor-pointer ${isDark ? 'border-gray-700 hover:bg-gray-700/30' : 'border-gray-100 hover:bg-gray-50'}`}
                       >
                         <td className={`px-4 py-2 text-sm ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
                           {new Date(s.openedAt).toLocaleString('pt-BR')}
@@ -225,6 +249,173 @@ export default function MovimentacoesFechamentosPage() {
               )}
             </div>
           </div>
+
+          {/* Detalhe do fechamento (ao clicar na linha) */}
+          {selectedSession && (
+            <div className={`rounded-xl border mb-6 ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200 shadow-sm'}`}>
+              <div className={`px-4 py-3 border-b flex items-center justify-between ${isDark ? 'border-gray-700' : 'border-gray-200'}`}>
+                <h2 className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>
+                  Detalhe do fechamento — Caixa {new Date(selectedSession.openedAt).toLocaleDateString('pt-BR')} {selectedSession.closedAt ? `(fechado em ${new Date(selectedSession.closedAt).toLocaleString('pt-BR')})` : ''}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedSession(null); setDetailMovements([]); }}
+                  className={`px-3 py-1.5 rounded text-sm ${isDark ? 'bg-gray-600 text-white hover:bg-gray-500' : 'bg-gray-200 text-gray-800 hover:bg-gray-300'}`}
+                >
+                  Fechar
+                </button>
+              </div>
+              <div className="p-4 space-y-6">
+                {loadingDetail ? (
+                  <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>Carregando detalhes...</p>
+                ) : (
+                  <>
+                    {/* Resumo */}
+                    <div className={`grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-lg ${isDark ? 'bg-gray-700/50' : 'bg-gray-50'}`}>
+                      <div>
+                        <span className={`text-xs font-medium uppercase ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Saldo abertura</span>
+                        <p className={`font-semibold ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>R$ {selectedSession.openingBalance.toFixed(2)}</p>
+                      </div>
+                      <div>
+                        <span className={`text-xs font-medium uppercase ${isDark ? 'text-green-400/80' : 'text-green-600'}`}>Entradas</span>
+                        <p className={`font-semibold ${isDark ? 'text-green-400' : 'text-green-600'}`}>R$ {selectedSession.totalEntries.toFixed(2)}</p>
+                      </div>
+                      <div>
+                        <span className={`text-xs font-medium uppercase ${isDark ? 'text-red-400/80' : 'text-red-600'}`}>Saídas</span>
+                        <p className={`font-semibold ${isDark ? 'text-red-400' : 'text-red-600'}`}>R$ {selectedSession.totalExits.toFixed(2)}</p>
+                      </div>
+                      <div>
+                        <span className={`text-xs font-medium uppercase ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Saldo final</span>
+                        <p className={`font-semibold ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>R$ {(selectedSession.closingBalance ?? 0).toFixed(2)}</p>
+                      </div>
+                    </div>
+
+                    {/* Entradas */}
+                    <div>
+                      <h3 className={`text-sm font-semibold mb-2 ${isDark ? 'text-green-400' : 'text-green-700'}`}>Entradas ({detailMovements.filter((m) => m.type === 'entrada').length})</h3>
+                      <div className="overflow-x-auto rounded-lg border border-gray-200 max-h-48 overflow-y-auto">
+                        <table className="w-full text-left text-sm">
+                          <thead>
+                            <tr className={isDark ? 'bg-gray-700/50 text-gray-300' : 'bg-gray-100 text-gray-700'}>
+                              <th className="px-3 py-2">Data</th>
+                              <th className="px-3 py-2">Descrição</th>
+                              <th className="px-3 py-2">Categoria</th>
+                              <th className="px-3 py-2">Forma pag.</th>
+                              <th className="px-3 py-2 text-right">Valor</th>
+                              <th className="px-3 py-2">Responsável</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {detailMovements
+                              .filter((m) => m.type === 'entrada')
+                              .sort((a, b) => b.date - a.date)
+                              .map((m) => (
+                                <tr key={m.id} className={`border-t ${isDark ? 'border-gray-700' : 'border-gray-100'}`}>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{new Date(m.date).toLocaleString('pt-BR')}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{m.description}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.category}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.paymentMethod}</td>
+                                  <td className={`px-3 py-2 text-right font-medium ${isDark ? 'text-green-400' : 'text-green-600'}`}>R$ {m.amount.toFixed(2)}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.userName}</td>
+                                </tr>
+                              ))}
+                            {detailMovements.filter((m) => m.type === 'entrada').length === 0 && (
+                              <tr>
+                                <td colSpan={6} className={`px-3 py-4 text-center ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>Nenhuma entrada neste fechamento.</td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Saídas */}
+                    <div>
+                      <h3 className={`text-sm font-semibold mb-2 ${isDark ? 'text-red-400' : 'text-red-700'}`}>Saídas ({detailMovements.filter((m) => m.type === 'saida').length})</h3>
+                      <div className="overflow-x-auto rounded-lg border border-gray-200 max-h-48 overflow-y-auto">
+                        <table className="w-full text-left text-sm">
+                          <thead>
+                            <tr className={isDark ? 'bg-gray-700/50 text-gray-300' : 'bg-gray-100 text-gray-700'}>
+                              <th className="px-3 py-2">Data</th>
+                              <th className="px-3 py-2">Descrição</th>
+                              <th className="px-3 py-2">Categoria</th>
+                              <th className="px-3 py-2">Forma pag.</th>
+                              <th className="px-3 py-2 text-right">Valor</th>
+                              <th className="px-3 py-2">Responsável</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {detailMovements
+                              .filter((m) => m.type === 'saida')
+                              .sort((a, b) => b.date - a.date)
+                              .map((m) => (
+                                <tr key={m.id} className={`border-t ${isDark ? 'border-gray-700' : 'border-gray-100'}`}>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{new Date(m.date).toLocaleString('pt-BR')}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{m.description}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.category}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.paymentMethod}</td>
+                                  <td className={`px-3 py-2 text-right font-medium ${isDark ? 'text-red-400' : 'text-red-600'}`}>R$ {m.amount.toFixed(2)}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.userName}</td>
+                                </tr>
+                              ))}
+                            {detailMovements.filter((m) => m.type === 'saida').length === 0 && (
+                              <tr>
+                                <td colSpan={6} className={`px-3 py-4 text-center ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>Nenhuma saída neste fechamento.</td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Transferências deste caixa */}
+                    <div>
+                      <h3 className={`text-sm font-semibold mb-2 ${isDark ? 'text-white' : 'text-gray-800'}`}>Transferências deste caixa ({transfersForSelectedSession.length})</h3>
+                      <div className="overflow-x-auto rounded-lg border border-gray-200 max-h-48 overflow-y-auto">
+                        <table className="w-full text-left text-sm">
+                          <thead>
+                            <tr className={isDark ? 'bg-gray-700/50 text-gray-300' : 'bg-gray-100 text-gray-700'}>
+                              <th className="px-3 py-2">Data</th>
+                              <th className="px-3 py-2">Tipo</th>
+                              <th className="px-3 py-2 text-right">Valor</th>
+                              <th className="px-3 py-2">Origem</th>
+                              <th className="px-3 py-2">Destino</th>
+                              <th className="px-3 py-2">Responsável</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {transfersForSelectedSession.map((t) => (
+                              <tr key={t.id} className={`border-t ${isDark ? 'border-gray-700' : 'border-gray-100'}`}>
+                                <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{new Date(t.createdAt).toLocaleString('pt-BR')}</td>
+                                <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{transferTypeLabel[t.transferType]}</td>
+                                <td className={`px-3 py-2 text-right font-medium ${isDark ? 'text-green-400' : 'text-green-600'}`}>R$ {t.amount.toFixed(2)}</td>
+                                <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                                  {t.transferType === 'caixa_to_cofre' && (t.sourceSession ? `Caixa ${new Date(t.sourceSession.openedAt).toLocaleDateString('pt-BR')}` : 'Caixa')}
+                                  {t.transferType === 'cofre_to_caixa' && 'Cofre'}
+                                  {t.transferType === 'caixa_to_caixa' && (t.sourceSession ? `Caixa ${new Date(t.sourceSession.openedAt).toLocaleDateString('pt-BR')}` : '—')}
+                                </td>
+                                <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                                  {t.transferType === 'caixa_to_cofre' && 'Cofre'}
+                                  {t.transferType === 'cofre_to_caixa' && (t.targetSession ? `Caixa ${new Date(t.targetSession.openedAt).toLocaleDateString('pt-BR')}` : 'Caixa')}
+                                  {t.transferType === 'caixa_to_caixa' && (t.targetSession ? `Caixa ${new Date(t.targetSession.openedAt).toLocaleDateString('pt-BR')}` : '—')}
+                                </td>
+                                <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{t.createdBy}</td>
+                              </tr>
+                            ))}
+                            {transfersForSelectedSession.length === 0 && (
+                              <tr>
+                                <td colSpan={6} className={`px-3 py-4 text-center ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>Nenhuma transferência envolvendo este caixa.</td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Transferências */}
           <div className={`rounded-xl border ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200 shadow-sm'}`}>
