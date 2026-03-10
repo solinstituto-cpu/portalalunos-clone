@@ -107,27 +107,39 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function listCashMovements(filters?: CashFilters & { sessionId?: string }): Promise<CashMovement[]> {
   if (filters?.sessionId) {
-    // Buscar sessão para saber quando foi aberta
     const session = await getSessionById(filters.sessionId);
-    const sessionOpenedAt = session?.openedAt ?? 0;
-    
+    if (!session) return [];
+
+    // Sessão já fechada: retornar SOMENTE as movimentações vinculadas a este fechamento (sem órfãs)
+    if (session.closedAt != null) {
+      let q = supabase.from('secretaria_cash_movements').select('*').eq('session_id', filters.sessionId);
+      if (filters.startDate != null) q = q.gte('date', filters.startDate);
+      if (filters.endDate != null) q = q.lte('date', (filters.endDate ?? 0) + ONE_DAY_MS - 1);
+      if (filters.type && filters.type !== 'todos') q = q.eq('type', filters.type);
+      if (filters.category) q = q.eq('category', filters.category);
+      q = q.order('date', { ascending: false });
+      const { data, error } = await q;
+      if (error) return [];
+      return ((data ?? []) as Record<string, unknown>[]).map(mapRowToCashMovement).sort((a, b) => b.date - a.date);
+    }
+
+    // Sessão aberta: buscar movimentações da sessão + órfãs (criadas após abertura) e vincular órfãs
+    const sessionOpenedAt = session.openedAt ?? 0;
     let qSession = supabase.from('secretaria_cash_movements').select('*').eq('session_id', filters.sessionId);
     if (filters.startDate != null) qSession = qSession.gte('date', filters.startDate);
-    if (filters.endDate != null) qSession = qSession.lte('date', filters.endDate + ONE_DAY_MS - 1);
+    if (filters.endDate != null) qSession = qSession.lte('date', (filters.endDate ?? 0) + ONE_DAY_MS - 1);
     if (filters.type && filters.type !== 'todos') qSession = qSession.eq('type', filters.type);
     if (filters.category) qSession = qSession.eq('category', filters.category);
 
-    // Só buscar órfãs criadas APÓS a abertura da sessão
     let qOrphan = supabase.from('secretaria_cash_movements').select('*').is('session_id', null).gte('created_at', sessionOpenedAt);
     if (filters.startDate != null) qOrphan = qOrphan.gte('date', filters.startDate);
-    if (filters.endDate != null) qOrphan = qOrphan.lte('date', filters.endDate + ONE_DAY_MS - 1);
+    if (filters.endDate != null) qOrphan = qOrphan.lte('date', (filters.endDate ?? 0) + ONE_DAY_MS - 1);
     if (filters.type && filters.type !== 'todos') qOrphan = qOrphan.eq('type', filters.type);
     if (filters.category) qOrphan = qOrphan.eq('category', filters.category);
 
     const [r1, r2] = await Promise.all([qSession, qOrphan]);
     const rows = [...((r1.data ?? []) as Record<string, unknown>[]), ...((r2.data ?? []) as Record<string, unknown>[])];
 
-    // Vincular órfãs à sessão atual (apenas as criadas após abertura)
     const orphanIds = ((r2.data ?? []) as Record<string, unknown>[]).map(r => r.id as string).filter(Boolean);
     if (orphanIds.length > 0) {
       await supabase.from('secretaria_cash_movements').update({ session_id: filters.sessionId }).in('id', orphanIds);

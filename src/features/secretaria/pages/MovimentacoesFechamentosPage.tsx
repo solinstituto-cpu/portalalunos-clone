@@ -201,6 +201,7 @@ export default function MovimentacoesFechamentosPage() {
           <div className={`rounded-xl border mb-6 ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200 shadow-sm'}`}>
             <div className={`px-4 py-3 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}>
               <h2 className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>Fechamentos</h2>
+              <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Clique em uma linha para ver todas as entradas e saídas daquele fechamento.</p>
             </div>
             <div className="overflow-x-auto">
               {closedSessions.length === 0 ? (
@@ -292,7 +293,9 @@ export default function MovimentacoesFechamentosPage() {
 
                     {/* Entradas */}
                     <div>
-                      <h3 className={`text-sm font-semibold mb-2 ${isDark ? 'text-green-400' : 'text-green-700'}`}>Entradas ({detailMovements.filter((m) => m.type === 'entrada').length})</h3>
+                      <h3 className={`text-sm font-semibold mb-2 ${isDark ? 'text-green-400' : 'text-green-700'}`}>
+                        Entradas ({detailMovements.filter((m) => m.type === 'entrada').length}) — total listado: R$ {detailMovements.filter((m) => m.type === 'entrada').reduce((s, m) => s + m.amount, 0).toFixed(2)}
+                      </h3>
                       <div className="overflow-x-auto rounded-lg border border-gray-200 max-h-48 overflow-y-auto">
                         <table className="w-full text-left text-sm">
                           <thead>
@@ -331,7 +334,9 @@ export default function MovimentacoesFechamentosPage() {
 
                     {/* Saídas */}
                     <div>
-                      <h3 className={`text-sm font-semibold mb-2 ${isDark ? 'text-red-400' : 'text-red-700'}`}>Saídas ({detailMovements.filter((m) => m.type === 'saida').length})</h3>
+                      <h3 className={`text-sm font-semibold mb-2 ${isDark ? 'text-red-400' : 'text-red-700'}`}>
+                        Saídas ({detailMovements.filter((m) => m.type === 'saida').length}) — total listado: R$ {detailMovements.filter((m) => m.type === 'saida').reduce((s, m) => s + m.amount, 0).toFixed(2)}
+                      </h3>
                       <div className="overflow-x-auto rounded-lg border border-gray-200 max-h-48 overflow-y-auto">
                         <table className="w-full text-left text-sm">
                           <thead>
