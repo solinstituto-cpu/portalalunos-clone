@@ -1,0 +1,261 @@
+import { useState, useEffect } from 'react';
+import type { ReactNode } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+// import { initializeSampleData } from './lib/storage'; // 🛑 DESATIVADO
+import { StudentPreviewProvider } from './contexts/StudentPreviewContext';
+import { useStudentPreviewStore } from './stores/studentPreviewStore';
+import { ThemeProvider } from './contexts/ThemeContext';
+import StudentPreviewBanner from './components/StudentPreviewBanner';
+import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
+import SistemaVendasPage from './pages/SistemaVendasPage';
+import PortfolioDeni from './pages/PortfolioDeni';
+import Financeiro from './pages/Financeiro';
+import Materiais from './pages/Materiais';
+import Provas from './pages/Provas';
+import StaffLayout from './staff/StaffLayout';
+import StaffHome from './staff/StaffHome';
+import Usuarios from './staff/Usuarios';
+import Alunos from './staff/Alunos';
+import ImportarAlunos from './staff/ImportarAlunos';
+import Cursos from './staff/Cursos';
+import Disciplinas from './staff/Disciplinas';
+import Professores from './staff/Professores';
+import Turmas from './staff/Turmas';
+import Salas from './staff/Salas';
+import Agenda from './staff/Agenda';
+import FeriasFeriados from './staff/FeriasFeriados';
+import MateriaisGestao from './staff/Materiais';
+import ProvasGestao from './staff/Provas';
+import ExerciciosGestao from './staff/Exercicios';
+import NotasPraticas from './staff/NotasPraticas';
+import Relatorios from './staff/Relatorios';
+import FrequenciaGestao from './staff/Frequencia';
+import Notificadores from './staff/Notificadores';
+import Recados from './staff/Recados';
+import Ajuda from './staff/Ajuda';
+import StudentSimulatedLayout from './student-simulated/StudentSimulatedLayout';
+import StudentSimulatedHome from './student-simulated/StudentSimulatedHome';
+import StudentSimulatedMaterials from './student-simulated/StudentSimulatedMaterials';
+import StudentSimulatedAgenda from './student-simulated/StudentSimulatedAgenda';
+// Portal do Aluno Real
+import StudentLayout from './student/StudentLayout';
+import StudentHome from './student/StudentHome';
+import StudentMaterials from './student/StudentMaterials';
+import StudentAgenda from './student/StudentAgenda';
+import StudentFrequencia from './student/StudentFrequencia';
+import StudentProvas from './student/StudentProvas';
+import StudentExercicios from './student/StudentExercicios';
+import StudentNotas from './student/StudentNotas';
+import StudentPerfil from './student/StudentPerfil';
+import StudentParcelas from './student/StudentParcelas';
+import StudentRecados from './student/StudentRecados';
+import StudentDocumentos from './student/StudentDocumentos';
+import { TeacherLayout, TeacherHome, TeacherAgenda, TeacherAttendance, TeacherMaterials, TeacherRecados, TeacherNotasPraticas } from './teacher';
+import TeacherPerfil from './teacher/TeacherPerfil';
+// Secretaria imports
+import SecretariaLayout from './features/secretaria/SecretariaLayout';
+// Planejamento imports
+import PlanejamentoPage from './features/planejamento/pages/PlanejamentoPage';
+import TeacherPlanningPage from './features/planejamento/pages/TeacherPlanningPage';
+import LessonDetailsPage from './features/planejamento/pages/LessonDetailsPage';
+import PlanejamentoFinanceiroPage from './features/planejamento/pages/PlanejamentoFinanceiroPage';
+import SecretariaDashboard from './features/secretaria/pages/Dashboard';
+import CashboxPage from './features/secretaria/pages/CashboxPage';
+import CaixaCofrePage from './features/secretaria/pages/CaixaCofrePage';
+import MovimentacoesFechamentosPage from './features/secretaria/pages/MovimentacoesFechamentosPage';
+import VendasPage from './features/secretaria/pages/VendasPage';
+import EstoquePage from './features/secretaria/pages/EstoquePage';
+import AppointmentsPage from './features/secretaria/pages/AppointmentsPage';
+import PatientsPage from './features/secretaria/pages/PatientsPage';
+import ProfessionalsPage from './features/secretaria/pages/ProfessionalsPage';
+import ConfigurationsPage from './features/secretaria/pages/ConfigurationsPage';
+// Módulo de Documentos
+import { DocumentosPage, ConfigEscolaPage, DadosAlunoPage, ContratoModelosPage } from './features/documentos/pages';
+import FinanceiroAlunosPage from './features/financeiro-alunos/FinanceiroAlunosPage';
+import FinancePortalWrapper from './features/financeiro-alunos/FinancePortalWrapper';
+import { currentUserHasPermission } from './lib/storage';
+import './App.css';
+
+// Mapeamento de roles (inglês -> português e vice-versa)
+const roleAliases: Record<string, string[]> = {
+  'aluno': ['aluno', 'student', 'Student'],
+  'professor': ['professor', 'teacher', 'Teacher'],
+  'admin': ['admin', 'Admin', 'administrator'],
+  'funcionario': ['funcionario', 'employee', 'staff'],
+  'coordenador': ['coordenador', 'coordinator'],
+  'secretaria': ['secretaria', 'secretary'],
+};
+
+// Verifica se um role corresponde a um dos roles permitidos
+function roleMatches(userRole: string, allowedRoles: string[]): boolean {
+  const normalizedUserRole = userRole.toLowerCase();
+  
+  for (const allowed of allowedRoles) {
+    // Verifica diretamente
+    if (normalizedUserRole === allowed.toLowerCase()) return true;
+    
+    // Verifica aliases
+    const aliases = roleAliases[allowed.toLowerCase()];
+    if (aliases && aliases.some(alias => alias.toLowerCase() === normalizedUserRole)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function PrivateRoute({ children, allowed }: { children: ReactNode, allowed: string[] }) {
+  const role = localStorage.getItem('role');
+  if (!role) return <Navigate to="/login" replace />;
+  if (!roleMatches(role, allowed)) return <Navigate to="/dashboard" replace />;
+  return children;
+}
+
+/** Permite acesso ao portal do aluno quando role é 'aluno' OU quando o staff está em "Visualizar como Aluno". */
+function StudentPortalRoute({ children }: { children: ReactNode }) {
+  const role = localStorage.getItem('role');
+  const isPreviewActive = useStudentPreviewStore((s) => s.isActive);
+  if (!role) return <Navigate to="/login" replace />;
+  if (roleMatches(role, ['aluno'])) return <>{children}</>;
+  if (isPreviewActive) return <>{children}</>;
+  return <Navigate to="/dashboard" replace />;
+}
+
+/** Rota que exige permissão config_escola (Configurações da Escola). Quem não tiver volta para Documentos. */
+function ConfigEscolaRoute({ children }: { children: ReactNode }) {
+  if (!currentUserHasPermission('config_escola')) return <Navigate to="/gestao/documentos" replace />;
+  return <>{children}</>;
+}
+
+function Layout({ children }: { children: ReactNode }) {
+  return (
+    <ThemeProvider>
+      <StudentPreviewProvider>
+        <div className="fixed inset-0 w-full h-full min-h-screen min-w-screen bg-gradient-to-br from-blue-100 via-white to-pink-100 flex flex-col">
+          <StudentPreviewBanner />
+          <div className="flex-1 flex flex-col w-full h-full">{children}</div>
+        </div>
+      </StudentPreviewProvider>
+    </ThemeProvider>
+  );
+}
+
+function App() {
+  const [role, setRole] = useState(localStorage.getItem('role'));
+
+  // Initialize sample data on first load
+  useEffect(() => {
+    // initializeSampleData(); // 🛑 DESATIVADO - Não criar mais dados automáticos
+    console.log('🛑 Dados automáticos DESATIVADOS - Sistema limpo');
+  }, []);
+
+  function handleLogin(newRole: string) {
+    localStorage.setItem('role', newRole);
+    setRole(newRole);
+  }
+
+  return (
+    <BrowserRouter basename={(import.meta.env.VITE_BASE_PATH || '/portalsolalunos/').replace(/\/$/, '') || '/'}>
+      <Routes>
+        <Route path="/sistemadrm" element={<SistemaVendasPage />} />
+        <Route path="/portfolio" element={<PortfolioDeni />} />
+        <Route path="*" element={
+      <Layout>
+        <Routes>
+          <Route path="/" element={<Navigate to={role ? "/dashboard" : "/login"} replace />} />
+          <Route path="/login" element={<Login onLogin={handleLogin} role={role} />} />
+          <Route path="/dashboard" element={role ? <Dashboard role={role} /> : <Navigate to="/login" replace />} />
+          {/* Portal Pagamentos: aluno vê Minhas Parcelas; staff vê layout com menu lateral */}
+          <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador']}><FinancePortalWrapper /></PrivateRoute>}>
+            <Route index element={<Navigate to="alunos" replace />} />
+            <Route path="alunos" element={<FinanceiroAlunosPage />} />
+          </Route>
+          
+          {/* Rotas específicas primeiro */}
+          <Route path="/aluno-simulado" element={<PrivateRoute allowed={['admin', 'funcionario']}><StudentSimulatedLayout /></PrivateRoute>}>
+            <Route index element={<StudentSimulatedHome />} />
+            <Route path="materiais" element={<StudentSimulatedMaterials />} />
+            <Route path="agenda" element={<StudentSimulatedAgenda />} />
+            <Route path="provas" element={<div className="p-8 text-center text-gray-500">Provas do aluno em desenvolvimento</div>} />
+            <Route path="notas" element={<div className="p-8 text-center text-gray-500">Notas do aluno em desenvolvimento</div>} />
+          </Route>
+
+          {/* Portal do Aluno Real (acessível também em modo "Visualizar como Aluno") */}
+          <Route path="/aluno" element={<StudentPortalRoute><StudentLayout /></StudentPortalRoute>}>
+            <Route index element={<StudentHome />} />
+            <Route path="materiais" element={<StudentMaterials />} />
+            <Route path="agenda" element={<StudentAgenda />} />
+            <Route path="frequencia" element={<StudentFrequencia />} />
+            <Route path="parcelas" element={<StudentParcelas />} />
+            <Route path="provas" element={<StudentProvas />} />
+            <Route path="exercicios" element={<StudentExercicios />} />
+            <Route path="notas" element={<StudentNotas />} />
+            <Route path="recados" element={<StudentRecados />} />
+            <Route path="documentos" element={<StudentDocumentos />} />
+            <Route path="perfil" element={<StudentPerfil />} />
+          </Route>
+          
+          {/* Rotas genéricas depois */}
+          <Route path="/materiais" element={<PrivateRoute allowed={['admin','professor','aluno']}><Materiais /></PrivateRoute>} />
+          <Route path="/provas" element={<PrivateRoute allowed={['admin','professor','aluno']}><Provas /></PrivateRoute>} />
+          <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador']}><StaffLayout /></PrivateRoute>}>
+            <Route index element={<StaffHome />} />
+            <Route path="usuarios" element={<Usuarios />} />
+            <Route path="alunos" element={<Alunos />} />
+            <Route path="importar-alunos" element={<ImportarAlunos />} />
+            <Route path="cursos" element={<Cursos />} />
+            <Route path="disciplinas" element={<Disciplinas />} />
+            <Route path="professores" element={<Professores />} />
+            <Route path="turmas" element={<Turmas />} />
+            <Route path="salas" element={<Salas />} />
+            <Route path="agenda" element={<Agenda />} />
+            <Route path="frequencia" element={<FrequenciaGestao />} />
+            <Route path="planejamento" element={<PlanejamentoPage />} />
+            <Route path="planejamento/:id" element={<LessonDetailsPage />} />
+            <Route path="planejamento-financeiro" element={<PlanejamentoFinanceiroPage />} />
+            <Route path="ferias-feriados" element={<FeriasFeriados />} />
+            <Route path="materiais" element={<MateriaisGestao />} />
+            <Route path="provas" element={<ProvasGestao />} />
+            <Route path="exercicios" element={<ExerciciosGestao />} />
+            <Route path="notas-praticas" element={<NotasPraticas />} />
+            <Route path="relatorios" element={<Relatorios />} />
+            <Route path="notificadores" element={<Notificadores />} />
+            <Route path="recados" element={<Recados />} />
+            <Route path="ajuda" element={<Ajuda />} />
+            <Route path="documentos" element={<DocumentosPage />} />
+            <Route path="documentos/contrato-modelos" element={<ContratoModelosPage />} />
+            <Route path="documentos/config-escola" element={<ConfigEscolaRoute><ConfigEscolaPage /></ConfigEscolaRoute>} />
+            <Route path="documentos/dados-alunos" element={<DadosAlunoPage />} />
+          </Route>
+          <Route path="/prof" element={<PrivateRoute allowed={['professor']}><TeacherLayout /></PrivateRoute>}>
+            <Route index element={<TeacherHome />} />
+            <Route path="agenda" element={<TeacherAgenda />} />
+            <Route path="frequencia" element={<TeacherAttendance />} />
+            <Route path="planejamento" element={<TeacherPlanningPage />} />
+            <Route path="notas-praticas" element={<TeacherNotasPraticas />} />
+            <Route path="materiais" element={<TeacherMaterials />} />
+            <Route path="recados" element={<TeacherRecados />} />
+            <Route path="perfil" element={<TeacherPerfil />} />
+          </Route>
+          <Route path="/secretaria" element={<PrivateRoute allowed={['admin', 'secretaria']}><SecretariaLayout /></PrivateRoute>}>
+            <Route index element={<SecretariaDashboard />} />
+            <Route path="caixa" element={<CashboxPage />} />
+            <Route path="caixa-cofre" element={<CaixaCofrePage />} />
+            <Route path="movimentacoes-fechamentos" element={<MovimentacoesFechamentosPage />} />
+            <Route path="vendas" element={<VendasPage />} />
+            <Route path="estoque" element={<EstoquePage />} />
+            <Route path="consultas" element={<AppointmentsPage />} />
+            <Route path="pacientes" element={<PatientsPage />} />
+            <Route path="profissionais" element={<ProfessionalsPage />} />
+            <Route path="configuracoes" element={<ConfigurationsPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to={role ? "/dashboard" : "/login"} replace />} />
+        </Routes>
+      </Layout>
+        } />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+export default App;

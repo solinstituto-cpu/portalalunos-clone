@@ -1,0 +1,542 @@
+import { useState, useRef } from 'react';
+import type { EventItem } from '../lib/storage';
+
+export type CalendarEvent = EventItem & {
+  teacherName?: string;
+  disciplinaName?: string;
+  courseName?: string;
+  turmaName?: string;
+  turmaId?: string;
+  meetLink?: string;
+  recordingLink?: string;
+  /** Cor do curso (hex) para o card na agenda */
+  courseColor?: string | null;
+};
+
+function startOfWeek(d: Date) {
+  const x = new Date(d);
+  const day = x.getDay();
+  const diff = (day === 0 ? -6 : 1 - day);
+  x.setDate(x.getDate() + diff);
+  x.setHours(0,0,0,0);
+  return x;
+}
+
+function addDays(d: Date, n: number) {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+}
+
+function startOfMonth(d: Date) {
+  const x = new Date(d);
+  x.setDate(1);
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+
+function addMonths(d: Date, n: number) {
+  const x = new Date(d);
+  x.setMonth(x.getMonth() + n);
+  return x;
+}
+
+/** Seg = 0, Dom = 6 (para grade mensal alinhada à semana) */
+function getDayMondayFirst(d: Date) {
+  const day = d.getDay();
+  return day === 0 ? 6 : day - 1;
+}
+
+function formatTime(date: Date) {
+  return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+const typeColors: Record<string, string> = {
+  online: 'bg-blue-500',
+  presencial: 'bg-green-500',
+  hibrido: 'bg-purple-500'
+};
+
+const typeLabels: Record<string, string> = {
+  online: 'Online',
+  presencial: 'Presencial',
+  hibrido: 'Híbrido'
+};
+
+function eventDetails(event: CalendarEvent, getEventStudentNames?: (event: CalendarEvent) => string[]) {
+  const parts = [];
+  if (event.teacherName) parts.push(`Professor: ${event.teacherName}`);
+  if (event.disciplinaName) parts.push(`Disciplina: ${event.disciplinaName}`);
+  if (event.courseName) parts.push(`Curso: ${event.courseName}`);
+  if (event.turmaName) parts.push(`Turma: ${event.turmaName}`);
+  if (event.meetLink) parts.push('Link: ' + event.meetLink);
+  const names = getEventStudentNames?.(event);
+  if (names?.length) parts.push('Alunos:\n' + names.join('\n'));
+  return parts.join('\n');
+}
+
+/** Cor de fundo do card: prioridade cor do curso > tipo (hibrido/presencial/online) */
+function eventCardStyle(event: CalendarEvent): { className: string; style?: React.CSSProperties } {
+  if (event.courseColor && /^#[0-9A-Fa-f]{6}$/.test(event.courseColor)) {
+    return { className: '', style: { backgroundColor: event.courseColor } };
+  }
+  return { className: typeColors[event.type] || 'bg-purple-500', style: undefined };
+}
+
+export default function WeekCalendar({
+  events,
+  weekStart,
+  onPrev,
+  onNext,
+  onAdd,
+  onEdit,
+  onDelete,
+  onFrequencia,
+  getEventStudentNames,
+  onEventDrop,
+  compact = false,
+  startHour = 7,
+  endHour = 22,
+}: {
+  events: CalendarEvent[];
+  weekStart?: Date;
+  onPrev: () => void;
+  onNext: () => void;
+  onAdd: (day: Date) => void;
+  onEdit?: (event: CalendarEvent) => void;
+  onDelete?: (id: string) => void;
+  /** Abrir lista de alunos e frequência desta aula (só aparece se informado) */
+  onFrequencia?: (event: CalendarEvent) => void;
+  /** Retorna os nomes dos alunos da turma do evento para exibir no tooltip ao passar o mouse */
+  getEventStudentNames?: (event: CalendarEvent) => string[];
+  /** Chamado ao soltar um evento em outro dia (arrastar e soltar); altera a data do evento */
+  onEventDrop?: (eventId: string, targetDay: Date) => void;
+  compact?: boolean;
+  /** Hora inicial do calendário (0-24). Default 7. */
+  startHour?: number;
+  /** Hora final do calendário (inclusiva). Default 22 (exibe até 22h). */
+  endHour?: number;
+}) {
+  const isDraggingRef = useRef(false);
+  const [viewMode, setViewMode] = useState<'week' | 'list' | 'month'>('week');
+  const [monthStart, setMonthStart] = useState<Date>(() => startOfMonth(weekStart || new Date()));
+  const base = weekStart ? startOfWeek(weekStart) : startOfWeek(new Date());
+  const days = Array.from({ length: 7 }, (_, i) => addDays(base, i));
+  const length = Math.max(1, (endHour - startHour + 1) || 14);
+  const hours = Array.from({ length }, (_, i) => (startHour + i).toString().padStart(2, '0') + ':00');
+  const today = new Date();
+  today.setHours(0,0,0,0);
+
+  // Grade do mês: 6 semanas x 7 dias (seg–dom)
+  const monthGridDays = (() => {
+    const first = startOfMonth(monthStart);
+    const skip = getDayMondayFirst(first);
+    const start = addDays(first, -skip);
+    return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  })();
+
+  function getEventsForDay(day: Date) {
+    return events.filter(e => {
+      const start = new Date(e.start);
+      const end = new Date(e.end);
+      const dayStart = new Date(day);
+      dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(day);
+      dayEnd.setHours(23, 59, 59, 999);
+      return start <= dayEnd && end >= dayStart;
+    }).sort((a,b) => a.start - b.start);
+  }
+
+  function getWeekEvents() {
+    const weekEnd = addDays(base, 7);
+    return events.filter(e => {
+      const start = new Date(e.start);
+      return start >= base && start < weekEnd;
+    }).sort((a,b) => a.start - b.start);
+  }
+
+  function isToday(d: Date) {
+    return d.toDateString() === today.toDateString();
+  }
+
+  // View: Lista compacta
+  if (viewMode === 'list') {
+    const weekEvents = getWeekEvents();
+    return (
+      <div className="bg-white rounded-lg shadow border border-gray-200 overflow-hidden">
+        {/* Header compacto */}
+        <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-b">
+          <button onClick={onPrev} className="p-1.5 hover:bg-gray-200 rounded text-gray-600 text-sm">
+            ← Anterior
+          </button>
+          <div className="flex items-center gap-3">
+            <span className="font-medium text-gray-800 text-sm">
+              {days[0].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })} - {days[6].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}
+            </span>
+            <div className="flex bg-gray-200 rounded p-0.5">
+              <button onClick={() => setViewMode('week')} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Semana</button>
+              <button onClick={() => { setViewMode('month'); setMonthStart(startOfMonth(base)); }} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Mês</button>
+              <button className="px-2 py-1 text-xs rounded bg-white text-gray-800 shadow-sm">Lista</button>
+            </div>
+          </div>
+          <button onClick={onNext} className="p-1.5 hover:bg-gray-200 rounded text-gray-600 text-sm">
+            Próxima →
+          </button>
+        </div>
+
+        {/* Lista de eventos */}
+        <div className="max-h-[400px] overflow-y-auto">
+          {weekEvents.length === 0 ? (
+            <div className="p-8 text-center text-gray-500">
+              Nenhum evento nesta semana
+            </div>
+          ) : (
+            <div className="divide-y divide-gray-100">
+              {weekEvents.map(event => {
+                const start = new Date(event.start);
+                const end = new Date(event.end);
+                const hasLink = event.meetLink?.trim();
+                return (
+                  <div 
+                    key={event.id} 
+                    className="flex items-center gap-3 px-4 py-4 hover:bg-gray-50 cursor-pointer group"
+                    onClick={() => onEdit?.(event)}
+                  >
+                    <div className="flex-shrink-0 w-16 text-center">
+                      <div className="text-sm text-gray-500">{start.toLocaleDateString('pt-BR', { weekday: 'short' })}</div>
+                      <div className="font-semibold text-gray-800 text-lg">{start.getDate()}</div>
+                    </div>
+                    <div className={`w-1.5 min-h-[4rem] rounded ${eventCardStyle(event).className}`} style={eventCardStyle(event).style} />
+                    <div className="flex-1 min-w-0">
+                      <div className="font-medium text-gray-800 text-base">{event.title}</div>
+                      <div className="text-sm text-gray-500 mt-0.5">
+                        {formatTime(start)} - {formatTime(end)} | {typeLabels[event.type]}
+                      </div>
+                      {(event.teacherName || event.disciplinaName || event.courseName) && (
+                        <div className="text-sm text-gray-600 mt-1.5 space-y-0.5">
+                          {event.teacherName && <div>Professor: {event.teacherName}</div>}
+                          {event.disciplinaName && <div>Disciplina: {event.disciplinaName}</div>}
+                          {event.courseName && <div>Curso: {event.courseName}</div>}
+                        </div>
+                      )}
+                      {hasLink && (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 mt-1 text-sm text-blue-600 hover:text-blue-800 hover:underline bg-transparent border-0 cursor-pointer p-0"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (event.meetLink) window.open(event.meetLink, '_blank', 'noopener,noreferrer');
+                          }}
+                        >
+                          🔗 Abrir link da aula
+                        </button>
+                      )}
+                      {event.recordingLink?.trim() && (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 mt-1 ml-3 text-sm text-blue-600 hover:text-blue-800 hover:underline bg-transparent border-0 cursor-pointer p-0"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (event.recordingLink) window.open(event.recordingLink, '_blank', 'noopener,noreferrer');
+                          }}
+                        >
+                          🎬 Link gravação da aula
+                        </button>
+                      )}
+                    </div>
+                    <div className="opacity-0 group-hover:opacity-100 flex gap-1 flex-shrink-0">
+                      {onFrequencia && (
+                        <button onClick={(e) => { e.stopPropagation(); onFrequencia(event); }} className="p-1 hover:bg-gray-200 rounded text-xs" title="Alunos e frequência">👥</button>
+                      )}
+                      <button onClick={(e) => { e.stopPropagation(); onEdit?.(event); }} className="p-1 hover:bg-gray-200 rounded text-xs">✏️</button>
+                      <button onClick={(e) => { e.stopPropagation(); onDelete?.(event.id); }} className="p-1 hover:bg-red-100 rounded text-xs">🗑️</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // View: Calendário mensal
+  if (viewMode === 'month') {
+    const weekDayLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+    return (
+      <div className="bg-white rounded-lg shadow border border-gray-200 overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-b">
+          <button
+            type="button"
+            onClick={() => setMonthStart((m) => addMonths(m, -1))}
+            className="p-1.5 hover:bg-gray-200 rounded text-gray-600 text-sm"
+          >
+            ← Anterior
+          </button>
+          <div className="flex items-center gap-3">
+            <span className="font-medium text-gray-800 text-sm capitalize">
+              {monthStart.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
+            </span>
+            <div className="flex bg-gray-200 rounded p-0.5">
+              <button onClick={() => setViewMode('week')} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Semana</button>
+              <button className="px-2 py-1 text-xs rounded bg-white text-gray-800 shadow-sm">Mês</button>
+              <button onClick={() => setViewMode('list')} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Lista</button>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMonthStart((m) => addMonths(m, 1))}
+            className="p-1.5 hover:bg-gray-200 rounded text-gray-600 text-sm"
+          >
+            Próxima →
+          </button>
+        </div>
+        <div className={`w-full overflow-auto ${compact ? 'max-h-[65vh]' : 'max-h-[75vh]'}`}>
+          <div className="grid border-b min-w-0" style={{ gridTemplateColumns: 'repeat(7, 1fr)' }}>
+            {weekDayLabels.map((label) => (
+              <div key={label} className="p-1.5 text-center text-xs font-medium text-gray-500 border-r last:border-r-0 bg-gray-50">
+                {label}
+              </div>
+            ))}
+            {monthGridDays.map((d) => {
+              const isCurrentMonth = d.getMonth() === monthStart.getMonth();
+              const dayEvents = getEventsForDay(d);
+              const maxShow = 3;
+              const toShow = dayEvents.slice(0, maxShow);
+              const rest = dayEvents.length - maxShow;
+              return (
+                <div
+                  key={d.toDateString()}
+                  className={`min-h-[70px] max-h-[90px] overflow-hidden p-1 border-r border-b last:border-r-0 ${!isCurrentMonth ? 'bg-gray-50' : ''} ${isToday(d) ? 'bg-orange-50' : ''}`}
+                >
+                  <div className={`text-right text-sm font-medium ${!isCurrentMonth ? 'text-gray-400' : isToday(d) ? 'text-orange-600' : 'text-gray-700'}`}>
+                    {d.getDate()}
+                  </div>
+                  <div className="space-y-0.5 mt-0.5">
+                    {toShow.map((event) => {
+                      const start = new Date(event.start);
+                      const titleFull = [event.title, formatTime(start), eventDetails(event, getEventStudentNames)].filter(Boolean).join('\n');
+                      return (
+                        <div
+                          key={event.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`p-1 rounded text-white text-[11px] cursor-pointer truncate hover:opacity-90 ${eventCardStyle(event).className}`}
+                          style={eventCardStyle(event).style}
+                          onClick={() => onEdit?.(event)}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onEdit?.(event); } }}
+                          title={titleFull}
+                        >
+                          <div className="flex items-center justify-between gap-0.5">
+                            <span className="truncate">{event.title}</span>
+                            {onFrequencia && (
+                              <button type="button" className="flex-shrink-0 p-0.5 bg-white/20 rounded hover:bg-white/30" title="Alunos e frequência" onClick={(e) => { e.stopPropagation(); onFrequencia(event); }}>👥</button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {rest > 0 && (
+                      <div className="text-[10px] text-gray-500 pl-0.5">+{rest}</div>
+                    )}
+                  </div>
+                  {isCurrentMonth && onAdd && (
+                    <button
+                      type="button"
+                      className="text-[10px] text-orange-600 hover:underline mt-0.5"
+                      onClick={() => onAdd(d)}
+                    >
+                      + Novo
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // View: Calendário semanal compacto
+  return (
+    <div className="w-full bg-white rounded-lg shadow border border-gray-200 overflow-hidden">
+      {/* Header compacto */}
+      <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-b">
+        <button onClick={onPrev} className="p-1.5 hover:bg-gray-200 rounded text-gray-600 text-sm">
+          ← Anterior
+        </button>
+        <div className="flex items-center gap-3">
+          <span className="font-medium text-gray-800 text-sm">
+            {days[0].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })} - {days[6].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}
+          </span>
+          <div className="flex bg-gray-200 rounded p-0.5">
+            <button className="px-2 py-1 text-xs rounded bg-white text-gray-800 shadow-sm">Semana</button>
+            <button onClick={() => { setViewMode('month'); setMonthStart(startOfMonth(base)); }} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Mês</button>
+            <button onClick={() => setViewMode('list')} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Lista</button>
+          </div>
+        </div>
+        <button onClick={onNext} className="p-1.5 hover:bg-gray-200 rounded text-gray-600 text-sm">
+          Próxima →
+        </button>
+      </div>
+
+      {/* Calendar Grid - responsivo: ocupa largura da tela para manter "+ Novo" visível */}
+      <div className={`w-full overflow-auto ${compact ? "min-h-[400px] max-h-[70vh]" : "min-h-[500px] max-h-[80vh]"}`}>
+        <div className="w-full" style={{ minWidth: 0 }}>
+          {/* Days header */}
+          <div className="grid sticky top-0 z-10 bg-white border-b" style={{ gridTemplateColumns: '50px repeat(7, minmax(0, 1fr))' }}>
+            <div className="p-2 bg-gray-50 border-r text-xs text-gray-500 font-medium">Hora</div>
+            {days.map(d => (
+              <div 
+                key={d.toDateString()} 
+                className={`min-w-0 text-center p-2 border-r last:border-r-0 ${isToday(d) ? 'bg-orange-50' : 'bg-gray-50'}`}
+              >
+                <div className="text-xs text-gray-500">{d.toLocaleDateString('pt-BR', { weekday: 'short' })}</div>
+                <div className={`text-lg font-bold ${isToday(d) ? 'text-orange-600' : 'text-gray-700'}`}>{d.getDate()}</div>
+                <button 
+                  className="text-xs text-orange-600 hover:text-orange-700 hover:underline"
+                  onClick={() => onAdd(d)}
+                >
+                  + Novo
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Time grid */}
+          {hours.map((h, hourIndex) => {
+            const rowHour = parseInt(h.split(':')[0]);
+            const isFirstRow = hourIndex === 0;
+            const isLastRow = hourIndex === hours.length - 1;
+            return (
+            <div key={h} className="grid border-b last:border-b-0" style={{ gridTemplateColumns: '50px repeat(7, minmax(0, 1fr))' }}>
+              <div className="p-1 text-xs text-gray-400 border-r bg-gray-50 text-center">{h}</div>
+              {days.map(d => {
+                const dayEvents = getEventsForDay(d);
+                const hourEvents = dayEvents.filter(e => {
+                  const eventHour = new Date(e.start).getHours();
+                  if (eventHour === rowHour) return true;
+                  if (eventHour < startHour && isFirstRow) return true;
+                  if (eventHour > endHour && isLastRow) return true;
+                  return false;
+                });
+
+                return (
+                  <div 
+                    key={`${d.toDateString()}-${h}`} 
+                    className={`min-h-[72px] min-w-0 overflow-hidden flex flex-col gap-1 p-1 border-r last:border-r-0 ${isToday(d) ? 'bg-orange-50/30' : 'hover:bg-gray-50'}`}
+                    onDragOver={onEventDrop ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } : undefined}
+                    onDrop={onEventDrop ? (e) => {
+                      e.preventDefault();
+                      const id = e.dataTransfer.getData('text/plain');
+                      if (id) onEventDrop(id, new Date(d));
+                    } : undefined}
+                  >
+                    <div className="flex flex-col gap-1 min-w-0 overflow-hidden">
+                    {hourEvents.map(event => {
+                      const start = new Date(event.start);
+                      const end = new Date(event.end);
+                      const hasLink = event.meetLink?.trim();
+                      const titleFull = [event.title, formatTime(start) + ' - ' + formatTime(end), eventDetails(event, getEventStudentNames)].filter(Boolean).join('\n');
+                      const cardStyle = eventCardStyle(event);
+                      return (
+                        <div
+                          key={event.id}
+                          role="button"
+                          tabIndex={0}
+                          draggable={!!onEventDrop}
+                          onDragStart={onEventDrop ? (e) => {
+                            e.dataTransfer.setData('text/plain', event.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                            isDraggingRef.current = true;
+                          } : undefined}
+                          onDragEnd={onEventDrop ? () => { isDraggingRef.current = false; } : undefined}
+                          className={`min-w-0 overflow-hidden p-2 rounded text-white text-sm cursor-pointer group relative hover:opacity-90 min-h-[52px] ${onEventDrop ? 'cursor-grab active:cursor-grabbing' : ''} ${cardStyle.className}`}
+                          style={cardStyle.style}
+                          onClick={() => { if (isDraggingRef.current) return; onEdit?.(event); }}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onEdit?.(event); } }}
+                          title={titleFull}
+                        >
+                          <div className="font-medium truncate text-[13px] leading-snug">{event.title}</div>
+                          {event.teacherName && <div className="opacity-95 truncate text-[12px] leading-snug">{event.teacherName}</div>}
+                          {event.disciplinaName && <div className="opacity-90 truncate text-[11px] leading-snug">{event.disciplinaName}{event.courseName ? ` • ${event.courseName}` : ''}</div>}
+                          <div className="opacity-90 text-[11px] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                            <span>{formatTime(start)}</span>
+                            <span className="opacity-90">•</span>
+                            <span>{typeLabels[event.type] || event.type || 'Presencial'}</span>
+                          </div>
+                          {hasLink && (
+                            <button
+                              type="button"
+                              className="absolute bottom-1 right-1 p-1 bg-white/25 hover:bg-white/40 rounded text-xs"
+                              title="Abrir link da aula"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (event.meetLink) window.open(event.meetLink, '_blank', 'noopener,noreferrer');
+                              }}
+                            >
+                              🔗
+                            </button>
+                          )}
+                          {event.recordingLink?.trim() && (
+                            <button
+                              type="button"
+                              className="absolute bottom-1 right-7 p-1 bg-white/25 hover:bg-white/40 rounded text-xs"
+                              title="Link gravação da aula"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (event.recordingLink) window.open(event.recordingLink, '_blank', 'noopener,noreferrer');
+                              }}
+                            >
+                              🎬
+                            </button>
+                          )}
+                          <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 flex gap-0.5">
+                            {onFrequencia && (
+                              <button
+                                type="button"
+                                className="p-1.5 bg-white/25 hover:bg-white/40 rounded text-xs font-medium"
+                                title="Alunos e frequência"
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); onFrequencia(event); }}
+                              >
+                                👥 Alunos
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="p-1.5 bg-white/25 hover:bg-white/40 rounded text-xs font-medium"
+                              title="Editar"
+                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); onEdit?.(event); }}
+                            >
+                              ✏️ Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="p-1.5 bg-white/25 hover:bg-red-500/80 rounded text-xs font-medium"
+                              title="Excluir"
+                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDelete?.(event.id); }}
+                            >
+                              🗑️ Excluir
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,35 @@
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background: #fdebd0;">
+<tr><td style="padding: 24px 16px;" align="center">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; box-shadow: 0 8px 32px rgba(230, 126, 34, 0.2); overflow: hidden;">
+  <tr>
+    <td style="height: 6px; background: #e67e22;"></td>
+  </tr>
+  <tr>
+    <td style="padding: 40px 36px 36px;">
+      <p style="margin: 0 0 24px; font-size: 22px; color: #2c3e50; font-weight: 600;">Olá, {nome_aluno}! 📅</p>
+      <p style="margin: 0 0 20px; font-size: 16px; line-height: 1.65; color: #34495e;">O <strong style="color: #d35400;">Sol Instituto Terapêutico</strong> informa um evento importante no calendário:</p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin: 28px 0; background: #fef9e7; border-radius: 12px; border-left: 4px solid #e67e22;">
+        <tr>
+          <td style="padding: 20px 24px;">
+            <p style="margin: 0 0 12px; font-size: 18px; font-weight: 600; color: #d35400;">{nome_evento}</p>
+            <p style="margin: 0 0 8px; font-size: 15px; line-height: 1.5; color: #34495e;"><strong>Início:</strong> {data_inicio}</p>
+            <p style="margin: 0 0 12px; font-size: 15px; line-height: 1.5; color: #34495e;"><strong>Término:</strong> {data_fim}</p>
+            <p style="margin: 0; font-size: 15px; line-height: 1.6; color: #34495e;">{descricao}</p>
+          </td>
+        </tr>
+      </table>
+      <p style="margin: 0 0 24px; font-size: 16px; line-height: 1.65; color: #34495e;">Programe-se e aproveite da melhor forma. Qualquer dúvida, estamos à disposição. 🌿✨</p>
+      <p style="margin: 0 0 8px; font-size: 15px; color: #34495e;">Atenciosamente,</p>
+      <p style="margin: 0 0 24px; font-size: 15px; font-weight: 600; color: #d35400;">Equipe Sol Instituto Terapêutico 🌞</p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background: #2c3e50; border-radius: 10px;">
+        <tr>
+          <td style="padding: 16px 20px; text-align: center;">
+            <p style="margin: 0; font-size: 13px; color: #ecf0f1;">📲 Central de Relacionamento (WhatsApp): <strong style="color: #fff;">(11) 94840-6341</strong></p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</td></tr>
+</table>

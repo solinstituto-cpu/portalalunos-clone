@@ -1,0 +1,2646 @@
+// 🔧 SERVIÇO UNIFICADO SUPABASE - Todas as entidades
+import { supabase } from './supabase';
+
+// =============================================================================
+// TIPOS
+// =============================================================================
+
+export interface CourseItem {
+  id: string;
+  name: string;
+  description?: string;
+  duration_months?: number;
+  status: 'active' | 'inactive';
+  /** Cor em hex (ex: #6366f1) para identificar o curso na agenda */
+  color?: string | null;
+  created_at?: string;
+}
+
+export interface DisciplinaItem {
+  id: string;
+  name: string;
+  description?: string;
+  course_id?: string | null;
+  hours?: number;
+  semester?: number;
+  status: 'ativa' | 'inativa';
+  // Configuração de composição de notas
+  has_practical_grade?: boolean;
+  grade_composition?: 'prova_only' | 'pratica_only' | 'mixed';
+  prova_weight?: number;
+  pratica_weight?: number;
+  created_at?: string;
+}
+
+export interface TurmaItem {
+  id: string;
+  name: string;
+  course_id?: string;
+  disciplina_id?: string; // Mantido para compatibilidade (primeira disciplina ou principal)
+  disciplina_ids?: string[]; // Array de IDs das disciplinas da turma
+  year?: number;
+  semester?: number;
+  shift?: 'manha' | 'tarde' | 'noite';
+  max_students?: number;
+  student_ids?: string[];
+  status: 'ativa' | 'inativa' | 'concluida';
+  start_date?: string | null; // Data de início da turma (YYYY-MM-DD)
+  end_date?: string | null;   // Data de término da turma (YYYY-MM-DD)
+  created_at?: string;
+}
+
+export interface TeacherItem {
+  id: string;
+  user_id?: string;
+  name: string;
+  email: string;
+  phone?: string;
+  specialties?: string[];
+  status: 'ativo' | 'inativo';
+  /** Link para aula online (Meet, Zoom, etc.) – usado em aulas online/híbridas no planejamento */
+  meet_link?: string;
+  /** Valores por aula (Planejamento Financeiro): Presencial, Online, Híbrido (R$) */
+  valor_aula_presencial?: number | null;
+  valor_aula_online?: number | null;
+  valor_aula_hibrido?: number | null;
+  created_at?: string;
+}
+
+export interface StudentItem {
+  id: string;
+  user_id?: string;
+  name: string;
+  email: string;
+  phone?: string;
+  cpf?: string;
+  birth_date?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  zip_code?: string;
+  course_id?: string;
+  turma_id?: string;
+  /** Múltiplas matrículas (fonte única em students) — mesma ordem em ambos */
+  course_ids?: string[] | null;
+  turma_ids?: string[] | null;
+  /** Por matrícula: [{ disciplina_ids: string[] }, ...] na mesma ordem que course_ids/turma_ids */
+  enrollments_extra?: { disciplina_ids?: string[] }[] | null;
+  enrollment_date?: string;
+  status: 'ativo' | 'inativo' | 'trancado' | 'formado';
+  materials_access?: boolean;
+  materials_block_message?: string;
+  /** Foto do perfil (base64 ou URL); usada em carteirinha e listagens */
+  photo_url?: string | null;
+  /** Valores do curso / contrato (vínculo com documento de contrato) */
+  num_parcelas?: number | null;
+  valor_sem_desconto?: number | null;
+  valor_com_desconto?: number | null;
+  data_vencimento?: string | null;
+  vendido_por?: string | null;
+  /** Quando o aluno tem mais de um curso: a qual curso esta informação financeira pertence */
+  finance_course_id?: string | null;
+  created_at?: string;
+}
+
+export interface RoomItem {
+  id: string;
+  name: string;
+  capacity?: number;
+  type?: 'sala' | 'laboratorio' | 'auditorio' | 'online';
+  resources?: string[];
+  status: 'ativo' | 'inativo' | 'manutencao';
+  created_at?: string;
+}
+
+export interface EventItem {
+  id: string;
+  title: string;
+  description?: string;
+  start_time: string;
+  end_time: string;
+  teacher_id?: string;
+  turma_id?: string;
+  disciplina_id?: string;
+  course_id?: string;
+  room_id?: string;
+  type?: 'aula' | 'prova' | 'evento' | 'feriado' | 'recesso';
+  modality?: 'presencial' | 'online' | 'hibrido';
+  online_link?: string;
+  /** Link da gravação da aula (para aulas online/híbridas); exibido no portal do aluno. */
+  recording_link?: string;
+  location?: string;
+  recurrence_rule?: string;
+  recurrence_end?: string;
+  /** Agrupa ocorrências da mesma recorrência (edição: apenas este / todos / deste em diante) */
+  recurrence_series_id?: string | null;
+  attendance_list?: { studentId: string; present: boolean }[];
+  status: 'agendado' | 'concluido' | 'cancelado';
+  created_at?: string;
+}
+
+export interface PlanningLessonItem {
+  id: string;
+  title: string;
+  description?: string;
+  disciplina_id?: string;
+  course_id?: string;
+  turma_id?: string;
+  hours?: number;
+  order_index?: number;
+  status: 'planejado' | 'aprovado' | 'agendado' | 'concluido';
+  created_at?: string;
+}
+
+export interface MaterialItem {
+  id: string;
+  title: string;
+  description?: string;
+  type: 'documento' | 'video' | 'link' | 'arquivo' | 'pdf' | 'texto';
+  url?: string;
+  content?: string; // Conteúdo HTML/texto para tipo "texto"
+  files?: any[]; // JSONB no banco
+  disciplina_id?: string;
+  course_id?: string;
+  turma_id?: string;
+  teacher_id?: string;
+  display_order?: number;
+  is_active?: boolean;
+  created_at?: string;
+}
+
+export interface HolidayItem {
+  id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  type: 'feriado' | 'recesso' | 'ferias';
+  description?: string;
+  created_at?: string;
+}
+
+export interface ExamItem {
+  id: string;
+  title: string;
+  description?: string;
+  disciplina_id?: string;
+  course_id?: string;
+  turma_id?: string;
+  teacher_id?: string;
+  exam_date?: string;
+  duration_minutes?: number;
+  total_points?: number;
+  passing_score?: number;
+  type: 'prova' | 'trabalho' | 'atividade' | 'simulado';
+  status: 'agendada' | 'em_andamento' | 'finalizada' | 'cancelada';
+  created_at?: string;
+}
+
+export interface GradeItem {
+  id: string;
+  student_id?: string;
+  exam_id?: string;
+  disciplina_id?: string;
+  course_id?: string;
+  score?: number;
+  max_score?: number;
+  percentage?: number;
+  status: 'pendente' | 'corrigida' | 'revisao';
+  feedback?: string;
+  graded_at?: string;
+  graded_by?: string;
+  created_at?: string;
+}
+
+// =============================================================================
+// CURSOS
+// =============================================================================
+
+export async function getCourses(): Promise<CourseItem[]> {
+  const { data, error } = await supabase
+    .from('courses')
+    .select('*')
+    .order('name');
+  
+  if (error) {
+    console.error('Erro ao carregar cursos:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function upsertCourse(course: Partial<CourseItem>): Promise<CourseItem | null> {
+  if (course.id) {
+    const { data, error } = await supabase
+      .from('courses')
+      .update(course)
+      .eq('id', course.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar curso:', error); return null; }
+    return data;
+  } else {
+    const { data, error } = await supabase
+      .from('courses')
+      .insert(course)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar curso:', error); return null; }
+    return data;
+  }
+}
+
+export async function deleteCourse(id: string): Promise<boolean> {
+  const { error } = await supabase.from('courses').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar curso:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// DISCIPLINAS
+// =============================================================================
+
+export async function getDisciplinas(): Promise<DisciplinaItem[]> {
+  const { data, error } = await supabase
+    .from('disciplinas')
+    .select('*')
+    .order('name');
+  
+  if (error) {
+    console.error('Erro ao carregar disciplinas:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function upsertDisciplina(disciplina: Partial<DisciplinaItem>): Promise<DisciplinaItem | null> {
+  if (disciplina.id) {
+    const { data, error } = await supabase
+      .from('disciplinas')
+      .update(disciplina)
+      .eq('id', disciplina.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar disciplina:', error); return null; }
+    return data;
+  } else {
+    const { data, error } = await supabase
+      .from('disciplinas')
+      .insert(disciplina)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar disciplina:', error); return null; }
+    return data;
+  }
+}
+
+/** Desvincular ou vincular disciplina ao curso (atualização só de course_id; garante envio de null no Vercel). */
+export async function updateDisciplinaCourseId(disciplinaId: string, courseId: string | null): Promise<boolean> {
+  const { error } = await supabase
+    .from('disciplinas')
+    .update({ course_id: courseId })
+    .eq('id', disciplinaId);
+  if (error) {
+    console.error('Erro ao atualizar course_id da disciplina:', error);
+    return false;
+  }
+  return true;
+}
+
+export async function deleteDisciplina(id: string): Promise<boolean> {
+  const { error } = await supabase.from('disciplinas').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar disciplina:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// TURMAS
+// =============================================================================
+
+export async function getTurmas(): Promise<TurmaItem[]> {
+  const { data, error } = await supabase
+    .from('turmas')
+    .select('*')
+    .order('name');
+  
+  if (error) {
+    console.error('Erro ao carregar turmas:', error);
+    return [];
+  }
+  return (data || []).map((row: any) => ({
+    ...row,
+    disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : 
+                     (row.disciplina_id ? [row.disciplina_id] : [])
+  }));
+}
+
+/** Monta o objeto só com campos aceitos pela tabela turmas, sem undefined/NaN. */
+function buildTurmaRow(turma: Partial<TurmaItem>): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  if (turma.name !== undefined) row.name = turma.name === '' ? null : turma.name;
+  if (turma.course_id !== undefined) row.course_id = turma.course_id === '' ? null : turma.course_id;
+  if (turma.disciplina_id !== undefined) row.disciplina_id = turma.disciplina_id === '' ? null : turma.disciplina_id;
+  if (turma.disciplina_ids !== undefined && Array.isArray(turma.disciplina_ids)) row.disciplina_ids = turma.disciplina_ids.length ? turma.disciplina_ids : [];
+  if (turma.year !== undefined) {
+    const n = Number(turma.year);
+    row.year = Number.isNaN(n) ? null : n;
+  }
+  if (turma.semester !== undefined) {
+    const n = Number(turma.semester);
+    row.semester = Number.isNaN(n) ? null : n;
+  }
+  if (turma.shift !== undefined) row.shift = turma.shift || null;
+  if (turma.max_students !== undefined) {
+    const n = Number(turma.max_students);
+    row.max_students = Number.isNaN(n) ? null : n;
+  }
+  if (turma.status !== undefined) row.status = turma.status || null;
+  // Só envia start_date/end_date se tiver valor (evita erro se a tabela ainda não tiver essas colunas)
+  if (turma.start_date && String(turma.start_date).trim()) row.start_date = turma.start_date;
+  if (turma.end_date && String(turma.end_date).trim()) row.end_date = turma.end_date;
+  // IDs dos alunos matriculados na turma (lista gravada na própria turma)
+  if (turma.student_ids !== undefined && Array.isArray(turma.student_ids)) row.student_ids = turma.student_ids;
+  return row;
+}
+
+export async function upsertTurma(turma: Partial<TurmaItem>): Promise<TurmaItem | null> {
+  const forInsert = !turma.id;
+  const row = buildTurmaRow(turma);
+  if (forInsert) {
+    if (!row.name) return null;
+    const { data, error } = await supabase
+      .from('turmas')
+      .insert(row)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar turma:', error); return null; }
+    return data;
+  }
+  const id = turma.id;
+  if (!id) return null;
+  const { data, error } = await supabase
+    .from('turmas')
+    .update(row)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) { console.error('Erro ao atualizar turma:', error); return null; }
+  return data;
+}
+
+export async function deleteTurma(id: string): Promise<boolean> {
+  await supabase.from('events').update({ turma_id: null }).eq('turma_id', id);
+  await supabase.from('students').update({ turma_id: null }).eq('turma_id', id);
+  const { data: studentsWithTurma } = await supabase.from('students').select('id, course_id, turma_id, course_ids, turma_ids, enrollments_extra').not('turma_ids', 'is', null);
+  for (const s of studentsWithTurma || []) {
+    const tids: string[] = Array.isArray(s.turma_ids) ? s.turma_ids : [];
+    if (!tids.includes(id)) continue;
+    const cids: string[] = Array.isArray(s.course_ids) ? s.course_ids : [];
+    const extra: { disciplina_ids?: string[] }[] = Array.isArray(s.enrollments_extra) ? s.enrollments_extra : [];
+    const newTids = tids.filter((t: string) => t !== id);
+    const newCids = cids.filter((_: string, i: number) => tids[i] !== id);
+    const newExtra = extra.filter((_: { disciplina_ids?: string[] }, i: number) => tids[i] !== id);
+    await supabase.from('students').update({
+      turma_ids: newTids,
+      course_ids: newCids,
+      enrollments_extra: newExtra,
+      turma_id: s.turma_id === id ? (newTids[0] ?? null) : s.turma_id,
+      course_id: s.turma_id === id ? (newCids[0] ?? null) : s.course_id
+    }).eq('id', s.id);
+  }
+  const { data: usersWithTurma } = await supabase.from('users').select('id').eq('turma_id', id);
+  if (usersWithTurma?.length) {
+    await supabase.from('users').update({ turma_id: null, course_id: null }).eq('turma_id', id);
+  }
+  const { error } = await supabase.from('turmas').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar turma:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// PROFESSORES
+// =============================================================================
+
+/** Normaliza status do banco (active/inactive) para ativo/inativo e garante user_id. */
+function mapTeacherRow(r: Record<string, unknown>): TeacherItem {
+  const status = r.status as string;
+  return {
+    id: String(r.id ?? ''),
+    user_id: r.user_id != null ? String(r.user_id) : undefined,
+    name: String(r.name ?? ''),
+    email: String(r.email ?? ''),
+    phone: r.phone != null ? String(r.phone) : undefined,
+    specialties: Array.isArray(r.specialties) ? (r.specialties as string[]) : undefined,
+    status: (status === 'active' || status === 'ativo') ? 'ativo' : 'inativo',
+    meet_link: r.meet_link != null ? String(r.meet_link) : undefined,
+    valor_aula_presencial: r.valor_aula_presencial != null ? Number(r.valor_aula_presencial) : undefined,
+    valor_aula_online: r.valor_aula_online != null ? Number(r.valor_aula_online) : undefined,
+    valor_aula_hibrido: r.valor_aula_hibrido != null ? Number(r.valor_aula_hibrido) : undefined,
+    created_at: r.created_at != null ? String(r.created_at) : undefined,
+  };
+}
+
+export async function getTeachers(): Promise<TeacherItem[]> {
+  const { data, error } = await supabase
+    .from('teachers')
+    .select('*')
+    .order('name');
+  
+  if (error) {
+    console.error('Erro ao carregar professores:', error);
+    return [];
+  }
+  return ((data ?? []) as Record<string, unknown>[]).map(mapTeacherRow);
+}
+
+/** Busca o professor vinculado ao usuário logado (por user_id ou email). */
+export async function getTeacherByCurrentUser(userId: string, email?: string): Promise<TeacherItem | null> {
+  const teachers = await getTeachers();
+  const emailNorm = (email || '').toLowerCase().trim();
+  return teachers.find(t => {
+    const tid = (t as TeacherItem & { userId?: string }).userId ?? t.user_id;
+    if (userId && (tid === userId || t.user_id === userId)) return true;
+    if (emailNorm && (t.email || '').toLowerCase().trim() === emailNorm) return true;
+    return false;
+  }) || null;
+}
+
+export async function upsertTeacher(teacher: Partial<TeacherItem>): Promise<{ data: TeacherItem | null; error: { message: string } | null }> {
+  const row = { ...teacher };
+  if (teacher.id) {
+    const { data, error } = await supabase
+      .from('teachers')
+      .upsert(row, { onConflict: 'id' })
+      .select()
+      .single();
+    if (error) {
+      console.error('Erro ao upsert professor:', error);
+      return { data: null, error: { message: error.message || String(error) } };
+    }
+    return { data: data as TeacherItem, error: null };
+  }
+  const { data, error } = await supabase
+    .from('teachers')
+    .insert(row)
+    .select()
+    .single();
+  if (error) {
+    console.error('Erro ao criar professor:', error);
+    return { data: null, error: { message: error.message || String(error) } };
+  }
+  return { data: data as TeacherItem, error: null };
+}
+
+export async function deleteTeacher(id: string): Promise<boolean> {
+  const { error } = await supabase.from('teachers').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar professor:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// ALUNOS
+// =============================================================================
+
+export async function getStudents(): Promise<StudentItem[]> {
+  const { data, error } = await supabase
+    .from('students')
+    .select('*')
+    .order('name');
+  
+  if (error) {
+    console.error('Erro ao carregar alunos:', error);
+    return [];
+  }
+  return data || [];
+}
+
+/** Retorna um aluno por id (para edição de perfil/contrato). */
+export async function getStudent(id: string): Promise<StudentItem | null> {
+  const { data, error } = await supabase
+    .from('students')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) {
+    console.error('Erro ao carregar aluno:', error);
+    return null;
+  }
+  return data;
+}
+
+/** Alunos — fonte única: tabela students (listagem, Ver como aluno, portal). */
+export interface StudentUserItem {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  course_id?: string | null;
+  turma_id?: string | null;
+  course_ids?: string[] | null;
+  turma_ids?: string[] | null;
+  status?: string;
+}
+
+/** Alunos da turma: tabela students com turma_id = turmaId OU turma_ids contendo turmaId. */
+export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUserItem[]> {
+  const { data, error } = await supabase
+    .from('students')
+    .select('id, user_id, name, email, phone, course_ids, turma_ids, status')
+    .order('name');
+  if (error) {
+    console.error('Erro ao carregar alunos (students) por turma:', error);
+    return [];
+  }
+  const list = (data || []) as (StudentItem & { user_id?: string; course_ids?: string[]; turma_ids?: string[] })[];
+  return list.filter(
+    (s) => (s as { turma_id?: string }).turma_id === turmaId || (Array.isArray(s.turma_ids) && s.turma_ids.includes(turmaId))
+  ).map((s) => {
+    const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
+    const tids = Array.isArray(s.turma_ids) ? s.turma_ids : [];
+    const legacy = s as { course_id?: string; turma_id?: string };
+    return {
+      id: s.user_id || s.id,
+      name: s.name,
+      email: s.email,
+      phone: s.phone ?? null,
+      course_id: legacy.course_id ?? cids[0] ?? null,
+      turma_id: legacy.turma_id ?? tids[0] ?? null,
+      course_ids: s.course_ids ?? null,
+      turma_ids: s.turma_ids ?? null,
+      status: s.status
+    };
+  });
+}
+
+/** Todos os alunos — fonte única: tabela students. */
+export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
+  const { data, error } = await supabase
+    .from('students')
+    .select('id, user_id, name, email, phone, course_ids, turma_ids, status')
+    .order('name');
+  if (error) {
+    console.error('Erro ao carregar alunos (students):', error);
+    return [];
+  }
+  const list = (data || []) as (StudentItem & { user_id?: string; course_ids?: string[]; turma_ids?: string[] })[];
+  return list.map((s) => {
+    const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
+    const tids = Array.isArray(s.turma_ids) ? s.turma_ids : [];
+    const legacy = s as { course_id?: string; turma_id?: string };
+    return {
+      id: s.user_id || s.id,
+      name: s.name,
+      email: s.email,
+      phone: s.phone ?? null,
+      course_id: legacy.course_id ?? cids[0] ?? null,
+      turma_id: legacy.turma_id ?? tids[0] ?? null,
+      course_ids: s.course_ids ?? null,
+      turma_ids: s.turma_ids ?? null,
+      status: s.status
+    };
+  });
+}
+
+export async function upsertStudent(student: Partial<StudentItem>): Promise<StudentItem | null> {
+  const row = { ...student };
+  if (student.id) {
+    const { data, error } = await supabase
+      .from('students')
+      .upsert(row, { onConflict: 'id' })
+      .select()
+      .single();
+    if (error) { console.error('Erro ao upsert aluno:', error); return null; }
+    return data;
+  }
+  const { data, error } = await supabase
+    .from('students')
+    .insert(row)
+    .select()
+    .single();
+  if (error) { console.error('Erro ao criar aluno:', error); return null; }
+  return data;
+}
+
+/** Atualiza apenas turma_id e course_id do aluno na tabela students. Use ao matricular/desmatricular. */
+export async function updateStudentTurmaCourse(id: string, turma_id: string | null, course_id: string | null): Promise<void> {
+  await supabase.from('students').update({ turma_id, course_id }).eq('id', id);
+}
+
+/** Atualiza turma_id e course_id (e opcionalmente enrolled_disciplinas) na tabela users. Fonte única para exibição de turma/curso do aluno. */
+export async function updateUserTurmaCourse(
+  userId: string,
+  turma_id: string | null,
+  course_id: string | null,
+  enrolled_disciplinas?: string[] | null
+): Promise<void> {
+  const row: Record<string, unknown> = { turma_id, course_id };
+  if (enrolled_disciplinas !== undefined) row.enrolled_disciplinas = enrolled_disciplinas ?? [];
+  const { error } = await supabase.from('users').update(row).eq('id', userId);
+  if (error) console.error('Erro ao atualizar users (turma_id/course_id):', error);
+}
+
+export async function deleteStudent(id: string): Promise<boolean> {
+  const { error } = await supabase.from('students').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar aluno:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// FINANCEIRO ALUNOS (parcelas e baixas) — usado apenas na versão Vercel
+// =============================================================================
+
+export interface StudentFinancePaymentRow {
+  id: string;
+  student_id: string;
+  enrollment_id?: string | null;  // Referência à matrícula (para alunos com múltiplos cursos)
+  parcela_numero: number;
+  valor_parcela: number;
+  valor_pago: number;
+  data_vencimento: string;
+  data_pagamento: string;
+  created_at?: string;
+}
+
+export async function getFinancePaymentsForStudent(studentId: string): Promise<StudentFinancePaymentRow[]> {
+  const { data, error } = await supabase
+    .from('student_finance_payments')
+    .select('*')
+    .eq('student_id', studentId)
+    .order('parcela_numero', { ascending: true });
+  if (error) {
+    console.error('Erro ao carregar pagamentos do aluno:', error);
+    return [];
+  }
+  return (data as StudentFinancePaymentRow[]) || [];
+}
+
+export async function insertFinancePayment(payment: Omit<StudentFinancePaymentRow, 'id' | 'created_at'>): Promise<StudentFinancePaymentRow | null> {
+  const { data, error } = await supabase
+    .from('student_finance_payments')
+    .insert({
+      student_id: payment.student_id,
+      parcela_numero: payment.parcela_numero,
+      valor_parcela: payment.valor_parcela,
+      valor_pago: payment.valor_pago,
+      data_vencimento: payment.data_vencimento,
+      data_pagamento: payment.data_pagamento,
+    })
+    .select()
+    .single();
+  if (error) {
+    console.error('Erro ao inserir pagamento:', error);
+    return null;
+  }
+  return data as StudentFinancePaymentRow;
+}
+
+export async function updateStudentFinanceCourseId(studentId: string, courseId: string | null): Promise<boolean> {
+  const { error } = await supabase
+    .from('students')
+    .update({ finance_course_id: courseId })
+    .eq('id', studentId);
+  if (error) {
+    console.error('Erro ao atualizar finance_course_id:', error);
+    return false;
+  }
+  return true;
+}
+
+/** Exclui um pagamento (baixa) de parcela do aluno. */
+export async function deleteFinancePayment(studentId: string, parcelaNumero: number): Promise<boolean> {
+  const { error } = await supabase
+    .from('student_finance_payments')
+    .delete()
+    .eq('student_id', studentId)
+    .eq('parcela_numero', parcelaNumero);
+  if (error) {
+    console.error('Erro ao deletar pagamento:', error);
+    return false;
+  }
+  return true;
+}
+
+// =============================================================================
+// SALAS
+// =============================================================================
+
+export async function getRooms(): Promise<RoomItem[]> {
+  const { data, error } = await supabase
+    .from('rooms')
+    .select('*')
+    .order('name');
+  
+  if (error) {
+    console.error('Erro ao carregar salas:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function upsertRoom(room: Partial<RoomItem>): Promise<RoomItem | null> {
+  if (room.id) {
+    const payload: Record<string, unknown> = {};
+    if (room.name != null) payload.name = room.name;
+    if (room.capacity != null) payload.capacity = room.capacity;
+    if (room.type != null) payload.type = room.type;
+    if (room.resources != null) payload.resources = room.resources;
+    if (room.status != null) payload.status = room.status;
+    const { data, error } = await supabase
+      .from('rooms')
+      .update(payload)
+      .eq('id', room.id)
+      .select()
+      .single();
+    if (error) {
+      console.error('Erro ao atualizar sala:', error?.message ?? error, error?.details);
+      return null;
+    }
+    return data;
+  } else {
+    // Insert: só enviar campos definidos; id é gerado pelo banco
+    const payload: Record<string, unknown> = {
+      name: room.name ?? '',
+      capacity: room.capacity ?? 0,
+      type: room.type ?? 'sala',
+      resources: room.resources ?? [],
+      status: room.status ?? 'ativo',
+    };
+    const { data, error } = await supabase
+      .from('rooms')
+      .insert(payload)
+      .select()
+      .single();
+    if (error) {
+      console.error('Erro ao criar sala:', error?.message ?? error, error?.details);
+      throw new Error(error?.message ?? 'Falha ao criar sala no banco.');
+    }
+    return data;
+  }
+}
+
+export async function deleteRoom(id: string): Promise<boolean> {
+  const { error } = await supabase.from('rooms').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar sala:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// EVENTOS/AGENDA
+// =============================================================================
+
+// Aceitar status em inglês ou português na leitura
+const EVENT_STATUS_TO_FRONT: Record<string, EventItem['status']> = {
+  scheduled: 'agendado',
+  completed: 'concluido',
+  cancelled: 'cancelado',
+  agendado: 'agendado',
+  concluido: 'concluido',
+  cancelado: 'cancelado'
+};
+// Enviar para o banco em PORTUGUÊS (CHECK no Supabase: 'agendado'|'concluido'|'cancelado')
+const EVENT_STATUS_TO_DB: Record<EventItem['status'], string> = {
+  agendado: 'agendado',
+  concluido: 'concluido',
+  cancelado: 'cancelado'
+};
+
+export async function getEvents(): Promise<EventItem[]> {
+  const { data, error } = await supabase
+    .from('events')
+    .select('*')
+    .order('start_time');
+  
+  if (error) {
+    console.error('Erro ao carregar eventos:', error);
+    return [];
+  }
+  const rows = data || [];
+  return rows.map((row: any) => ({
+    ...row,
+    modality: row.type as EventItem['modality'],
+    online_link: row.meet_link,
+    recording_link: row.recording_link ?? undefined,
+    recurrence_series_id: row.recurrence_series_id ?? undefined,
+    status: (EVENT_STATUS_TO_FRONT[row.status] ?? row.status) as EventItem['status']
+  }));
+}
+
+/** Monta o payload para a tabela events: colunas type e meet_link (não modality/online_link); status em inglês. */
+function eventToDbRow(event: Partial<EventItem>): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  if (event.id != null) row.id = event.id;
+  if (event.title != null) row.title = event.title;
+  if (event.start_time != null) row.start_time = event.start_time;
+  if (event.end_time != null) row.end_time = event.end_time;
+  row.type = event.modality ?? event.type ?? 'presencial';
+  if (event.teacher_id != null) row.teacher_id = event.teacher_id;
+  if (event.course_id != null) row.course_id = event.course_id;
+  if (event.turma_id != null) row.turma_id = event.turma_id;
+  if (event.disciplina_id != null) row.disciplina_id = event.disciplina_id;
+  if (event.room_id != null) row.room_id = event.room_id;
+  row.meet_link = event.online_link ?? null;
+  row.recording_link = event.recording_link ?? null;
+  if (event.location != null) row.location = event.location;
+  if (event.recurrence_series_id !== undefined) row.recurrence_series_id = event.recurrence_series_id ?? null;
+  row.status = event.status ? (EVENT_STATUS_TO_DB[event.status] ?? event.status) : 'agendado';
+  return row;
+}
+
+export async function upsertEvent(event: Partial<EventItem>): Promise<EventItem | null> {
+  const row = eventToDbRow(event);
+  if (event.id) {
+    // Não enviar id no body do update (causa 400 no Supabase)
+    const { id: _id, ...updatePayload } = row as Record<string, unknown> & { id?: unknown };
+    const { data, error } = await supabase
+      .from('events')
+      .update(updatePayload)
+      .eq('id', event.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar evento:', error); return null; }
+    return data ? { ...data, modality: data.type, online_link: data.meet_link, recording_link: data.recording_link ?? undefined, status: (EVENT_STATUS_TO_FRONT[data.status] ?? data.status) as EventItem['status'] } : null;
+  } else {
+    let payload: Record<string, unknown> = { ...row };
+    const { data, error } = await supabase
+      .from('events')
+      .insert(payload)
+      .select()
+      .single();
+    if (error) {
+      const msg = String((error as { message?: string }).message ?? '');
+      if (msg.includes('recurrence_series_id') && payload.recurrence_series_id != null) {
+        const { recurrence_series_id: _skip, ...rowWithoutSeries } = payload;
+        const retry = await supabase.from('events').insert(rowWithoutSeries).select().single();
+        if (retry.error) {
+          console.error('Erro ao criar evento:', retry.error);
+          return null;
+        }
+        const d = retry.data;
+        return d ? { ...d, modality: d.type, online_link: d.meet_link, recording_link: d.recording_link ?? undefined, recurrence_series_id: event.recurrence_series_id ?? undefined, status: (EVENT_STATUS_TO_FRONT[d.status] ?? d.status) as EventItem['status'] } : null;
+      }
+      console.error('Erro ao criar evento:', error);
+      return null;
+    }
+    return data ? { ...data, modality: data.type, online_link: data.meet_link, recording_link: data.recording_link ?? undefined, status: (EVENT_STATUS_TO_FRONT[data.status] ?? data.status) as EventItem['status'] } : null;
+  }
+}
+
+export async function deleteEvent(id: string): Promise<boolean> {
+  const { error } = await supabase.from('events').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar evento:', error); return false; }
+  return true;
+}
+
+/**
+ * Retorna os IDs das disciplinas onde o professor tem aulas agendadas FUTURAS
+ * (a partir de hoje, não canceladas). Usado para filtrar materiais disponíveis.
+ */
+export async function getTeacherFutureDisciplinaIds(teacherId: string): Promise<string[]> {
+  if (!teacherId) return [];
+  
+  // Início do dia de hoje (00:00:00)
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayISO = today.toISOString();
+  
+  const { data, error } = await supabase
+    .from('events')
+    .select('disciplina_id')
+    .eq('teacher_id', teacherId)
+    .gte('start_time', todayISO)
+    .neq('status', 'cancelado')
+    .not('disciplina_id', 'is', null);
+  
+  if (error) {
+    console.error('Erro ao buscar disciplinas do professor:', error);
+    return [];
+  }
+  
+  // Extrair IDs únicos
+  const ids = new Set<string>();
+  (data || []).forEach((row: { disciplina_id: string | null }) => {
+    if (row.disciplina_id) ids.add(row.disciplina_id);
+  });
+  
+  return Array.from(ids);
+}
+
+// =============================================================================
+// PLANEJAMENTO
+// =============================================================================
+
+export async function getPlanningLessons(): Promise<PlanningLessonItem[]> {
+  const { data, error } = await supabase
+    .from('planning_lessons')
+    .select('*')
+    .order('order_index');
+  
+  if (error) {
+    console.error('Erro ao carregar planejamento:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function upsertPlanningLesson(lesson: Partial<PlanningLessonItem>): Promise<PlanningLessonItem | null> {
+  if (lesson.id) {
+    const { data, error } = await supabase
+      .from('planning_lessons')
+      .update(lesson)
+      .eq('id', lesson.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar planejamento:', error); return null; }
+    return data;
+  } else {
+    const { data, error } = await supabase
+      .from('planning_lessons')
+      .insert(lesson)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar planejamento:', error); return null; }
+    return data;
+  }
+}
+
+export async function deletePlanningLesson(id: string): Promise<boolean> {
+  const { error } = await supabase.from('planning_lessons').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar planejamento:', error); return false; }
+  return true;
+}
+
+// -----------------------------------------------------------------------------
+// Planejamento Financeiro: valor override por planejamento (valor diferenciado)
+// -----------------------------------------------------------------------------
+
+export interface PlanningLessonFinanceRow {
+  planning_lesson_id: string;
+  valor_override: number;
+}
+
+/** Retorna mapa planning_lesson_id -> valor_override para os itens que têm valor customizado. */
+export async function getPlanningLessonFinanceOverrides(planningLessonIds: string[]): Promise<Record<string, number>> {
+  if (planningLessonIds.length === 0) return {};
+  const { data, error } = await supabase
+    .from('planning_lesson_finance')
+    .select('planning_lesson_id, valor_override')
+    .in('planning_lesson_id', planningLessonIds);
+  if (error) {
+    console.error('Erro ao carregar overrides financeiros:', error);
+    return {};
+  }
+  const out: Record<string, number> = {};
+  for (const row of data || []) {
+    const r = row as PlanningLessonFinanceRow;
+    out[r.planning_lesson_id] = Number(r.valor_override);
+  }
+  return out;
+}
+
+/** Define ou atualiza o valor diferenciado para um planejamento. Não altera planning_lessons. */
+export async function setPlanningLessonFinanceOverride(planningLessonId: string, valorOverride: number): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('planning_lesson_finance')
+    .upsert({ planning_lesson_id: planningLessonId, valor_override: valorOverride }, { onConflict: 'planning_lesson_id' });
+  if (error) {
+    console.error('Erro ao salvar override financeiro:', error);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+/** Remove o valor diferenciado para um planejamento (volta a usar o cálculo pela modalidade). */
+export async function clearPlanningLessonFinanceOverride(planningLessonId: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('planning_lesson_finance')
+    .delete()
+    .eq('planning_lesson_id', planningLessonId);
+  if (error) {
+    console.error('Erro ao remover override financeiro:', error);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+// =============================================================================
+// MATERIAIS
+// =============================================================================
+
+export async function getMaterials(): Promise<MaterialItem[]> {
+  const { data, error } = await supabase
+    .from('materials')
+    .select('*')
+    .order('display_order', { ascending: true })
+    .order('created_at', { ascending: false });
+  
+  if (error) {
+    console.error('Erro ao carregar materiais:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function upsertMaterial(material: Partial<MaterialItem>): Promise<MaterialItem | null> {
+  if (material.id) {
+    const { data, error } = await supabase
+      .from('materials')
+      .update(material)
+      .eq('id', material.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar material:', error); return null; }
+    return data;
+  } else {
+    const { data, error } = await supabase
+      .from('materials')
+      .insert(material)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar material:', error); return null; }
+    return data;
+  }
+}
+
+export async function deleteMaterial(id: string): Promise<boolean> {
+  const { error } = await supabase.from('materials').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar material:', error); return false; }
+  return true;
+}
+
+/** Nome do bucket de materiais no Supabase Storage (crie como público no painel) */
+const MATERIALS_BUCKET = 'materiais';
+
+/** Nome do bucket de fotos de perfil no Supabase Storage */
+const PHOTOS_BUCKET = 'photos';
+
+/** Tamanho máximo de foto de perfil em bytes (2MB) */
+export const MAX_PHOTO_SIZE_BYTES = 2 * 1024 * 1024;
+export const MAX_PHOTO_SIZE_MB = 2;
+
+/**
+ * Faz upload de uma foto de perfil para o Supabase Storage.
+ * Crie o bucket "photos" no Supabase (Storage > New bucket > nome "photos", Public).
+ * @param file Arquivo de imagem (máx 2MB)
+ * @param userId ID do usuário para nomear o arquivo
+ * @returns URL pública da foto
+ */
+export async function uploadProfilePhoto(file: File, userId: string): Promise<string> {
+  // Validar tipo
+  if (!file.type.startsWith('image/')) {
+    throw new Error('O arquivo deve ser uma imagem (JPG, PNG, etc.).');
+  }
+  
+  // Validar tamanho
+  if (file.size > MAX_PHOTO_SIZE_BYTES) {
+    throw new Error(`A foto deve ter no máximo ${MAX_PHOTO_SIZE_MB}MB. Tamanho atual: ${(file.size / 1024 / 1024).toFixed(1)}MB.`);
+  }
+  
+  // Gerar nome único para evitar cache issues
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const timestamp = Date.now();
+  const path = `profiles/${userId}-${timestamp}.${ext}`;
+  
+  // Upload com upsert para substituir foto anterior
+  const { data, error } = await supabase.storage
+    .from(PHOTOS_BUCKET)
+    .upload(path, file, { 
+      upsert: true,
+      contentType: file.type
+    });
+    
+  if (error) {
+    console.error('Erro ao fazer upload da foto:', error);
+    throw new Error(error.message || 'Falha no upload. Verifique se o bucket "photos" existe e é público.');
+  }
+  
+  // Obter URL pública
+  const { data: urlData } = supabase.storage.from(PHOTOS_BUCKET).getPublicUrl(data.path);
+  return urlData.publicUrl;
+}
+
+/**
+ * Atualiza a foto de perfil de um usuário no banco de dados.
+ * @param userId ID do usuário
+ * @param photoUrl URL da foto (pode ser null para remover)
+ */
+export async function updateUserProfilePhoto(userId: string, photoUrl: string | null): Promise<boolean> {
+  const { error } = await supabase
+    .from('users')
+    .update({ photo_url: photoUrl })
+    .eq('id', userId);
+    
+  if (error) {
+    console.error('Erro ao atualizar foto do usuário:', error);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Faz upload de um arquivo para o Supabase Storage e retorna a URL pública.
+ * Crie o bucket "materiais" no Supabase (Storage > New bucket > nome "materiais", Public).
+ */
+export async function uploadMaterialFile(file: File): Promise<string> {
+  const ext = file.name.split('.').pop() || 'bin';
+  const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const { data, error } = await supabase.storage
+    .from(MATERIALS_BUCKET)
+    .upload(path, file, { upsert: false });
+  if (error) {
+    console.error('Erro ao fazer upload do material:', error);
+    throw new Error(error.message || 'Falha no upload. Verifique se o bucket "materiais" existe e é público.');
+  }
+  const { data: urlData } = supabase.storage.from(MATERIALS_BUCKET).getPublicUrl(data.path);
+  return urlData.publicUrl;
+}
+
+// =============================================================================
+// FERIADOS
+// =============================================================================
+
+export async function getHolidays(): Promise<HolidayItem[]> {
+  const { data, error } = await supabase
+    .from('holidays')
+    .select('*')
+    .order('start_date');
+  
+  if (error) {
+    console.error('Erro ao carregar feriados:', error);
+    return [];
+  }
+  return data || [];
+}
+
+/** Verifica se uma data (YYYY-MM-DD) está dentro de algum feriado/férias. */
+export function findHolidayBlockingDate(dateStr: string, holidays: HolidayItem[]): HolidayItem | null {
+  return holidays.find(h => dateStr >= h.start_date && dateStr <= h.end_date) || null;
+}
+
+export async function upsertHoliday(holiday: Partial<HolidayItem>): Promise<HolidayItem | null> {
+  const row: Record<string, unknown> = {
+    name: holiday.name,
+    start_date: holiday.start_date,
+    end_date: holiday.end_date,
+    type: holiday.type ?? 'feriado',
+  };
+  if (holiday.description != null) row.description = holiday.description;
+  if (holiday.id) {
+    const { data, error } = await supabase
+      .from('holidays')
+      .update(row)
+      .eq('id', holiday.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar feriado:', error); return null; }
+    return data as HolidayItem;
+  } else {
+    const { data, error } = await supabase
+      .from('holidays')
+      .insert(row)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar feriado:', error); return null; }
+    return data as HolidayItem;
+  }
+}
+
+export async function deleteHoliday(id: string): Promise<boolean> {
+  const { error } = await supabase.from('holidays').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar feriado:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// USUÁRIOS (mantido para consistência)
+// =============================================================================
+
+export async function getUsers() {
+  const { data, error } = await supabase
+    .from('users')
+    .select('*')
+    .order('created_at', { ascending: false });
+  
+  if (error) {
+    console.error('Erro ao carregar usuários:', error);
+    return [];
+  }
+  return data || [];
+}
+
+// =============================================================================
+// PROVAS/AVALIAÇÕES
+// =============================================================================
+
+export async function getExams(): Promise<ExamItem[]> {
+  const { data, error } = await supabase
+    .from('exams')
+    .select('*')
+    .order('exam_date', { ascending: true });
+  
+  if (error) {
+    console.error('Erro ao carregar provas:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export type TurmaExamRow = {
+  id: string;
+  turma_id: string;
+  title: string;
+  description?: string | null;
+  disciplina_id: string;
+  total_questions: number;
+  duration_minutes: number;
+  available_from: string;
+  available_until: string;
+  max_attempts?: number;
+  passing_score?: number;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+};
+
+/** Todas as provas por turma (Supabase) — para a gestão de provas */
+export async function getAllTurmaExams(): Promise<TurmaExamRow[]> {
+  const { data, error } = await supabase
+    .from('turma_exams')
+    .select('*')
+    .order('available_from', { ascending: false });
+  if (error) {
+    console.error('Erro ao carregar provas por turma:', error);
+    return [];
+  }
+  return (data || []) as TurmaExamRow[];
+}
+
+/** Provas por turma no Supabase — por turmas (portal do aluno) */
+export async function getTurmaExamsFromSupabase(turmaIds: string[]): Promise<TurmaExamRow[]> {
+  if (turmaIds.length === 0) return [];
+  const { data, error } = await supabase
+    .from('turma_exams')
+    .select('*')
+    .in('turma_id', turmaIds)
+    .eq('is_active', true)
+    .order('available_from', { ascending: true });
+  if (error) {
+    console.error('Erro ao carregar provas por turma (Supabase):', error);
+    return [];
+  }
+  return (data || []) as TurmaExamRow[];
+}
+
+/** Criar ou atualizar prova por turma no Supabase */
+export async function upsertTurmaExamSupabase(row: {
+  id?: string;
+  title: string;
+  turma_id: string;
+  disciplina_id: string;
+  total_questions: number;
+  duration_minutes: number;
+  available_from: string;
+  available_until: string;
+  max_attempts?: number;
+  passing_score?: number;
+  is_active?: boolean;
+}): Promise<TurmaExamRow | null> {
+  const body = {
+    title: row.title,
+    turma_id: row.turma_id,
+    disciplina_id: row.disciplina_id,
+    total_questions: row.total_questions,
+    duration_minutes: row.duration_minutes,
+    available_from: row.available_from,
+    available_until: row.available_until,
+    max_attempts: row.max_attempts ?? 3,
+    passing_score: row.passing_score ?? 60,
+    is_active: row.is_active !== false
+  };
+  if (row.id) {
+    const { data, error } = await supabase.from('turma_exams').update(body).eq('id', row.id).select().single();
+    if (error) { console.error('Erro ao atualizar prova por turma:', error); return null; }
+    return data as TurmaExamRow;
+  }
+  const { data, error } = await supabase.from('turma_exams').insert(body).select().single();
+  if (error) { console.error('Erro ao criar prova por turma:', error); return null; }
+  return data as TurmaExamRow;
+}
+
+/** Excluir prova por turma no Supabase */
+export async function deleteTurmaExamSupabase(id: string): Promise<boolean> {
+  const { error } = await supabase.from('turma_exams').delete().eq('id', id);
+  if (error) { console.error('Erro ao excluir prova por turma:', error); return false; }
+  return true;
+}
+
+/** Buscar uma prova por turma por id */
+export async function getTurmaExamById(id: string): Promise<TurmaExamRow | null> {
+  const { data, error } = await supabase.from('turma_exams').select('*').eq('id', id).maybeSingle();
+  if (error) { console.error('Erro ao buscar prova por turma:', error); return null; }
+  return data as TurmaExamRow | null;
+}
+
+/** Questões do banco (exam_questions) por disciplina */
+export interface ExamQuestionRow {
+  id: string;
+  disciplina_id: string;
+  question: string;
+  options: string[];
+  correct_answer: number;
+  difficulty?: string;
+}
+export async function getQuestionsByDisciplina(disciplinaId: string): Promise<ExamQuestionRow[]> {
+  const { data, error } = await supabase
+    .from('exam_questions')
+    .select('*')
+    .eq('disciplina_id', disciplinaId);
+  if (error) { console.error('Erro ao carregar questões:', error); return []; }
+  return (data || []).map((r: { options?: unknown }) => ({
+    ...r,
+    options: Array.isArray(r.options) ? r.options : []
+  })) as ExamQuestionRow[];
+}
+
+/** Mapear difficulty do Supabase (easy/medium/hard) para UI (facil/medio/dificil) */
+function mapDifficultyFromDb(d?: string): 'facil' | 'medio' | 'dificil' {
+  if (d === 'easy') return 'facil';
+  if (d === 'hard') return 'dificil';
+  return 'medio';
+}
+function mapDifficultyToDb(d: 'facil' | 'medio' | 'dificil'): string {
+  if (d === 'facil') return 'easy';
+  if (d === 'dificil') return 'hard';
+  return 'medium';
+}
+
+/** Tipo usado na tela de Gestão de Provas (Banco de Questões) - compatível com QuestionItem do storage */
+export interface QuestionItemForExam {
+  id: string;
+  disciplinaId: string;
+  courseId: string;
+  question: string;
+  type: 'multiple' | 'essay' | 'truefalse';
+  options?: string[];
+  correctAnswer?: string | number;
+  points: number;
+  difficulty: 'facil' | 'medio' | 'dificil';
+  createdAt: number;
+}
+
+/** Linha bruta de exam_questions retornada pelo Supabase */
+interface ExamQuestionDbRow {
+  id: string;
+  disciplina_id: string;
+  question: string;
+  options?: string[];
+  correct_answer: number;
+  difficulty?: string;
+  created_at?: string;
+}
+
+function mapExamQuestionRowToItem(r: ExamQuestionDbRow): QuestionItemForExam {
+  return {
+    id: r.id,
+    disciplinaId: r.disciplina_id,
+    courseId: '',
+    question: r.question,
+    type: 'multiple',
+    options: Array.isArray(r.options) ? r.options : [],
+    correctAnswer: r.correct_answer,
+    points: 1,
+    difficulty: mapDifficultyFromDb(r.difficulty),
+    createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
+  };
+}
+
+/** Buscar todas as questões do banco (para a aba Banco de Questões na Gestão de Provas) */
+export async function getAllExamQuestions(): Promise<QuestionItemForExam[]> {
+  const { data, error } = await supabase.from('exam_questions').select('*').order('created_at', { ascending: false });
+  if (error) { console.error('Erro ao carregar questões:', error); return []; }
+  return (data || []).map((r: ExamQuestionDbRow) => mapExamQuestionRowToItem(r));
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Salvar ou atualizar questão no Supabase (exam_questions) */
+export async function upsertExamQuestion(question: QuestionItemForExam): Promise<QuestionItemForExam | null> {
+  const correctAnswer = typeof question.correctAnswer === 'string' ? parseInt(question.correctAnswer, 10) : (question.correctAnswer ?? 0);
+  const payload = {
+    disciplina_id: question.disciplinaId,
+    question: question.question,
+    options: question.options && question.options.length > 0 ? question.options : ['', '', '', ''],
+    correct_answer: Number.isNaN(correctAnswer) ? 0 : correctAnswer,
+    difficulty: mapDifficultyToDb(question.difficulty)
+  };
+  const isUuid = question.id && UUID_REGEX.test(question.id);
+  let row: ExamQuestionDbRow | null = null;
+  if (isUuid) {
+    const res = await supabase.from('exam_questions').update(payload).eq('id', question.id).select().single();
+    if (res.error) { console.error('Erro ao atualizar questão:', res.error); return null; }
+    row = res.data as ExamQuestionDbRow | null;
+  } else {
+    const res = await supabase.from('exam_questions').insert(payload).select().single();
+    if (res.error) { console.error('Erro ao inserir questão:', res.error); return null; }
+    row = res.data as ExamQuestionDbRow | null;
+  }
+  if (!row) return null;
+  return mapExamQuestionRowToItem(row);
+}
+
+/** Excluir questão do Supabase */
+export async function deleteExamQuestion(id: string): Promise<boolean> {
+  const { error } = await supabase.from('exam_questions').delete().eq('id', id);
+  if (error) { console.error('Erro ao excluir questão:', error); return false; }
+  return true;
+}
+
+/** Tentativas do aluno em uma prova (turma_exam) */
+export interface StudentAttemptRow {
+  id: string;
+  student_id: string;
+  exam_id: string;
+  answers: number[];
+  score: number;
+  completed_at: string;
+  question_ids?: string[] | null;
+}
+export async function getStudentAttemptsForExam(studentId: string, examId: string): Promise<StudentAttemptRow[]> {
+  const { data, error } = await supabase
+    .from('student_exam_attempts')
+    .select('*')
+    .eq('student_id', studentId)
+    .eq('exam_id', examId)
+    .order('completed_at', { ascending: false });
+  if (error) { console.error('Erro ao carregar tentativas:', error); return []; }
+  return (data || []) as StudentAttemptRow[];
+}
+
+/** Todas as tentativas de uma prova por turma (para o professor ver notas) */
+export async function getAttemptsForExam(examId: string): Promise<StudentAttemptRow[]> {
+  const { data, error } = await supabase
+    .from('student_exam_attempts')
+    .select('*')
+    .eq('exam_id', examId)
+    .order('completed_at', { ascending: false });
+  if (error) { console.error('Erro ao carregar tentativas da prova:', error); return []; }
+  return (data || []) as StudentAttemptRow[];
+}
+
+/** Uma tentativa por id (para Ver Respostas / prova corrigida) */
+export async function getAttemptById(attemptId: string): Promise<StudentAttemptRow | null> {
+  const { data, error } = await supabase
+    .from('student_exam_attempts')
+    .select('*')
+    .eq('id', attemptId)
+    .maybeSingle();
+  if (error) { console.error('Erro ao carregar tentativa:', error); return null; }
+  return data as StudentAttemptRow | null;
+}
+
+/** Salvar tentativa (resposta da prova). question_ids opcional (ordem das questões para mostrar acerto/erro). */
+export async function saveStudentExamAttempt(row: {
+  student_id: string;
+  exam_id: string;
+  answers: number[];
+  score: number;
+  completed_at: string;
+  question_ids?: string[] | null;
+}): Promise<StudentAttemptRow | null> {
+  const payload = { ...row };
+  if (payload.question_ids && Array.isArray(payload.question_ids) && payload.question_ids.length === 0) {
+    delete (payload as { question_ids?: string[] }).question_ids;
+  }
+  let { data, error } = await supabase
+    .from('student_exam_attempts')
+    .insert(payload)
+    .select()
+    .single();
+  if (error && payload.question_ids && (error.message?.includes('column') || error.code === '42703')) {
+    const { student_id, exam_id, answers, score, completed_at } = payload;
+    const fallback = await supabase.from('student_exam_attempts').insert({ student_id, exam_id, answers, score, completed_at }).select().single();
+    if (fallback.error) { console.error('Erro ao salvar tentativa:', fallback.error); return null; }
+    return fallback.data as StudentAttemptRow;
+  }
+  if (error) { console.error('Erro ao salvar tentativa:', error); return null; }
+  return data as StudentAttemptRow;
+}
+
+/** Buscar questões por lista de IDs (mesma ordem pode ser reconstruída no front) */
+export async function getExamQuestionsByIds(ids: string[]): Promise<ExamQuestionRow[]> {
+  if (!ids || ids.length === 0) return [];
+  const { data, error } = await supabase.from('exam_questions').select('*').in('id', ids);
+  if (error) { console.error('Erro ao carregar questões por ids:', error); return []; }
+  const rows = (data || []) as ExamQuestionRow[];
+  const orderMap = new Map(ids.map((id, i) => [id, i]));
+  return rows.slice().sort((a, b) => (orderMap.get(a.id) ?? 999) - (orderMap.get(b.id) ?? 999));
+}
+
+export async function upsertExam(exam: Partial<ExamItem>): Promise<ExamItem | null> {
+  if (exam.id) {
+    const { data, error } = await supabase
+      .from('exams')
+      .update(exam)
+      .eq('id', exam.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar prova:', error); return null; }
+    return data;
+  } else {
+    const { data, error } = await supabase
+      .from('exams')
+      .insert(exam)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar prova:', error); return null; }
+    return data;
+  }
+}
+
+export async function deleteExam(id: string): Promise<boolean> {
+  const { error } = await supabase.from('exams').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar prova:', error); return false; }
+  return true;
+}
+
+// =============================================================================
+// NOTAS
+// =============================================================================
+
+export async function getGrades(): Promise<GradeItem[]> {
+  const { data, error } = await supabase
+    .from('grades')
+    .select('*')
+    .order('created_at', { ascending: false });
+  
+  if (error) {
+    if (error.code !== 'PGRST205') console.error('Erro ao carregar notas:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function getGradesByStudent(studentId: string): Promise<GradeItem[]> {
+  const { data, error } = await supabase
+    .from('grades')
+    .select('*')
+    .eq('student_id', studentId)
+    .order('created_at', { ascending: false });
+  
+  if (error) {
+    if (error.code !== 'PGRST205') console.error('Erro ao carregar notas do aluno:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function upsertGrade(grade: Partial<GradeItem>): Promise<GradeItem | null> {
+  if (grade.id) {
+    const { data, error } = await supabase
+      .from('grades')
+      .update(grade)
+      .eq('id', grade.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar nota:', error); return null; }
+    return data;
+  } else {
+    const { data, error } = await supabase
+      .from('grades')
+      .insert(grade)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao criar nota:', error); return null; }
+    return data;
+  }
+}
+
+export async function deleteGrade(id: string): Promise<boolean> {
+  const { error } = await supabase.from('grades').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar nota:', error); return false; }
+  return true;
+}
+
+/** Nota de prova (0–10) do aluno na disciplina, a partir das tentativas em provas por turma. Retorna null se não houver tentativa. */
+export async function getProvaGradeForStudentDisciplina(studentId: string, disciplinaId: string): Promise<number | null> {
+  const { data: examsData, error: examsError } = await supabase
+    .from('turma_exams')
+    .select('id, total_questions')
+    .eq('disciplina_id', disciplinaId)
+    .eq('is_active', true);
+  if (examsError || !examsData?.length) return null;
+  let best = 0;
+  for (const exam of examsData) {
+    const totalQ = Math.max(1, (exam as { total_questions?: number }).total_questions ?? 10);
+    const { data: attempts } = await supabase
+      .from('student_exam_attempts')
+      .select('score')
+      .eq('exam_id', exam.id)
+      .eq('student_id', studentId);
+    for (const a of attempts || []) {
+      const score = (a as { score?: number }).score ?? 0;
+      const grade = (score / totalQ) * 10;
+      if (grade > best) best = grade;
+    }
+  }
+  return best > 0 ? Math.round(best * 100) / 100 : null;
+}
+
+// =============================================================================
+// ATUALIZAR FOTO DO USUÁRIO
+// =============================================================================
+
+export async function updateUserPhoto(userId: string, photoUrl: string | null): Promise<boolean> {
+  const { error } = await supabase
+    .from('users')
+    .update({ photo_url: photoUrl && photoUrl.trim() ? photoUrl : null })
+    .eq('id', userId);
+  
+  if (error) {
+    console.error('Erro ao atualizar foto:', error);
+    return false;
+  }
+  return true;
+}
+
+export async function updateStudentPhoto(studentId: string, photoUrl: string | null): Promise<boolean> {
+  const { error } = await supabase
+    .from('students')
+    .update({ photo_url: photoUrl && photoUrl.trim() ? photoUrl.trim() : null })
+    .eq('id', studentId);
+  
+  if (error) {
+    console.error('Erro ao atualizar foto do aluno:', error);
+    return false;
+  }
+  return true;
+}
+
+// =============================================================================
+// FREQUÊNCIA / PRESENÇA
+// =============================================================================
+
+export interface AttendanceItem {
+  id: string;
+  event_id?: string;
+  student_id?: string;
+  user_id?: string;
+  turma_id?: string;
+  disciplina_id?: string;
+  course_id?: string;
+  date: string;
+  status: 'presente' | 'ausente' | 'justificado' | 'atrasado';
+  justification?: string;
+  registered_by?: string;
+  registered_at?: string;
+  created_at?: string;
+}
+
+export async function getAttendance(): Promise<AttendanceItem[]> {
+  const { data, error } = await supabase
+    .from('attendance')
+    .select('*')
+    .order('date', { ascending: false });
+  
+  if (error) {
+    if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function getAttendanceByEvent(eventId: string): Promise<AttendanceItem[]> {
+  const { data, error } = await supabase
+    .from('attendance')
+    .select('*')
+    .eq('event_id', eventId)
+    .order('created_at', { ascending: false });
+  
+  if (error) {
+    if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência do evento:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function getAttendanceByStudent(studentId: string): Promise<AttendanceItem[]> {
+  const { data, error } = await supabase
+    .from('attendance')
+    .select('*')
+    .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+    .order('date', { ascending: false });
+  
+  if (error) {
+    if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência do aluno:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function getAttendanceByTurma(turmaId: string): Promise<AttendanceItem[]> {
+  const { data, error } = await supabase
+    .from('attendance')
+    .select('*')
+    .eq('turma_id', turmaId)
+    .order('date', { ascending: false });
+  
+  if (error) {
+    if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência da turma:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function getAttendanceByDateRange(startDate: string, endDate: string): Promise<AttendanceItem[]> {
+  const { data, error } = await supabase
+    .from('attendance')
+    .select('*')
+    .gte('date', startDate)
+    .lte('date', endDate)
+    .order('date', { ascending: false });
+  
+  if (error) {
+    if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência por período:', error);
+    return [];
+  }
+  return data || [];
+}
+
+function newAttendanceId(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)).replace('y', () => (Math.floor(Math.random() * 4) + 8).toString(16));
+}
+
+export async function upsertAttendance(attendance: Partial<AttendanceItem>): Promise<AttendanceItem | null> {
+  if (attendance.id) {
+    const { data, error } = await supabase
+      .from('attendance')
+      .update(attendance)
+      .eq('id', attendance.id)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao atualizar frequência:', error); return null; }
+    return data;
+  } else {
+    const row = { ...attendance, id: attendance.id || newAttendanceId() };
+    const { data, error } = await supabase
+      .from('attendance')
+      .insert(row)
+      .select()
+      .single();
+    if (error) { console.error('Erro ao registrar frequência:', error); return null; }
+    return data;
+  }
+}
+
+export async function upsertAttendanceBatch(attendances: Partial<AttendanceItem>[]): Promise<boolean> {
+  let success = true;
+  
+  for (const attendance of attendances) {
+    // Se já tem id, é um update direto
+    if (attendance.id) {
+      const { error } = await supabase
+        .from('attendance')
+        .update(attendance)
+        .eq('id', attendance.id);
+      if (error) {
+        console.error('Erro ao atualizar frequência:', error);
+        success = false;
+      }
+      continue;
+    }
+    
+    // Se não tem id, verificar se já existe registro para event_id + student_id
+    if (attendance.event_id && attendance.student_id) {
+      const { data: existing } = await supabase
+        .from('attendance')
+        .select('id')
+        .eq('event_id', attendance.event_id)
+        .eq('student_id', attendance.student_id)
+        .maybeSingle();
+      
+      if (existing) {
+        // Update no registro existente
+        const { error } = await supabase
+          .from('attendance')
+          .update(attendance)
+          .eq('id', existing.id);
+        if (error) {
+          console.error('Erro ao atualizar frequência existente:', error);
+          success = false;
+        }
+      } else {
+        // Insert novo registro
+        const { error } = await supabase
+          .from('attendance')
+          .insert({ ...attendance, id: newAttendanceId() });
+        if (error) {
+          console.error('Erro ao inserir frequência:', error);
+          success = false;
+        }
+      }
+    } else {
+      // Sem event_id/student_id, apenas inserir
+      const { error } = await supabase
+        .from('attendance')
+        .insert({ ...attendance, id: attendance.id || newAttendanceId() });
+      if (error) {
+        console.error('Erro ao inserir frequência:', error);
+        success = false;
+      }
+    }
+  }
+  
+  return success;
+}
+
+export async function deleteAttendance(id: string): Promise<boolean> {
+  const { error } = await supabase.from('attendance').delete().eq('id', id);
+  if (error) { console.error('Erro ao deletar frequência:', error); return false; }
+  return true;
+}
+
+// Função para obter estatísticas de frequência de um aluno
+export async function getStudentAttendanceStats(studentId: string): Promise<{
+  total: number;
+  presentes: number;
+  ausentes: number;
+  justificados: number;
+  atrasados: number;
+  percentual: number;
+}> {
+  const attendance = await getAttendanceByStudent(studentId);
+  
+  const total = attendance.length;
+  const presentes = attendance.filter(a => a.status === 'presente').length;
+  const ausentes = attendance.filter(a => a.status === 'ausente').length;
+  const justificados = attendance.filter(a => a.status === 'justificado').length;
+  const atrasados = attendance.filter(a => a.status === 'atrasado').length;
+  
+  // Presenças + justificados + atrasados contam como presença
+  const percentual = total > 0 ? Math.round(((presentes + justificados + atrasados) / total) * 100) : 0;
+  
+  return { total, presentes, ausentes, justificados, atrasados, percentual };
+}
+
+// =============================================================================
+// STUDENT ENROLLMENTS (Matrículas - múltiplos cursos/turmas e disciplinas por turma)
+// =============================================================================
+
+export interface StudentEnrollment {
+  id: string;
+  user_id?: string;
+  student_id?: string;
+  course_id: string;
+  turma_id: string;
+  disciplina_ids: string[];
+  // Campos de status
+  status_id?: string | null;
+  status_changed_at?: string | null;
+  status_reason?: string | null;
+  transferred_to_turma_id?: string | null;
+  // Campos financeiros (contrato por matrícula)
+  num_parcelas?: number | null;
+  data_vencimento?: string | null;
+  valor_sem_desconto?: number | null;
+  valor_com_desconto?: number | null;
+  vendido_por?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** Matrículas do aluno — fonte única: tabela students (course_ids, turma_ids, enrollments_extra). */
+export async function getStudentEnrollments(userId?: string, studentId?: string): Promise<StudentEnrollment[]> {
+  const id = userId || studentId;
+  if (!id) return [];
+  const student = await getStudent(id);
+  if (!student) return [];
+  const cids = Array.isArray(student.course_ids) ? student.course_ids : [];
+  const tids = Array.isArray(student.turma_ids) ? student.turma_ids : [];
+  const extra = Array.isArray(student.enrollments_extra) ? student.enrollments_extra : [];
+  if (cids.length > 0 && tids.length > 0) {
+    return cids.slice(0, tids.length).map((course_id, i) => ({
+      id: `st-${student.id}-${i}`,
+      user_id: student.user_id || student.id,
+      student_id: student.id,
+      course_id,
+      turma_id: tids[i] || '',
+      disciplina_ids: extra[i]?.disciplina_ids ?? []
+    }));
+  }
+  if (student.course_id && student.turma_id) {
+    return [{
+      id: `st-${student.id}-0`,
+      user_id: student.user_id || student.id,
+      student_id: student.id,
+      course_id: student.course_id,
+      turma_id: student.turma_id,
+      disciplina_ids: []
+    }];
+  }
+  return [];
+}
+
+export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollment>): Promise<StudentEnrollment | null> {
+  const row: Record<string, unknown> = {
+    course_id: enrollment.course_id,
+    turma_id: enrollment.turma_id,
+    disciplina_ids: enrollment.disciplina_ids || []
+  };
+  if (enrollment.user_id) row.user_id = enrollment.user_id;
+  if (enrollment.student_id) row.student_id = enrollment.student_id;
+  // Campo de status
+  if (enrollment.status_id !== undefined) row.status_id = enrollment.status_id;
+  // Campos financeiros
+  if (enrollment.num_parcelas !== undefined) row.num_parcelas = enrollment.num_parcelas;
+  if (enrollment.data_vencimento !== undefined) row.data_vencimento = enrollment.data_vencimento;
+  if (enrollment.valor_sem_desconto !== undefined) row.valor_sem_desconto = enrollment.valor_sem_desconto;
+  if (enrollment.valor_com_desconto !== undefined) row.valor_com_desconto = enrollment.valor_com_desconto;
+  if (enrollment.vendido_por !== undefined) row.vendido_por = enrollment.vendido_por;
+  
+  // Verificar se o ID é um UUID válido (não aceita IDs sintéticos como "st-uuid-1")
+  const isValidUUID = enrollment.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(enrollment.id);
+  
+  if (isValidUUID) {
+    const { data, error } = await supabase
+      .from('student_enrollments')
+      .update(row)
+      .eq('id', enrollment.id)
+      .select()
+      .single();
+    if (error) {
+      console.error('Erro ao atualizar matrícula:', error);
+      return null;
+    }
+    return data ? { ...data, disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [] } : null;
+  } else {
+    const { data, error } = await supabase
+      .from('student_enrollments')
+      .insert(row)
+      .select()
+      .single();
+    if (error) {
+      console.error('Erro ao criar matrícula:', error);
+      return null;
+    }
+    return data ? { ...data, disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [] } : null;
+  }
+}
+
+export async function deleteStudentEnrollment(id: string): Promise<boolean> {
+  const { error } = await supabase.from('student_enrollments').delete().eq('id', id);
+  if (error) {
+    console.error('Erro ao deletar matrícula:', error);
+    return false;
+  }
+  return true;
+}
+
+export async function deleteStudentEnrollmentsByTurma(userOrStudentId: string, turmaId: string): Promise<boolean> {
+  const { error } = await supabase
+    .from('student_enrollments')
+    .delete()
+    .eq('turma_id', turmaId)
+    .or(`user_id.eq.${userOrStudentId},student_id.eq.${userOrStudentId}`);
+  if (error) {
+    console.error('Erro ao deletar matrículas da turma:', error);
+    return false;
+  }
+  return true;
+}
+
+/** Matrículas de uma turma — busca da tabela student_enrollments. */
+export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnrollment[]> {
+  // Primeiro, buscar da tabela student_enrollments (fonte principal com status)
+  const { data: enrollmentData, error: enrollmentError } = await supabase
+    .from('student_enrollments')
+    .select('*')
+    .eq('turma_id', turmaId);
+  
+  if (enrollmentError) {
+    console.error('Erro ao carregar matrículas (student_enrollments):', enrollmentError);
+  }
+  
+  const out: StudentEnrollment[] = [];
+  const seenIds = new Set<string>();
+  
+  // Processar matrículas da tabela student_enrollments
+  for (const row of enrollmentData || []) {
+    const key = row.student_id || row.user_id || row.id;
+    seenIds.add(key);
+    out.push({
+      id: row.id,
+      user_id: row.user_id,
+      student_id: row.student_id,
+      course_id: row.course_id,
+      turma_id: row.turma_id,
+      disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
+      status_id: row.status_id,
+      status_changed_at: row.status_changed_at,
+      status_reason: row.status_reason,
+      transferred_to_turma_id: row.transferred_to_turma_id,
+      num_parcelas: row.num_parcelas,
+      data_vencimento: row.data_vencimento,
+      valor_sem_desconto: row.valor_sem_desconto,
+      valor_com_desconto: row.valor_com_desconto,
+      vendido_por: row.vendido_por,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    });
+  }
+  
+  // Fallback: também buscar da tabela students (legacy) para alunos que não têm enrollment formal
+  const { data: studentsData, error: studentsError } = await supabase
+    .from('students')
+    .select('id, user_id, course_ids, turma_ids, enrollments_extra, course_id, turma_id')
+    .order('name');
+    
+  if (studentsError) {
+    console.error('Erro ao carregar alunos (students):', studentsError);
+  }
+  
+  for (const s of studentsData || []) {
+    // Já processado via student_enrollments?
+    if (seenIds.has(s.id) || (s.user_id && seenIds.has(s.user_id))) continue;
+    
+    const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
+    const tids = Array.isArray(s.turma_ids) ? s.turma_ids : [];
+    const extra = Array.isArray(s.enrollments_extra) ? s.enrollments_extra : [];
+    const legacy = s as { course_id?: string; turma_id?: string };
+    
+    if (cids.length > 0 && tids.length > 0) {
+      tids.forEach((tid: string, i: number) => {
+        if (tid === turmaId) {
+          out.push({
+            id: `st-${s.id}-${i}`, // ID sintético para fallback
+            user_id: s.user_id || s.id,
+            student_id: s.id,
+            course_id: cids[i] || '',
+            turma_id: tid,
+            disciplina_ids: extra[i]?.disciplina_ids ?? []
+          });
+        }
+      });
+    } else if (legacy.turma_id === turmaId) {
+      out.push({
+        id: `st-${s.id}-0`, // ID sintético para fallback
+        user_id: s.user_id || s.id,
+        student_id: s.id,
+        course_id: legacy.course_id || cids[0] || '',
+        turma_id: legacy.turma_id || turmaId,
+        disciplina_ids: []
+      });
+    }
+  }
+  
+  return out;
+}
+
+/** Busca matrículas da tabela student_enrollments (com campos financeiros). */
+export async function getEnrollmentsFromTable(studentId?: string, userId?: string): Promise<StudentEnrollment[]> {
+  const id = studentId || userId;
+  if (!id) return [];
+  
+  const { data, error } = await supabase
+    .from('student_enrollments')
+    .select('*')
+    .or(`student_id.eq.${id},user_id.eq.${id}`)
+    .order('created_at', { ascending: true });
+  
+  if (error) {
+    console.error('Erro ao carregar matrículas:', error);
+    return [];
+  }
+  
+  return (data || []).map((row) => ({
+    id: row.id,
+    user_id: row.user_id,
+    student_id: row.student_id,
+    course_id: row.course_id,
+    turma_id: row.turma_id,
+    disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
+    num_parcelas: row.num_parcelas,
+    data_vencimento: row.data_vencimento,
+    valor_sem_desconto: row.valor_sem_desconto,
+    valor_com_desconto: row.valor_com_desconto,
+    vendido_por: row.vendido_por,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  }));
+}
+
+/** Busca uma matrícula específica por ID. */
+export async function getEnrollmentById(enrollmentId: string): Promise<StudentEnrollment | null> {
+  const { data, error } = await supabase
+    .from('student_enrollments')
+    .select('*')
+    .eq('id', enrollmentId)
+    .single();
+  
+  if (error) {
+    console.error('Erro ao carregar matrícula:', error);
+    return null;
+  }
+  
+  if (!data) return null;
+  
+  return {
+    id: data.id,
+    user_id: data.user_id,
+    student_id: data.student_id,
+    course_id: data.course_id,
+    turma_id: data.turma_id,
+    disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [],
+    status_id: data.status_id,
+    status_changed_at: data.status_changed_at,
+    status_reason: data.status_reason,
+    transferred_to_turma_id: data.transferred_to_turma_id,
+    num_parcelas: data.num_parcelas,
+    data_vencimento: data.data_vencimento,
+    valor_sem_desconto: data.valor_sem_desconto,
+    valor_com_desconto: data.valor_com_desconto,
+    vendido_por: data.vendido_por,
+    created_at: data.created_at,
+    updated_at: data.updated_at,
+  };
+}
+
+// =============================================================================
+// ENROLLMENT STATUSES (Status de Matrícula)
+// =============================================================================
+
+export interface EnrollmentStatus {
+  id: string;
+  name: string;
+  color: string;
+  is_system: boolean;
+  order_index: number;
+  requires_reason: boolean;
+  requires_target_turma: boolean;
+  created_at?: string;
+}
+
+export interface EnrollmentStatusHistory {
+  id: string;
+  enrollment_id: string;
+  student_id: string;
+  turma_id: string;
+  old_status_id?: string | null;
+  new_status_id?: string | null;
+  reason?: string | null;
+  transferred_to_turma_id?: string | null;
+  changed_by_name?: string | null;
+  changed_at: string;
+  // Dados expandidos para exibição
+  old_status_name?: string;
+  new_status_name?: string;
+  old_status_color?: string;
+  new_status_color?: string;
+  turma_name?: string;
+  transferred_to_turma_name?: string;
+}
+
+/** Buscar todos os status de matrícula */
+export async function getEnrollmentStatuses(): Promise<EnrollmentStatus[]> {
+  const { data, error } = await supabase
+    .from('enrollment_statuses')
+    .select('*')
+    .order('order_index', { ascending: true });
+  if (error) {
+    console.error('Erro ao carregar status de matrícula:', error);
+    return [];
+  }
+  return (data || []) as EnrollmentStatus[];
+}
+
+/** Criar ou atualizar status de matrícula */
+export async function upsertEnrollmentStatus(status: Partial<EnrollmentStatus>): Promise<EnrollmentStatus | null> {
+  const { data, error } = await supabase
+    .from('enrollment_statuses')
+    .upsert(status)
+    .select()
+    .single();
+  if (error) {
+    console.error('Erro ao salvar status de matrícula:', error);
+    return null;
+  }
+  return data as EnrollmentStatus;
+}
+
+/** Excluir status de matrícula (apenas personalizados) */
+export async function deleteEnrollmentStatus(statusId: string): Promise<boolean> {
+  const { error } = await supabase
+    .from('enrollment_statuses')
+    .delete()
+    .eq('id', statusId)
+    .eq('is_system', false); // Previne exclusão de status do sistema
+  if (error) {
+    console.error('Erro ao excluir status:', error);
+    return false;
+  }
+  return true;
+}
+
+/** Atualizar status de uma matrícula com histórico */
+export async function updateEnrollmentStatus(
+  enrollmentId: string,
+  newStatusId: string,
+  reason?: string,
+  transferredToTurmaId?: string,
+  changedByName?: string
+): Promise<boolean> {
+  // Verificar se é um ID sintético (fallback do students table)
+  const isSyntheticId = enrollmentId.startsWith('st-');
+  
+  let enrollment: StudentEnrollment | null = null;
+  let realEnrollmentId = enrollmentId;
+  
+  if (isSyntheticId) {
+    // ID sintético: st-{studentId}-{index}
+    // Precisamos criar um registro real em student_enrollments
+    const parts = enrollmentId.split('-');
+    // Format: st-{uuid parts}-index => st-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx-0
+    // UUID has 5 parts separated by -, so synthetic ID has: st + 5 uuid parts + index
+    const studentId = parts.slice(1, -1).join('-'); // Remove 'st-' prefix and index suffix
+    const cleanStudentId = studentId;
+    
+    // Buscar dados do aluno
+    const { data: studentData, error: studentError } = await supabase
+      .from('students')
+      .select('id, user_id, course_id, turma_id, course_ids, turma_ids')
+      .eq('id', cleanStudentId)
+      .single();
+    
+    if (studentError || !studentData) {
+      console.error('Erro ao buscar aluno para criar enrollment:', studentError);
+      return false;
+    }
+    
+    // Determinar course_id e turma_id
+    const courseIds = Array.isArray(studentData.course_ids) ? studentData.course_ids : [];
+    const turmaIds = Array.isArray(studentData.turma_ids) ? studentData.turma_ids : [];
+    const indexStr = parts[parts.length - 1];
+    const index = parseInt(indexStr, 10) || 0;
+    
+    const courseId = courseIds[index] || studentData.course_id || '';
+    const turmaId = turmaIds[index] || studentData.turma_id || '';
+    
+    if (!turmaId) {
+      console.error('Não foi possível determinar turma_id para criar enrollment');
+      return false;
+    }
+    
+    // Criar registro real em student_enrollments
+    const { data: newEnrollment, error: createError } = await supabase
+      .from('student_enrollments')
+      .insert({
+        student_id: cleanStudentId,
+        user_id: studentData.user_id,
+        course_id: courseId,
+        turma_id: turmaId,
+        status_id: newStatusId,
+        status_changed_at: new Date().toISOString(),
+        status_reason: reason || null,
+        transferred_to_turma_id: transferredToTurmaId || null,
+      })
+      .select()
+      .single();
+    
+    if (createError || !newEnrollment) {
+      console.error('Erro ao criar enrollment real:', createError);
+      return false;
+    }
+    
+    realEnrollmentId = newEnrollment.id;
+    enrollment = {
+      id: newEnrollment.id,
+      student_id: cleanStudentId,
+      user_id: studentData.user_id,
+      course_id: courseId,
+      turma_id: turmaId,
+      disciplina_ids: [],
+      status_id: null, // status anterior era null
+    };
+    
+    // Registrar no histórico
+    await supabase.from('enrollment_status_history').insert({
+      enrollment_id: realEnrollmentId,
+      student_id: cleanStudentId,
+      turma_id: turmaId,
+      old_status_id: null,
+      new_status_id: newStatusId,
+      reason: reason || null,
+      transferred_to_turma_id: transferredToTurmaId || null,
+      changed_by_name: changedByName || null,
+    });
+    
+    return true;
+  }
+  
+  // ID real: buscar e atualizar normalmente
+  // 1. Buscar matrícula atual
+  enrollment = await getEnrollmentById(enrollmentId);
+  if (!enrollment) return false;
+
+  // 2. Atualizar a matrícula
+  const { error: updateError } = await supabase
+    .from('student_enrollments')
+    .update({
+      status_id: newStatusId,
+      status_changed_at: new Date().toISOString(),
+      status_reason: reason || null,
+      transferred_to_turma_id: transferredToTurmaId || null,
+    })
+    .eq('id', enrollmentId);
+
+  if (updateError) {
+    console.error('Erro ao atualizar status da matrícula:', updateError);
+    return false;
+  }
+
+  // 3. Registrar no histórico
+  const { error: historyError } = await supabase
+    .from('enrollment_status_history')
+    .insert({
+      enrollment_id: enrollmentId,
+      student_id: enrollment.student_id || enrollment.user_id,
+      turma_id: enrollment.turma_id,
+      old_status_id: enrollment.status_id || null,
+      new_status_id: newStatusId,
+      reason: reason || null,
+      transferred_to_turma_id: transferredToTurmaId || null,
+      changed_by_name: changedByName || null,
+    });
+
+  if (historyError) {
+    console.error('Erro ao registrar histórico de status:', historyError);
+    // Não retorna false pois a atualização principal funcionou
+  }
+
+  return true;
+}
+
+/** Buscar histórico de status de um aluno */
+export async function getEnrollmentStatusHistoryByStudent(studentId?: string, userId?: string): Promise<EnrollmentStatusHistory[]> {
+  let query = supabase
+    .from('enrollment_status_history')
+    .select('*')
+    .order('changed_at', { ascending: false });
+
+  // Filtrar por student_id que pode ser o userId (para users) ou studentId (para students table)
+  if (studentId) {
+    query = query.eq('student_id', studentId);
+  } else if (userId) {
+    query = query.eq('student_id', userId);
+  } else {
+    return [];
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    console.error('Erro ao carregar histórico de status:', error);
+    return [];
+  }
+
+  // Buscar dados relacionados para expandir
+  const [statuses, turmas] = await Promise.all([
+    getEnrollmentStatuses(),
+    getTurmas()
+  ]);
+
+  return (data || []).map(h => {
+    const oldStatus = statuses.find(s => s.id === h.old_status_id);
+    const newStatus = statuses.find(s => s.id === h.new_status_id);
+    const turma = turmas.find(t => t.id === h.turma_id);
+    const transferredTurma = h.transferred_to_turma_id 
+      ? turmas.find(t => t.id === h.transferred_to_turma_id) 
+      : null;
+
+    return {
+      ...h,
+      old_status_name: oldStatus?.name,
+      new_status_name: newStatus?.name,
+      old_status_color: oldStatus?.color,
+      new_status_color: newStatus?.color,
+      turma_name: turma?.name,
+      transferred_to_turma_name: transferredTurma?.name,
+    } as EnrollmentStatusHistory;
+  });
+}
+
+/** Buscar histórico de status de uma matrícula específica */
+export async function getEnrollmentStatusHistoryByEnrollment(enrollmentId: string): Promise<EnrollmentStatusHistory[]> {
+  const { data, error } = await supabase
+    .from('enrollment_status_history')
+    .select('*')
+    .eq('enrollment_id', enrollmentId)
+    .order('changed_at', { ascending: false });
+
+  if (error) {
+    console.error('Erro ao carregar histórico de status:', error);
+    return [];
+  }
+
+  return (data || []) as EnrollmentStatusHistory[];
+}
+
+// =============================================================================
+// ACCESS LOGS (Últimos Acessos no painel de gestão)
+// =============================================================================
+
+export interface AccessLogRow {
+  id: string;
+  user_id: string;
+  user_name: string;
+  user_role: string;
+  action: string;
+  resource: string;
+  created_at: string;
+}
+
+export async function insertAccessLog(
+  userId: string,
+  userName: string,
+  userRole: string,
+  action: string,
+  resource: string
+): Promise<void> {
+  try {
+    await supabase.from('access_logs').insert({
+      user_id: userId,
+      user_name: userName,
+      user_role: userRole,
+      action,
+      resource,
+    });
+  } catch (e) {
+    console.warn('[access_logs] insert failed:', e);
+  }
+}
+
+export async function getRecentAccessLogsFromSupabase(limit: number = 20): Promise<AccessLogRow[]> {
+  const { data, error } = await supabase
+    .from('access_logs')
+    .select('id, user_id, user_name, user_role, action, resource, created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) {
+    console.warn('[access_logs] fetch failed:', error);
+    return [];
+  }
+  return (data || []) as AccessLogRow[];
+}
+
+/** Retorna a quantidade de acessos registrados hoje (para o card "Acessos Hoje"). */
+export async function getTodayAccessCountFromSupabase(): Promise<number> {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const iso = today.toISOString();
+  const { count, error } = await supabase
+    .from('access_logs')
+    .select('id', { count: 'exact', head: true })
+    .gte('created_at', iso);
+  if (error) {
+    console.warn('[access_logs] count today failed:', error);
+    return 0;
+  }
+  return count ?? 0;
+}
+
+// =============================================================================
+// NOTIFICADORES (avisos por e-mail)
+// =============================================================================
+
+export type NotificationTypeKind = 'frequencia' | 'aniversario' | 'feriados_ferias' | 'custom';
+
+export interface NotificationTypeItem {
+  id: string;
+  name: string;
+  type: NotificationTypeKind;
+  description?: string;
+  config: Record<string, unknown>;
+  subject_template: string;
+  body_template: string;
+  is_active: boolean;
+  is_system: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+function mapNotificationTypeRow(r: Record<string, unknown>): NotificationTypeItem {
+  return {
+    id: String(r.id ?? ''),
+    name: String(r.name ?? ''),
+    type: (r.type as NotificationTypeKind) || 'custom',
+    description: r.description != null ? String(r.description) : undefined,
+    config: (r.config as Record<string, unknown>) || {},
+    subject_template: String(r.subject_template ?? ''),
+    body_template: String(r.body_template ?? ''),
+    is_active: Boolean(r.is_active ?? true),
+    is_system: Boolean(r.is_system ?? false),
+    created_at: r.created_at != null ? String(r.created_at) : undefined,
+    updated_at: r.updated_at != null ? String(r.updated_at) : undefined,
+  };
+}
+
+export async function getNotificationTypes(): Promise<NotificationTypeItem[]> {
+  const { data, error } = await supabase
+    .from('notification_types')
+    .select('*')
+    .order('type');
+  if (error) {
+    console.error('Erro ao carregar tipos de notificação:', error);
+    return [];
+  }
+  return ((data ?? []) as Record<string, unknown>[]).map(mapNotificationTypeRow);
+}
+
+export async function upsertNotificationType(item: Partial<NotificationTypeItem>): Promise<NotificationTypeItem | null> {
+  const payload: Record<string, unknown> = {
+    name: item.name,
+    type: item.type,
+    description: item.description ?? null,
+    config: item.config ?? {},
+    subject_template: item.subject_template ?? '',
+    body_template: item.body_template ?? '',
+    is_active: item.is_active ?? true,
+    updated_at: new Date().toISOString(),
+  };
+  if (item.id) {
+    const { data, error } = await supabase
+      .from('notification_types')
+      .update(payload)
+      .eq('id', item.id)
+      .select()
+      .single();
+    if (error) {
+      console.error('Erro ao atualizar tipo de notificação:', error);
+      return null;
+    }
+    return data ? mapNotificationTypeRow(data as Record<string, unknown>) : null;
+  } else {
+    const { data, error } = await supabase
+      .from('notification_types')
+      .insert({ ...payload, is_system: false })
+      .select()
+      .single();
+    if (error) {
+      console.error('Erro ao criar tipo de notificação:', error);
+      return null;
+    }
+    return data ? mapNotificationTypeRow(data as Record<string, unknown>) : null;
+  }
+}
+
+export async function deleteNotificationType(id: string): Promise<boolean> {
+  const { error } = await supabase.from('notification_types').delete().eq('id', id).eq('is_system', false);
+  if (error) {
+    console.error('Erro ao excluir tipo de notificação:', error);
+    return false;
+  }
+  return true;
+}
+
+export async function getNotificationConfig(key: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('notification_config')
+    .select('value')
+    .eq('key', key)
+    .maybeSingle();
+  if (error) {
+    console.warn('Erro ao carregar config de notificação:', error);
+    return null;
+  }
+  return data?.value ?? null;
+}
+
+export async function setNotificationConfig(key: string, value: string): Promise<boolean> {
+  const { error } = await supabase.from('notification_config').upsert(
+    { key, value, updated_at: new Date().toISOString() },
+    { onConflict: 'key' }
+  );
+  if (error) {
+    console.error('Erro ao salvar config de notificação:', error);
+    return false;
+  }
+  return true;
+}
+
+/** Dispara o envio de notificações pela Edge Function. Exige secret igual ao NOTIFICATION_CRON_SECRET configurado na função.
+ * testDate: opcional, formato YYYY-MM-DD — simula "hoje" para aniversários (para teste). */
+export async function triggerSendNotifications(cronSecret: string, options?: { testDate?: string }): Promise<{ ok: boolean; message?: string; results?: unknown }> {
+  const headers: Record<string, string> = { 'X-Cron-Secret': cronSecret };
+  if (options?.testDate?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(options.testDate.trim())) {
+    headers['X-Test-Date'] = options.testDate.trim();
+  }
+  const { data, error } = await supabase.functions.invoke('clever-worker', {
+    headers,
+  });
+  if (error) {
+    return { ok: false, message: error.message || 'Erro ao chamar envio de notificações.' };
+  }
+  const body = data as { error?: string; message?: string; results?: unknown };
+  if (body?.error) {
+    return { ok: false, message: body.error };
+  }
+  return { ok: true, message: body?.message, results: body?.results };
+}

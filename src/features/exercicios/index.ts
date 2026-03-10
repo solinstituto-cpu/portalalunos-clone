@@ -1,0 +1,74 @@
+// =============================================================================
+// EXERCÍCIOS - Exports
+// =============================================================================
+
+// Exercise Service
+export {
+  // Types
+  type ExerciseQuestion,
+  type ExerciseSet,
+  type Exercise,
+  type ExerciseWithAttempts,
+  type ExerciseSubmission,
+  type ExerciseBonus,
+  type ExerciseStats,
+  type StudentExerciseStats,
+  // Exercise Questions (Banco de Questões)
+  getExerciseQuestions,
+  getExerciseQuestionById,
+  createExerciseQuestion,
+  updateExerciseQuestion,
+  deleteExerciseQuestion,
+  // Exercise Sets (Conjuntos)
+  getExerciseSets,
+  getExerciseSetById,
+  createExerciseSet,
+  updateExerciseSet,
+  deleteExerciseSet,
+  // Exercises
+  getExercises,
+  getExerciseById,
+  getExerciseWithQuestions,
+  createExercise,
+  updateExercise,
+  deleteExercise,
+  addQuestionToExercise,
+  removeQuestionFromExercise,
+  updateExerciseQuestions,
+  // Submissions
+  getExerciseSubmissions,
+  getStudentExerciseAttempts,
+  getCompletedAttempts,
+  getInProgressAttempt,
+  getAllInProgressAttempts,
+  calculateTimeRemaining,
+  startExerciseAttempt,
+  submitExerciseAttempt,
+  // Bonuses
+  getStudentBonuses,
+  grantBonus,
+  checkAndGrantBonus,
+  // Student View
+  getAvailableExercisesForStudent,
+  // Statistics
+  getExerciseStatistics,
+  getStudentExerciseStatistics
+} from './services/exerciseService';
+
+// Practical Grade Service
+export {
+  // Types
+  type PracticalGrade,
+  type StudentGradeSummary,
+  // CRUD
+  getPracticalGrades,
+  getPracticalGrade,
+  upsertPracticalGrade,
+  deletePracticalGrade,
+  batchUpsertPracticalGrades,
+  // Cálculo de Média
+  calculateStudentGrade,
+  // Relatórios
+  getClassGrades,
+  getStudentAllGrades
+} from './services/practicalGradeService';

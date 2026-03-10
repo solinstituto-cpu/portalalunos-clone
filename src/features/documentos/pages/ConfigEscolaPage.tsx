@@ -1,0 +1,995 @@
+// =============================================
+// PÁGINA: CONFIGURAÇÕES DA ESCOLA
+// =============================================
+
+import { useState, useEffect } from 'react';
+import {
+  BuildingOfficeIcon,
+  PhotoIcon,
+  CheckIcon,
+  CalendarDaysIcon,
+  PlusIcon,
+  TrashIcon,
+} from '@heroicons/react/24/outline';
+import { supabase } from '../../../lib/supabase';
+import type { SchoolSettings, EventTypeConfig } from '../types';
+
+const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
+  { value: 'presencial', label: 'Presencial', hasLink: false, hasRoom: true },
+  { value: 'online', label: 'Online', hasLink: true, hasRoom: false },
+  { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
+];
+
+const DEFAULT_SETTINGS: SchoolSettings = {
+  id: '',
+  name: 'Instituto Sol',
+  cnpj: '',
+  address: '',
+  city: '',
+  state: '',
+  phone: '',
+  email: '',
+  logo_url: '',
+  director_name: '',
+  coordinator_name: '',
+  agenda_start_hour: 7,
+  agenda_end_hour: 22,
+  event_types: DEFAULT_EVENT_TYPES,
+  period_label: 'Semestre',
+  period_count: 2,
+  login_banner_image_url: '',
+  login_banner_link: '',
+  login_subtitle: '',
+  login_primary_color: '',
+  login_button_color: '',
+  director_signature_url: '',
+  coordinator_signature_url: '',
+  carteirinha_validity_months: 12,
+  // Critérios de aprovação
+  min_average_approval: 7.0,
+  min_frequency_approval: 75.0,
+  recovery_min_average: 4.0,
+  recovery_max_average: 6.9,
+  // Opções de turmas
+  turma_shifts: [
+    { value: 'manha', label: 'Manhã' },
+    { value: 'tarde', label: 'Tarde' },
+    { value: 'noite', label: 'Noite' },
+  ],
+  turma_statuses: [
+    { value: 'ativa', label: 'Ativa' },
+    { value: 'inativa', label: 'Inativa' },
+    { value: 'concluida', label: 'Concluída' },
+  ],
+};
+
+export default function ConfigEscolaPage() {
+  const [settings, setSettings] = useState<SchoolSettings>(DEFAULT_SETTINGS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    loadSettings();
+  }, []);
+
+  async function loadSettings() {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const { data, error } = await supabase
+        .from('school_settings')
+        .select('*')
+        .maybeSingle();
+
+      if (error) {
+        setLoadError('Tabela de configurações pode não existir no banco. Use o formulário abaixo e salve para criar.');
+        setSettings({ ...DEFAULT_SETTINGS });
+        return;
+      }
+      if (data) {
+        const merged = { ...DEFAULT_SETTINGS, ...data } as SchoolSettings;
+        if (typeof (data as { event_types?: unknown }).event_types === 'string') {
+          try {
+            const arr = JSON.parse((data as { event_types: string }).event_types);
+            merged.event_types = Array.isArray(arr) ? arr : DEFAULT_EVENT_TYPES;
+          } catch {
+            merged.event_types = DEFAULT_EVENT_TYPES;
+          }
+        } else if (!Array.isArray(merged.event_types)) {
+          merged.event_types = DEFAULT_EVENT_TYPES;
+        }
+        // Parse turma_shifts
+        if (typeof (data as { turma_shifts?: unknown }).turma_shifts === 'string') {
+          try {
+            const arr = JSON.parse((data as { turma_shifts: string }).turma_shifts);
+            merged.turma_shifts = Array.isArray(arr) ? arr : DEFAULT_SETTINGS.turma_shifts;
+          } catch {
+            merged.turma_shifts = DEFAULT_SETTINGS.turma_shifts;
+          }
+        } else if (!Array.isArray(merged.turma_shifts)) {
+          merged.turma_shifts = DEFAULT_SETTINGS.turma_shifts;
+        }
+        // Parse turma_statuses
+        if (typeof (data as { turma_statuses?: unknown }).turma_statuses === 'string') {
+          try {
+            const arr = JSON.parse((data as { turma_statuses: string }).turma_statuses);
+            merged.turma_statuses = Array.isArray(arr) ? arr : DEFAULT_SETTINGS.turma_statuses;
+          } catch {
+            merged.turma_statuses = DEFAULT_SETTINGS.turma_statuses;
+          }
+        } else if (!Array.isArray(merged.turma_statuses)) {
+          merged.turma_statuses = DEFAULT_SETTINGS.turma_statuses;
+        }
+        if (merged.period_label == null) merged.period_label = 'Semestre';
+        if (merged.period_count == null) merged.period_count = 2;
+        setSettings(merged);
+      } else {
+        setSettings({ ...DEFAULT_SETTINGS });
+      }
+    } catch {
+      setLoadError('Erro ao carregar. Verifique a conexão.');
+      setSettings({ ...DEFAULT_SETTINGS });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSave() {
+    if (!settings) return;
+
+    setSaving(true);
+    setLoadError(null);
+    try {
+      const eventTypesPayload = Array.isArray(settings.event_types)
+        ? JSON.stringify(settings.event_types)
+        : null;
+      const turmaShiftsPayload = Array.isArray(settings.turma_shifts)
+        ? JSON.stringify(settings.turma_shifts)
+        : null;
+      const turmaStatusesPayload = Array.isArray(settings.turma_statuses)
+        ? JSON.stringify(settings.turma_statuses)
+        : null;
+      if (settings.id) {
+        const payload = {
+          ...settings,
+          event_types: eventTypesPayload,
+          turma_shifts: turmaShiftsPayload,
+          turma_statuses: turmaStatusesPayload,
+          period_label: settings.period_label ?? 'Semestre',
+          period_count: settings.period_count ?? 2,
+        };
+        const { error } = await supabase
+          .from('school_settings')
+          .update(payload)
+          .eq('id', settings.id);
+        if (error) throw error;
+      } else {
+        const { data: inserted, error } = await supabase
+          .from('school_settings')
+          .insert({
+            name: settings.name?.trim() || null,
+            cnpj: settings.cnpj || null,
+            address: settings.address || null,
+            city: settings.city || null,
+            state: settings.state || null,
+            phone: settings.phone || null,
+            email: settings.email || null,
+            logo_url: settings.logo_url || null,
+            director_name: settings.director_name || null,
+            coordinator_name: settings.coordinator_name || null,
+            agenda_start_hour: settings.agenda_start_hour ?? 7,
+            agenda_end_hour: settings.agenda_end_hour ?? 22,
+            event_types: eventTypesPayload,
+            period_label: settings.period_label ?? 'Semestre',
+            period_count: settings.period_count ?? 2,
+            login_banner_image_url: settings.login_banner_image_url || null,
+            login_banner_link: settings.login_banner_link || null,
+            login_subtitle: settings.login_subtitle || null,
+            login_primary_color: (settings.login_primary_color || '').trim() || null,
+            login_button_color: (settings.login_button_color || '').trim() || null,
+            director_signature_url: settings.director_signature_url || null,
+            coordinator_signature_url: settings.coordinator_signature_url || null,
+            carteirinha_validity_months: settings.carteirinha_validity_months ?? 12,
+            min_average_approval: settings.min_average_approval ?? 7.0,
+            min_frequency_approval: settings.min_frequency_approval ?? 75.0,
+            recovery_min_average: settings.recovery_min_average ?? 4.0,
+            recovery_max_average: settings.recovery_max_average ?? 6.9,
+            turma_shifts: turmaShiftsPayload,
+            turma_statuses: turmaStatusesPayload,
+          })
+          .select()
+          .single();
+        if (error) throw error;
+        if (inserted) {
+          const merged = { ...DEFAULT_SETTINGS, ...inserted } as SchoolSettings;
+          if (typeof (inserted as { event_types?: unknown }).event_types === 'string') {
+            try {
+              const arr = JSON.parse((inserted as { event_types: string }).event_types);
+              merged.event_types = Array.isArray(arr) ? arr : DEFAULT_EVENT_TYPES;
+            } catch {
+              merged.event_types = DEFAULT_EVENT_TYPES;
+            }
+          }
+          setSettings(merged);
+        }
+      }
+      setSaved(true);
+      try {
+        if (settings.login_primary_color && /^#[0-9A-Fa-f]{6}$/i.test(settings.login_primary_color.trim())) {
+          localStorage.setItem('school_login_primary_color', settings.login_primary_color.trim());
+        } else {
+          localStorage.removeItem('school_login_primary_color');
+        }
+        if (settings.login_button_color && /^#[0-9A-Fa-f]{6}$/i.test(settings.login_button_color.trim())) {
+          localStorage.setItem('school_login_button_color', settings.login_button_color.trim());
+        } else {
+          localStorage.removeItem('school_login_button_color');
+        }
+      } catch (_) { /* ignore */ }
+      setTimeout(() => setSaved(false), 3000);
+    } catch (err: unknown) {
+      const msg = err && typeof (err as { message?: string }).message === 'string' ? (err as { message: string }).message : 'Erro ao salvar.';
+      setLoadError(msg + ' Confira se a tabela school_settings existe no Supabase.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setSettings({ ...settings, logo_url: event.target?.result as string });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleBannerUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setSettings({ ...settings, login_banner_image_url: event.target?.result as string });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleDirectorSignatureUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setSettings({ ...settings, director_signature_url: event.target?.result as string });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleCoordinatorSignatureUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setSettings({ ...settings, coordinator_signature_url: event.target?.result as string });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6">
+      <div className="max-w-3xl mx-auto">
+        <div className="mb-8">
+          <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-3">
+            <BuildingOfficeIcon className="w-8 h-8 text-orange-500" />
+            Configurações da Escola
+          </h1>
+          <p className="text-gray-600 mt-2">
+            Dados que aparecerão nos documentos gerados (incluindo o logo usado em todos os documentos).
+          </p>
+        </div>
+
+        {loadError && (
+          <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-sm">
+            {loadError}
+          </div>
+        )}
+
+        <div className="bg-white rounded-xl shadow-lg p-6 space-y-6">
+          {/* Logo (tela de login e documentos: carteirinha, boletim, histórico, declaração, atestado, contrato) */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Logo da Escola
+            </label>
+            <p className="text-xs text-gray-500 mb-2">
+              Este logo será exibido em todos os documentos gerados que possuem logo (carteirinha, boletim, histórico, declaração, atestado, contrato).
+            </p>
+            <div className="flex items-center gap-4">
+              <div className="w-24 h-24 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden">
+                {settings.logo_url ? (
+                  <img src={settings.logo_url} alt="Logo" className="w-full h-full object-contain" />
+                ) : (
+                  <PhotoIcon className="w-8 h-8 text-gray-400" />
+                )}
+              </div>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleLogoUpload}
+                className="text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+              />
+            </div>
+          </div>
+
+          {/* Validade da carteirinha de estudante */}
+          <div className="pt-4 border-t border-gray-200">
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Validade da carteirinha de estudante
+            </label>
+            <p className="text-xs text-gray-500 mb-2">
+              Período de validade em meses a partir da data de emissão. Ex.: 12 = 1 ano. Esta data aparece como &quot;Válida até&quot; na carteirinha.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={settings.carteirinha_validity_months ?? 12}
+                onChange={(e) => setSettings({ ...settings, carteirinha_validity_months: parseInt(e.target.value, 10) || 12 })}
+                className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+              <span className="text-sm text-gray-600">meses</span>
+            </div>
+          </div>
+
+          {/* Critérios de Aprovação */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 mb-2">Critérios de Aprovação</h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Defina os critérios de aprovação e recuperação que serão aplicados nos documentos (boletins, históricos) e no portal do aluno.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Média mínima para aprovação
+                </label>
+                <p className="text-xs text-gray-500 mb-2">
+                  Nota mínima para ser considerado aprovado (ex.: 7.0)
+                </p>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={10}
+                  value={settings.min_average_approval ?? 7.0}
+                  onChange={(e) => setSettings({ ...settings, min_average_approval: parseFloat(e.target.value) || 7.0 })}
+                  className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Frequência mínima para aprovação (%)
+                </label>
+                <p className="text-xs text-gray-500 mb-2">
+                  Percentual mínimo de presença (ex.: 75%)
+                </p>
+                <input
+                  type="number"
+                  step="1"
+                  min={0}
+                  max={100}
+                  value={settings.min_frequency_approval ?? 75}
+                  onChange={(e) => setSettings({ ...settings, min_frequency_approval: parseInt(e.target.value, 10) || 75 })}
+                  className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Média mínima para recuperação
+                </label>
+                <p className="text-xs text-gray-500 mb-2">
+                  Nota mínima para ter direito à prova de recuperação (ex.: 4.0)
+                </p>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={10}
+                  value={settings.recovery_min_average ?? 4.0}
+                  onChange={(e) => setSettings({ ...settings, recovery_min_average: parseFloat(e.target.value) || 4.0 })}
+                  className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Média máxima para recuperação
+                </label>
+                <p className="text-xs text-gray-500 mb-2">
+                  Nota máxima para ter direito à prova de recuperação (ex.: 6.9)
+                </p>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={10}
+                  value={settings.recovery_max_average ?? 6.9}
+                  onChange={(e) => setSettings({ ...settings, recovery_max_average: parseFloat(e.target.value) || 6.9 })}
+                  className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Opções de Turmas */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 mb-2">Opções de Turmas</h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Configure os turnos e status disponíveis ao criar ou editar turmas.
+            </p>
+
+            {/* Turnos */}
+            <div className="mb-6">
+              <h3 className="text-md font-medium text-gray-700 mb-2">Turnos</h3>
+              <div className="space-y-2">
+                {(settings.turma_shifts ?? []).map((shift, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Valor (ex.: manha)"
+                      value={shift.value}
+                      onChange={(e) => {
+                        const arr = [...(settings.turma_shifts ?? [])];
+                        arr[idx] = { ...arr[idx], value: e.target.value };
+                        setSettings({ ...settings, turma_shifts: arr });
+                      }}
+                      className="w-32 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900 text-sm"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Rótulo (ex.: Manhã)"
+                      value={shift.label}
+                      onChange={(e) => {
+                        const arr = [...(settings.turma_shifts ?? [])];
+                        arr[idx] = { ...arr[idx], label: e.target.value };
+                        setSettings({ ...settings, turma_shifts: arr });
+                      }}
+                      className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const arr = (settings.turma_shifts ?? []).filter((_, i) => i !== idx);
+                        setSettings({ ...settings, turma_shifts: arr });
+                      }}
+                      className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg"
+                    >
+                      <TrashIcon className="w-5 h-5" />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const arr = [...(settings.turma_shifts ?? []), { value: '', label: '' }];
+                    setSettings({ ...settings, turma_shifts: arr });
+                  }}
+                  className="flex items-center gap-1 text-sm text-orange-600 hover:text-orange-700"
+                >
+                  <PlusIcon className="w-4 h-4" /> Adicionar turno
+                </button>
+              </div>
+            </div>
+
+            {/* Status */}
+            <div>
+              <h3 className="text-md font-medium text-gray-700 mb-2">Status</h3>
+              <div className="space-y-2">
+                {(settings.turma_statuses ?? []).map((status, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Valor (ex.: ativa)"
+                      value={status.value}
+                      onChange={(e) => {
+                        const arr = [...(settings.turma_statuses ?? [])];
+                        arr[idx] = { ...arr[idx], value: e.target.value };
+                        setSettings({ ...settings, turma_statuses: arr });
+                      }}
+                      className="w-32 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900 text-sm"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Rótulo (ex.: Ativa)"
+                      value={status.label}
+                      onChange={(e) => {
+                        const arr = [...(settings.turma_statuses ?? [])];
+                        arr[idx] = { ...arr[idx], label: e.target.value };
+                        setSettings({ ...settings, turma_statuses: arr });
+                      }}
+                      className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const arr = (settings.turma_statuses ?? []).filter((_, i) => i !== idx);
+                        setSettings({ ...settings, turma_statuses: arr });
+                      }}
+                      className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg"
+                    >
+                      <TrashIcon className="w-5 h-5" />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const arr = [...(settings.turma_statuses ?? []), { value: '', label: '' }];
+                    setSettings({ ...settings, turma_statuses: arr });
+                  }}
+                  className="flex items-center gap-1 text-sm text-orange-600 hover:text-orange-700"
+                >
+                  <PlusIcon className="w-4 h-4" /> Adicionar status
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Banner da tela de login */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 mb-2">Banner da tela de login</h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Imagem exibida no painel esquerdo da tela de login (ex.: anúncio de cursos novos ou recados aos alunos). Opcionalmente, defina um link para o banner ser clicável.
+            </p>
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
+              <strong>Tamanho recomendado:</strong> proporção <strong>4:3</strong> (ex.: 800×600 px ou 1200×900 px) para ficar nítido no desktop.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-4 items-start">
+              <div className="w-40 h-40 rounded-xl border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden bg-gray-50 shrink-0 ring-2 ring-white shadow-inner">
+                {settings.login_banner_image_url ? (
+                  <img src={settings.login_banner_image_url} alt="Banner login" className="w-full h-full object-cover" />
+                ) : (
+                  <PhotoIcon className="w-10 h-10 text-gray-400" />
+                )}
+              </div>
+              <div className="flex-1 space-y-3 min-w-0">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleBannerUpload}
+                  className="text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                />
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Link ao clicar no banner (opcional)</label>
+                  <input
+                    type="url"
+                    placeholder="https://..."
+                    value={settings.login_banner_link || ''}
+                    onChange={(e) => setSettings({ ...settings, login_banner_link: e.target.value.trim() })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 pt-4 border-t border-gray-200">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Texto abaixo do nome na tela de login</label>
+              <p className="text-xs text-gray-500 mb-2">Ex.: &quot;Acesse sua conta para acompanhar aulas, materiais e sua jornada de aprendizado.&quot; Deixe vazio para não exibir.</p>
+              <input
+                type="text"
+                placeholder="Opcional"
+                value={settings.login_subtitle || ''}
+                onChange={(e) => setSettings({ ...settings, login_subtitle: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+            </div>
+            <div className="mt-4 pt-4 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Cor principal do login</label>
+                <p className="text-xs text-gray-500 mb-2">Fundo do painel esquerdo (laranja grande). Hex, ex.: #ea580c</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={settings.login_primary_color && /^#[0-9A-Fa-f]{6}$/.test(settings.login_primary_color) ? settings.login_primary_color : '#ea580c'}
+                    onChange={(e) => setSettings({ ...settings, login_primary_color: e.target.value })}
+                    className="w-10 h-10 rounded border border-gray-300 cursor-pointer"
+                  />
+                  <input
+                    type="text"
+                    placeholder="#ea580c"
+                    value={settings.login_primary_color || ''}
+                    onChange={(e) => setSettings({ ...settings, login_primary_color: e.target.value })}
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Cor do botão Entrar</label>
+                <p className="text-xs text-gray-500 mb-2">Botão de login. Hex, ex.: #d97706</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={settings.login_button_color && /^#[0-9A-Fa-f]{6}$/.test(settings.login_button_color) ? settings.login_button_color : '#d97706'}
+                    onChange={(e) => setSettings({ ...settings, login_button_color: e.target.value })}
+                    className="w-10 h-10 rounded border border-gray-300 cursor-pointer"
+                  />
+                  <input
+                    type="text"
+                    placeholder="#d97706"
+                    value={settings.login_button_color || ''}
+                    onChange={(e) => setSettings({ ...settings, login_button_color: e.target.value })}
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Nome */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Nome da Instituição
+            </label>
+            <p className="text-xs text-gray-500 mb-1">Usado na tela de login e em documentos.</p>
+            <input
+              type="text"
+              value={settings.name || ''}
+              onChange={(e) => setSettings({ ...settings, name: e.target.value })}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+            />
+          </div>
+
+          {/* CNPJ */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              CNPJ
+            </label>
+            <input
+              type="text"
+              value={settings.cnpj || ''}
+              onChange={(e) => setSettings({ ...settings, cnpj: e.target.value })}
+              placeholder="00.000.000/0000-00"
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+            />
+          </div>
+
+          {/* Endereço */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Endereço
+              </label>
+              <input
+                type="text"
+                value={settings.address || ''}
+                onChange={(e) => setSettings({ ...settings, address: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Cidade
+              </label>
+              <input
+                type="text"
+                value={settings.city || ''}
+                onChange={(e) => setSettings({ ...settings, city: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Estado
+              </label>
+              <input
+                type="text"
+                value={settings.state || ''}
+                onChange={(e) => setSettings({ ...settings, state: e.target.value })}
+                placeholder="SP"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Telefone
+              </label>
+              <input
+                type="text"
+                value={settings.phone || ''}
+                onChange={(e) => setSettings({ ...settings, phone: e.target.value })}
+                placeholder="(11) 99999-9999"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+            </div>
+          </div>
+
+          {/* Email */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Email de Contato
+            </label>
+            <input
+              type="email"
+              value={settings.email || ''}
+              onChange={(e) => setSettings({ ...settings, email: e.target.value })}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+            />
+          </div>
+
+          {/* Responsáveis */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Nome do Diretor(a)
+              </label>
+              <input
+                type="text"
+                value={settings.director_name || ''}
+                onChange={(e) => setSettings({ ...settings, director_name: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Nome do Coordenador(a)
+              </label>
+              <input
+                type="text"
+                value={settings.coordinator_name || ''}
+                onChange={(e) => setSettings({ ...settings, coordinator_name: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+              />
+            </div>
+          </div>
+
+          {/* Secretaria Acadêmica - Assinaturas para documentos */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 mb-1">Secretaria Acadêmica</h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Carimbo e Assinatura — Envie as imagens das assinaturas para que apareçam nos documentos gerados (declarações, atestados, histórico, boletim), evitando assinatura manual.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Assinatura do(a) Diretor(a)</label>
+                <div className="flex items-start gap-4">
+                  <div className="w-40 h-20 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden bg-gray-50 shrink-0">
+                    {settings.director_signature_url ? (
+                      <img src={settings.director_signature_url} alt="Assinatura Diretor" className="w-full h-full object-contain" />
+                    ) : (
+                      <span className="text-xs text-gray-400 text-center px-2">Imagem da assinatura</span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleDirectorSignatureUpload}
+                      className="text-sm text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">PNG ou JPG, fundo transparente se possível</p>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Assinatura do(a) Coordenador(a)</label>
+                <div className="flex items-start gap-4">
+                  <div className="w-40 h-20 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden bg-gray-50 shrink-0">
+                    {settings.coordinator_signature_url ? (
+                      <img src={settings.coordinator_signature_url} alt="Assinatura Coordenador" className="w-full h-full object-contain" />
+                    ) : (
+                      <span className="text-xs text-gray-400 text-center px-2">Imagem da assinatura</span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleCoordinatorSignatureUpload}
+                      className="text-sm text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">PNG ou JPG, fundo transparente se possível</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Período letivo (Turmas) */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 flex items-center gap-2 mb-4">
+              <CalendarDaysIcon className="w-5 h-5 text-orange-500" />
+              Período letivo (Turmas)
+            </h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Define o nome e a quantidade de períodos usados no cadastro de turmas (ex.: Semestre = 2, Trimestre = 3, Bimestre = 4).
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Nome do período</label>
+                <input
+                  type="text"
+                  placeholder="Ex: Semestre, Trimestre, Bimestre, Módulo"
+                  value={settings.period_label ?? 'Semestre'}
+                  onChange={(e) => setSettings({ ...settings, period_label: e.target.value || 'Semestre' })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Quantidade de períodos no ano</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  placeholder="Ex: 2 (semestre), 3 (trimestre), 4 (bimestre), 6"
+                  value={settings.period_count ?? 2}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    setSettings({ ...settings, period_count: (Number.isFinite(n) && n >= 1 && n <= 12) ? n : 2 });
+                  }}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                />
+                <p className="text-xs text-gray-500 mt-1">Digite a quantidade (ex.: 2 = semestre, 3 = trimestre, 4 = bimestre).</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Calendário e tipos de aula */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 flex items-center gap-2 mb-4">
+              <CalendarDaysIcon className="w-5 h-5 text-orange-500" />
+              Calendário e tipos de aula
+            </h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Define o horário exibido na Agenda Escolar e os tipos de aula (Presencial, Online, Híbrido, etc.) usados na Agenda e no Planejamento. “Exige link” mostra o campo de link; “Usa sala” mostra o campo de sala (no Híbrido o professor está na escola e também transmite).
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Hora inicial do calendário (Agenda)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={settings.agenda_start_hour ?? 7}
+                  onChange={(e) => setSettings({ ...settings, agenda_start_hour: parseInt(e.target.value, 10) || 7 })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Hora final do calendário (Agenda)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={settings.agenda_end_hour ?? 22}
+                  onChange={(e) => setSettings({ ...settings, agenda_end_hour: parseInt(e.target.value, 10) || 22 })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Tipos de aula (Agenda e Planejamento)
+              </label>
+              <div className="space-y-3">
+                {(settings.event_types || DEFAULT_EVENT_TYPES).map((t, idx) => (
+                  <div key={idx} className="flex flex-wrap items-center gap-2 p-3 bg-gray-50 rounded-lg">
+                    <input
+                      type="text"
+                      placeholder="Valor (ex: presencial)"
+                      value={t.value}
+                      onChange={(e) => {
+                        const list = [...(settings.event_types || DEFAULT_EVENT_TYPES)];
+                        list[idx] = { ...list[idx], value: e.target.value.toLowerCase().replace(/\s/g, '_') };
+                        setSettings({ ...settings, event_types: list });
+                      }}
+                      className="w-32 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Rótulo (ex: Presencial)"
+                      value={t.label}
+                      onChange={(e) => {
+                        const list = [...(settings.event_types || DEFAULT_EVENT_TYPES)];
+                        list[idx] = { ...list[idx], label: e.target.value };
+                        setSettings({ ...settings, event_types: list });
+                      }}
+                      className="w-32 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                    />
+                    <label className="flex items-center gap-1.5 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={t.hasLink}
+                        onChange={(e) => {
+                          const list = [...(settings.event_types || DEFAULT_EVENT_TYPES)];
+                          list[idx] = { ...list[idx], hasLink: e.target.checked };
+                          setSettings({ ...settings, event_types: list });
+                        }}
+                        className="w-4 h-4 text-orange-600 rounded"
+                      />
+                      Exige link
+                    </label>
+                    <label className="flex items-center gap-1.5 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={t.hasRoom !== false}
+                        onChange={(e) => {
+                          const list = [...(settings.event_types || DEFAULT_EVENT_TYPES)];
+                          list[idx] = { ...list[idx], hasRoom: e.target.checked };
+                          setSettings({ ...settings, event_types: list });
+                        }}
+                        className="w-4 h-4 text-orange-600 rounded"
+                      />
+                      Usa sala presencial
+                    </label>
+                    {(settings.event_types || DEFAULT_EVENT_TYPES).length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const list = (settings.event_types || DEFAULT_EVENT_TYPES).filter((_, i) => i !== idx);
+                          setSettings({ ...settings, event_types: list });
+                        }}
+                        className="p-1.5 text-red-600 hover:bg-red-50 rounded"
+                        title="Remover tipo"
+                      >
+                        <TrashIcon className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const list = [...(settings.event_types || DEFAULT_EVENT_TYPES), { value: 'novo', label: 'Novo', hasLink: false, hasRoom: true }];
+                    setSettings({ ...settings, event_types: list });
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-orange-600 hover:bg-orange-50 rounded-lg"
+                >
+                  <PlusIcon className="w-4 h-4" />
+                  Adicionar tipo
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Botão Salvar */}
+          <div className="pt-4 border-t border-gray-200">
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="w-full py-3 bg-gradient-to-r from-orange-500 to-orange-600 text-white rounded-lg hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {saving ? (
+                <>
+                  <div className="animate-spin w-5 h-5 border-2 border-white border-t-transparent rounded-full" />
+                  Salvando...
+                </>
+              ) : saved ? (
+                <>
+                  <CheckIcon className="w-5 h-5" />
+                  Salvo!
+                </>
+              ) : (
+                'Salvar Configurações'
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

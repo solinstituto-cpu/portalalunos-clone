@@ -1,0 +1,162 @@
+#root {
+  width: 100%;
+  min-height: 100vh;
+}
+
+.logo {
+  height: 6em;
+  padding: 1.5em;
+  will-change: filter;
+  transition: filter 300ms;
+}
+.logo:hover {
+  filter: drop-shadow(0 0 2em #646cffaa);
+}
+.logo.react:hover {
+  filter: drop-shadow(0 0 2em #61dafbaa);
+}
+
+@keyframes logo-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Faixa em loop do portfólio (marquee) */
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.animate-marquee {
+  animation: marquee 28s linear infinite;
+}
+
+/* Logo DRM – letras aparecendo em sequência */
+@keyframes letter-form {
+  0% {
+    opacity: 0;
+    transform: scale(0.5) translateY(10px);
+  }
+  70% {
+    transform: scale(1.05) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.animate-letter-form {
+  animation: letter-form 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) forwards,
+    drm-wind 2.2s ease-in-out infinite;
+  animation-delay: 0s, 1s;
+}
+.animate-letter-form:nth-child(1) {
+  animation-delay: 0s, 1s;
+}
+.animate-letter-form:nth-child(2) {
+  animation-delay: 0.25s, 1.35s;
+}
+.animate-letter-form:nth-child(3) {
+  animation-delay: 0.5s, 1.7s;
+}
+
+/* Vento passando pelas letras (onda de skew da esquerda para a direita) */
+@keyframes drm-wind {
+  0%, 100% {
+    transform: skewX(0deg) translateX(0) translateY(0);
+  }
+  18% {
+    transform: skewX(-8deg) translateX(4px) translateY(-2px);
+  }
+  36% {
+    transform: skewX(3deg) translateX(-2px) translateY(0);
+  }
+  54% {
+    transform: skewX(-2deg) translateX(1px) translateY(0);
+  }
+  72% {
+    transform: skewX(1deg) translateX(-1px) translateY(0);
+  }
+}
+
+/* Grupo DRM – leve deslocamento (vento carregando as letras) */
+@keyframes drm-drift {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(8px);
+  }
+}
+.animate-drm-drift {
+  animation: drm-drift 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-letter-form {
+    animation: letter-form 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  }
+  .animate-drm-drift {
+    animation: none;
+  }
+}
+
+/* Brilho suave no logo (loop) */
+@keyframes logo-glow {
+  0%, 100% {
+    filter: drop-shadow(0 0 12px rgba(99, 102, 241, 0.4));
+  }
+  50% {
+    filter: drop-shadow(0 0 20px rgba(139, 92, 246, 0.5));
+  }
+}
+.animate-logo-glow {
+  animation: logo-glow 2.5s ease-in-out infinite;
+}
+
+/* Bonequinho passando pela tela */
+@keyframes pass-by {
+  0% {
+    transform: translateX(100vw);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+.animate-pass-by {
+  animation: pass-by 18s linear infinite;
+}
+
+/* Aceno da mão */
+@keyframes wave-hand {
+  0%, 100% {
+    transform: rotate(-15deg);
+  }
+  50% {
+    transform: rotate(25deg);
+  }
+}
+.animate-wave-hand {
+  animation: wave-hand 0.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a:nth-of-type(2) .logo {
+    animation: logo-spin infinite 20s linear;
+  }
+}
+
+.card {
+  padding: 2em;
+}
+
+.read-the-docs {
+  color: #888;
+}

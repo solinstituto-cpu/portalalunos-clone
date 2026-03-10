@@ -1,0 +1,340 @@
+import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { useEffect, useState, useMemo } from 'react';
+import { getLoginPath } from '../lib/basePath';
+import { getCourses, getTurmas, getStudentEnrollments, type CourseItem, type TurmaItem } from '../lib/supabaseService';
+import { getCurrentUser } from '../lib/storage';
+import { useTheme } from '../contexts/ThemeContext';
+import { useStudentPreviewStore } from '../stores/studentPreviewStore';
+import { useStudentPreview } from '../contexts/StudentPreviewContext';
+import { getRecadosUnreadCount } from '../features/recados/recadosService';
+import NotificationBell from '../components/NotificationBell';
+import GlobalSearch from '../components/GlobalSearch';
+import { searchGlobalStudent } from '../features/globalSearch/globalSearchService';
+
+const studentMenuBase = [
+  { label: 'INÍCIO', path: '/aluno', icon: '🏠' },
+  { label: 'MATERIAIS', path: '/aluno/materiais', icon: '📚' },
+  { label: 'AGENDA', path: '/aluno/agenda', icon: '📅' },
+  { label: 'FREQUÊNCIA', path: '/aluno/frequencia', icon: '✅' },
+  { label: 'MINHAS PARCELAS', path: '/aluno/parcelas', icon: '💰' },
+  { label: 'PROVAS', path: '/aluno/provas', icon: '📝' },
+  { label: 'EXERCÍCIOS', path: '/aluno/exercicios', icon: '🎯' },
+  { label: 'NOTAS', path: '/aluno/notas', icon: '🏆' },
+  { label: 'RECADOS', path: '/aluno/recados', icon: '📢' },
+  { label: 'DOCUMENTOS', path: '/aluno/documentos', icon: '📄' },
+  { label: 'MEU PERFIL', path: '/aluno/perfil', icon: '👤' },
+];
+
+// Verifica se é role de aluno (aceita variações)
+function isStudentRole(role: string): boolean {
+  return ['aluno', 'student', 'Student'].includes(role);
+}
+
+export default function StudentLayout() {
+  const navigate = useNavigate();
+  const { theme, toggleTheme } = useTheme();
+  const isPreviewActive = useStudentPreviewStore((s) => s.isActive);
+  const { currentStudent, previewCourse, previewTurma } = useStudentPreview();
+  const [student, setStudent] = useState<any | null>(null);
+  const [course, setCourse] = useState<CourseItem | null>(null);
+  const [turma, setTurma] = useState<TurmaItem | null>(null);
+  const [enrollmentsList, setEnrollmentsList] = useState<{ course: CourseItem; turma: TurmaItem }[]>([]);
+  const [recadosCount, setRecadosCount] = useState(0);
+
+  const isDark = theme === 'dark';
+
+  const studentMenu = useMemo(() => {
+    return [...studentMenuBase];
+  }, []);
+
+  useEffect(() => {
+    if (student?.id && !isPreviewActive) {
+      getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
+    }
+  }, [student?.id, isPreviewActive]);
+
+  useEffect(() => {
+    const onRead = () => {
+      if (student?.id && !isPreviewActive) getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
+    };
+    window.addEventListener('recados-read', onRead);
+    return () => window.removeEventListener('recados-read', onRead);
+  }, [student?.id, isPreviewActive]);
+
+  useEffect(() => {
+    loadData();
+  }, [isPreviewActive, currentStudent?.id]);
+
+  useEffect(() => {
+    const handler = () => {
+      const u = getCurrentUser();
+      if (!u || !isStudentRole(u.role)) return;
+      setStudent((prev: typeof student) => prev ? { ...prev, photoUrl: (u as { photoUrl?: string }).photoUrl || null } : null);
+    };
+    window.addEventListener('currentUserUpdated', handler);
+    return () => window.removeEventListener('currentUserUpdated', handler);
+  }, []);
+
+  const loadData = async () => {
+    // Modo "Visualizar como Aluno": usar dados do contexto, não redirecionar para login
+    if (isPreviewActive && currentStudent) {
+      setStudent({
+        id: currentStudent.id,
+        name: currentStudent.name,
+        email: currentStudent.email,
+        courseId: currentStudent.courseId,
+        turmaId: currentStudent.turmaId,
+        status: 'ativo',
+        photoUrl: null
+      });
+      setCourse(previewCourse ? { id: previewCourse.id, name: previewCourse.name } as CourseItem : null);
+      setTurma(previewTurma ? { id: previewTurma.id, name: previewTurma.name } as TurmaItem : null);
+      return;
+    }
+
+    const currentUser = getCurrentUser();
+    if (!currentUser || !isStudentRole(currentUser.role)) {
+      navigate('/login');
+      return;
+    }
+
+    try {
+      const { supabase } = await import('../lib/supabase');
+      const { data: userData } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', currentUser.id)
+        .single();
+
+      const courseId = userData?.course_id || currentUser.courseId;
+      const turmaId = userData?.turma_id || currentUser.turmaId;
+      const studentData = {
+        id: currentUser.id,
+        name: userData?.name || currentUser.name,
+        email: userData?.email || currentUser.email,
+        courseId: courseId || undefined,
+        turmaId: turmaId || undefined,
+        status: 'ativo',
+        photoUrl: userData?.photo_url || currentUser.photoUrl || null
+      };
+      setStudent(studentData);
+
+      const [courses, turmas, enrollments] = await Promise.all([
+        getCourses(),
+        getTurmas(),
+        getStudentEnrollments(currentUser.id)
+      ]);
+
+      if (enrollments.length > 0) {
+        const list: { course: CourseItem; turma: TurmaItem }[] = [];
+        for (const e of enrollments) {
+          const c = courses.find((x) => x.id === e.course_id);
+          const t = turmas.find((x) => x.id === e.turma_id);
+          if (c && t) list.push({ course: c, turma: t });
+        }
+        setEnrollmentsList(list);
+        setCourse(list[0]?.course ?? null);
+        setTurma(list[0]?.turma ?? null);
+      } else {
+        setEnrollmentsList([]);
+        if (courseId) setCourse(courses.find((c) => c.id === courseId) || null);
+        else setCourse(null);
+        if (turmaId) setTurma(turmas.find((t) => t.id === turmaId) || null);
+        else setTurma(null);
+      }
+    } catch (error) {
+      console.error('Erro ao carregar dados:', error);
+      setStudent({
+        id: currentUser.id,
+        name: currentUser.name,
+        email: currentUser.email,
+        courseId: currentUser.courseId,
+        turmaId: currentUser.turmaId,
+        status: 'ativo',
+        photoUrl: currentUser.photoUrl || null
+      });
+    }
+  };
+
+  const exitPreview = useStudentPreviewStore((s) => s.exitStudentMode);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const handleLogout = () => {
+    if (isPreviewActive) {
+      const lastRoute = exitPreview();
+      navigate(lastRoute || '/dashboard', { replace: true });
+      return;
+    }
+    localStorage.removeItem('role');
+    localStorage.removeItem('currentUser');
+    localStorage.removeItem('userId');
+    localStorage.removeItem('username');
+    window.location.href = getLoginPath();
+  };
+
+  if (!student) {
+    return (
+      <div className={`flex items-center justify-center h-screen ${isDark ? 'bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900' : 'bg-gradient-to-br from-orange-50 via-amber-50 to-yellow-50'}`}>
+        <div className="text-center">
+          <div className={`animate-spin rounded-full h-16 w-16 border-b-2 ${isDark ? 'border-blue-500' : 'border-orange-500'} mx-auto`}></div>
+          <p className={`mt-4 ${isDark ? 'text-blue-300' : 'text-gray-600'}`}>Carregando dados do aluno...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`min-h-screen ${isDark ? 'bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900' : 'bg-gradient-to-br from-orange-50 via-amber-50 to-yellow-50'}`}>
+      {/* Sidebar: no mobile fica escondido e abre por overlay */}
+      <aside className={`fixed z-40 top-0 left-0 h-screen w-64 flex flex-col transition-transform duration-200 ease-in-out ${menuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isDark ? 'bg-white/10 backdrop-blur-xl border-r border-white/10' : 'bg-white border-r border-orange-200 shadow-lg'}`}>
+        {/* Logo */}
+        <div className={`h-16 flex items-center px-4 border-b ${isDark ? 'border-white/10' : 'border-orange-200'}`}>
+          <div className="flex items-center gap-3">
+            <NavLink to="/aluno/perfil" className="block">
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shadow-lg overflow-hidden hover:ring-2 transition-all ${isDark ? 'bg-gradient-to-br from-blue-400 to-indigo-500 text-white hover:ring-blue-300' : 'bg-gradient-to-br from-orange-400 to-amber-500 text-white hover:ring-orange-300'}`}>
+                {student.photoUrl && student.photoUrl.trim() ? (
+                  <img src={student.photoUrl} alt="Foto" className="w-full h-full object-cover" />
+                ) : (
+                  student.name?.charAt(0).toUpperCase() || 'A'
+                )}
+              </div>
+            </NavLink>
+            <div>
+              <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-gray-900'}`}>Portal do Aluno</div>
+              <div className={`text-xs ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>Instituto Sol</div>
+            </div>
+          </div>
+        </div>
+        
+        {/* Info do aluno */}
+        <div className={`p-4 border-b ${isDark ? 'border-white/10' : 'border-orange-200 bg-orange-50'}`}>
+          <div className={`font-medium ${isDark ? 'text-white' : 'text-gray-900'}`}>
+            {student.name}
+          </div>
+          {enrollmentsList.length > 0 ? (
+            <>
+              <div className={`text-sm mt-1 ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
+                {course?.name || 'Curso não informado'}
+              </div>
+              {turma && (
+                <div className={`text-xs mt-0.5 ${isDark ? 'text-blue-400' : 'text-orange-500'}`}>
+                  {turma.name}
+                </div>
+              )}
+              {enrollmentsList.length > 1 && (
+                <div className={`text-xs mt-1 ${isDark ? 'text-blue-400/80' : 'text-orange-500'}`}>
+                  + {enrollmentsList.length - 1} outro(s) curso(s)/turma(s)
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className={`text-sm mt-1 ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
+                {course?.name || 'Curso não informado'}
+              </div>
+              {turma && (
+                <div className={`text-xs mt-0.5 ${isDark ? 'text-blue-400' : 'text-orange-500'}`}>
+                  {turma.name}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+          {studentMenu.map(item => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end={item.path === '/aluno' || item.path === '/financeiro'}
+              onClick={() => setMenuOpen(false)}
+              className={({ isActive }) => `flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition-all duration-200 ${
+                isActive 
+                  ? isDark ? 'bg-white/20 text-white shadow-lg' : 'bg-gradient-to-r from-orange-100 to-amber-100 text-orange-800 border border-orange-200'
+                  : isDark ? 'text-blue-200 hover:bg-white/10 hover:text-white' : 'text-gray-700 hover:bg-orange-50 hover:text-orange-700'
+              }`}
+            >
+              <span className="text-lg">{item.icon}</span>
+              <span className="flex-1">{item.label}</span>
+              {item.path === '/aluno/recados' && recadosCount > 0 && (
+                <span className="min-w-[1.25rem] h-5 px-1.5 flex items-center justify-center rounded-full text-xs font-bold bg-red-500 text-white">
+                  {recadosCount > 99 ? '99+' : recadosCount}
+                </span>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+
+        {/* Botão de tema */}
+        <div className={`p-3 border-t ${isDark ? 'border-white/10' : 'border-orange-200'}`}>
+          <button
+            onClick={toggleTheme}
+            className={`w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm transition-all ${isDark ? 'text-blue-300 hover:bg-white/10' : 'text-orange-600 hover:bg-orange-100'}`}
+          >
+            {isDark ? '☀️' : '🌙'}
+            <span>{isDark ? 'Tema Claro' : 'Tema Escuro'}</span>
+          </button>
+        </div>
+        
+        {/* Botão de logout */}
+        <div className={`p-3 border-t ${isDark ? 'border-white/10' : 'border-orange-200'}`}>
+          <button
+            onClick={handleLogout}
+            className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm rounded-xl transition-all ${isDark ? 'text-red-300 hover:bg-red-500/20 hover:text-red-200' : 'text-red-600 hover:bg-red-50 border border-red-200'}`}
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            </svg>
+            {isPreviewActive ? 'Sair do Modo Aluno' : 'Sair do Sistema'}
+          </button>
+        </div>
+      </aside>
+
+      {/* Content: max-h-screen para rolagem ficar dentro do main no mobile */}
+      <div className="md:ml-64 min-h-screen max-h-screen flex flex-col">
+        <header className={`sticky top-0 z-20 h-16 flex items-center px-4 md:px-6 gap-3 ${isDark ? 'bg-white/5 backdrop-blur-xl border-b border-white/10' : 'bg-white/90 backdrop-blur border-b border-orange-200 shadow-sm'}`}>
+          <button
+            type="button"
+            className={`md:hidden p-2 rounded-lg border shrink-0 ${isDark ? 'border-white/20 hover:bg-white/10 text-blue-300' : 'border-orange-200 hover:bg-orange-50 text-orange-600'}`}
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-label="Abrir menu"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <div className={`font-semibold truncate shrink-0 ${isDark ? 'text-white' : 'text-orange-800'}`}>
+            Área do Estudante
+          </div>
+          {!isPreviewActive && (
+            <div className="hidden sm:block flex-1 min-w-0 max-w-md mx-2">
+              <GlobalSearch
+                onSearch={(q) => searchGlobalStudent(q, student?.id ?? '')}
+                isDark={isDark}
+                placeholder="Buscar materiais, agenda, provas, recados..."
+              />
+            </div>
+          )}
+          {!isPreviewActive && (
+            <NotificationBell
+              totalCount={recadosCount}
+              items={[{ label: 'Recados não lidos', count: recadosCount, href: '/aluno/recados' }]}
+              isDark={isDark}
+            />
+          )}
+        </header>
+        <main className="p-4 md:p-6 pb-24 flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+          <Outlet context={{ theme, isDark }} />
+        </main>
+      </div>
+      {/* Overlay mobile: clicar fora fecha o menu */}
+      {menuOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-30 md:hidden"
+          aria-hidden
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

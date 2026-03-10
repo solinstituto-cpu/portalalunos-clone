@@ -1,0 +1,2508 @@
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import type { ExamItem, QuestionItem, DisciplinaItem, CourseItem, TurmaItem, StudentItem } from '../lib/storage';
+import { 
+  getExams, getStudents,
+  upsertExam, deleteExam,
+  uid, currentUserHasPermission
+} from '../lib/storage';
+import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment } from '../lib/supabaseService';
+import Modal from '../components/Modal';
+
+type Tab = 'exams' | 'questions' | 'turma-exams' | 'grades' | 'manual-grade';
+
+// Novo tipo para prova da turma
+type TurmaExamItem = {
+  id: string;
+  turmaId: string;
+  examTitle: string;
+  disciplinaId: string;
+  questionCount: number;
+  totalPoints: number;
+  duration: number; // em minutos
+  startDate: number;
+  endDate: number;
+  status: 'agendada' | 'em-andamento' | 'finalizada';
+  createdAt: number;
+};
+
+// Novo tipo para resposta do aluno (reservado para futura funcionalidade)
+// type StudentAnswerItem = {
+//   id: string;
+//   turmaExamId: string;
+//   studentId: string;
+//   questionId: string;
+//   answer: string | number;
+//   isCorrect: boolean;
+//   points: number;
+//   answeredAt: number;
+// };
+
+// Novo tipo para nota final do aluno
+type StudentGradeItem = {
+  id: string;
+  turmaExamId: string;
+  studentId: string;
+  totalPoints: number;
+  earnedPoints: number;
+  grade: number; // 0-10
+  status: 'em-andamento' | 'finalizada';
+  startedAt: number;
+  finishedAt?: number;
+};
+
+export default function ProvasGestao() {
+  const [activeTab, setActiveTab] = useState<Tab>('exams');
+  const [exams, setExams] = useState<ExamItem[]>([]);
+  const [questions, setQuestions] = useState<QuestionItem[]>([]);
+  const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [turmas, setTurmas] = useState<TurmaItem[]>([]);
+  const [students, setStudents] = useState<StudentItem[]>([]);
+  const [turmaExams, setTurmaExams] = useState<TurmaExamItem[]>([]);
+  const [studentGrades, setStudentGrades] = useState<StudentGradeItem[]>([]);
+  const [verNotasModalExam, setVerNotasModalExam] = useState<TurmaExamItem | null>(null);
+  const [verNotasAttempts, setVerNotasAttempts] = useState<StudentAttemptRow[]>([]);
+  const [verNotasLoading, setVerNotasLoading] = useState(false);
+  const [verRespostasGrade, setVerRespostasGrade] = useState<StudentGradeItem | null>(null);
+  const [verRespostasAttempt, setVerRespostasAttempt] = useState<StudentAttemptRow | null>(null);
+  const [verRespostasQuestions, setVerRespostasQuestions] = useState<ExamQuestionRow[]>([]);
+  const [verRespostasLoading, setVerRespostasLoading] = useState(false);
+  
+  const canDeleteExams = currentUserHasPermission('delete_exams');
+  const [loadingData, setLoadingData] = useState(true);
+  const [filterText, setFilterText] = useState('');
+
+  // Lançar nota manual
+  const [manualGradeCourseId, setManualGradeCourseId] = useState('');
+  const [manualGradeTurmaId, setManualGradeTurmaId] = useState('');
+  const [manualGradeDisciplinaId, setManualGradeDisciplinaId] = useState('');
+  const [manualGradeInputs, setManualGradeInputs] = useState<Record<string, string>>({});
+  const [manualGradeSaving, setManualGradeSaving] = useState(false);
+  const [savedGrades, setSavedGrades] = useState<GradeItem[]>([]);
+  const [manualGradeEnrollments, setManualGradeEnrollments] = useState<StudentEnrollment[]>([]);
+  const [supabaseGrades, setSupabaseGrades] = useState<GradeItem[]>([]);
+  const [gradeFilterCourseId, setGradeFilterCourseId] = useState('');
+  const [gradeFilterTurmaId, setGradeFilterTurmaId] = useState('');
+  const [gradeFilterDisciplinaId, setGradeFilterDisciplinaId] = useState('');
+  const [gradeFilterStudentId, setGradeFilterStudentId] = useState('');
+
+  // Forms
+  const [showExamForm, setShowExamForm] = useState(false);
+  const [showQuestionForm, setShowQuestionForm] = useState(false);
+  const [showTurmaExamForm, setShowTurmaExamForm] = useState(false);
+  const [editingExam, setEditingExam] = useState<ExamItem | null>(null);
+  const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
+  const [editingTurmaExam, setEditingTurmaExam] = useState<TurmaExamItem | null>(null);
+
+  // Exam form data
+  const [examFormData, setExamFormData] = useState({
+    title: '',
+    description: '',
+    disciplinaId: '',
+    courseId: '',
+    duration: '60',
+    startDate: '',
+    endDate: '',
+    maxAttempts: '3',
+    examValue: '10', // Novo campo: valor/peso da prova
+    shuffleQuestions: true,
+    selectedQuestions: [] as string[]
+  });
+
+  // Question form data
+  const [questionFormData, setQuestionFormData] = useState({
+    disciplinaId: '',
+    courseId: '',
+    question: '',
+    type: 'multiple' as 'multiple' | 'essay' | 'truefalse',
+    options: ['', '', '', ''],
+    correctAnswer: '',
+    points: '1',
+    difficulty: 'medio' as 'facil' | 'medio' | 'dificil'
+  });
+
+  // Turma exam form data (filtro cascata: Curso → Disciplina → Turma)
+  const [turmaExamFormData, setTurmaExamFormData] = useState({
+    courseId: '',
+    turmaId: '',
+    examTitle: '',
+    disciplinaId: '',
+    questionCount: '10',
+    duration: '60',
+    startDate: '',
+    endDate: ''
+  });
+
+  const loadData = useCallback(async () => {
+    setLoadingData(true);
+    try {
+      // Disciplinas, cursos e turmas vêm do Supabase (cadastros reais)
+      const [disciplinasData, coursesData, turmasData] = await Promise.all([
+        getSupabaseDisciplinas(),
+        getSupabaseCourses(),
+        getSupabaseTurmas()
+      ]);
+      // Mapear para o formato esperado pelo componente (courseId, status ativo/ativa)
+      setDisciplinas(disciplinasData.map((d) => ({
+        id: d.id,
+        name: d.name,
+        courseId: d.course_id ?? undefined,
+        status: (d.status === 'ativa' ? 'ativa' : 'inativa') as 'ativa' | 'inativa',
+        description: undefined,
+        hours: undefined,
+        semester: undefined,
+        createdAt: Date.now()
+      })));
+      setCourses(coursesData.map((c: { id: string; name: string; status: string }) => ({
+        id: c.id,
+        name: c.name,
+        status: (c.status === 'active' ? 'ativo' : 'inativo') as 'ativo' | 'inativo',
+        description: undefined,
+        duration: undefined,
+        createdAt: Date.now()
+      })));
+      setTurmas(turmasData.map((t: { id: string; name: string; course_id?: string; disciplina_id?: string; disciplina_ids?: string[]; status: string }) => ({
+        id: t.id,
+        name: t.name,
+        courseId: t.course_id || '',
+        disciplinaId: t.disciplina_id || '',
+        disciplinaIds: Array.isArray(t.disciplina_ids) ? t.disciplina_ids : (t.disciplina_id ? [t.disciplina_id] : []),
+        status: (t.status === 'ativa' ? 'ativa' : t.status === 'concluida' ? 'finalizada' : 'inativa') as 'ativa' | 'inativa' | 'finalizada',
+        teacherId: undefined,
+        startDate: Date.now(),
+        endDate: undefined,
+        maxStudents: undefined,
+        schedule: undefined,
+        studentIds: [],
+        createdAt: Date.now()
+      })));
+    } catch (e) {
+      console.error('Erro ao carregar disciplinas/cursos/turmas:', e);
+    }
+    setExams(getExams());
+    try {
+      const questionsData = await getAllExamQuestions();
+      setQuestions(questionsData as QuestionItem[]);
+    } catch (e) {
+      console.error('Erro ao carregar questões:', e);
+    }
+    try {
+      const studentsData = await getStudentsFromSupabase();
+      setStudents(studentsData as StudentItem[]);
+    } catch (e) {
+      setStudents(getStudents());
+    }
+    try {
+      const rows = await getAllTurmaExams();
+      setTurmaExams(rows.map((r) => ({
+        id: r.id,
+        turmaId: r.turma_id,
+        examTitle: r.title,
+        disciplinaId: r.disciplina_id,
+        questionCount: r.total_questions,
+        totalPoints: r.total_questions * 10,
+        duration: r.duration_minutes,
+        startDate: new Date(r.available_from).getTime(),
+        endDate: new Date(r.available_until).getTime(),
+        status: (() => {
+          const now = Date.now();
+          const start = new Date(r.available_from).getTime();
+          const end = new Date(r.available_until).getTime();
+          if (now < start) return 'agendada';
+          if (now > end) return 'finalizada';
+          return 'em-andamento';
+        })() as 'agendada' | 'em-andamento' | 'finalizada',
+        createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
+      })));
+      const grades: StudentGradeItem[] = [];
+      for (const r of rows) {
+        const attempts = await getAttemptsForExam(r.id);
+        const totalQ = r.total_questions || 10;
+        for (const a of attempts) {
+          grades.push({
+            id: a.id,
+            turmaExamId: r.id,
+            studentId: a.student_id,
+            totalPoints: totalQ,
+            earnedPoints: a.score,
+            grade: totalQ > 0 ? (a.score / totalQ) * 10 : 0,
+            status: 'finalizada',
+            startedAt: new Date(a.completed_at).getTime(),
+            finishedAt: new Date(a.completed_at).getTime()
+          });
+        }
+      }
+      setStudentGrades(grades);
+    } catch (e) {
+      console.error('Erro ao carregar provas por turma:', e);
+    }
+    try {
+      const allGrades = await getGrades();
+      setSupabaseGrades(allGrades || []);
+    } catch (e) {
+      console.error('Erro ao carregar notas manuais:', e);
+    }
+    setLoadingData(false);
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  // Carregar alunos da turma e notas existentes para o lançamento manual
+  useEffect(() => {
+    if (activeTab !== 'manual-grade' || !manualGradeTurmaId || !manualGradeDisciplinaId) return;
+    let cancelled = false;
+    (async () => {
+      const allGrades = await getGrades();
+      const byDisciplina = (allGrades || []).filter((g: GradeItem) => g.disciplina_id === manualGradeDisciplinaId);
+      setSavedGrades(byDisciplina);
+      const enrollments = await getEnrollmentsByTurma(manualGradeTurmaId);
+      if (!cancelled) setManualGradeEnrollments(enrollments);
+      const studentIds = enrollments.map((e) => e.student_id);
+      const prefill: Record<string, string> = {};
+      for (const g of byDisciplina) {
+        const sid = g.student_id;
+        if (sid && g.score != null) {
+          const student = students.find((s: StudentItem & { user_id?: string }) => (s as { user_id?: string }).user_id === sid || s.id === sid);
+          if (student && studentIds.includes(student.id)) prefill[student.id] = String(g.score);
+        }
+      }
+      if (!cancelled) setManualGradeInputs(prefill);
+    })();
+    return () => { cancelled = true; };
+  }, [activeTab, manualGradeTurmaId, manualGradeDisciplinaId, students.length]);
+
+  // Carregar matrículas da turma ao selecionar turma (para listar alunos no lançamento manual)
+  useEffect(() => {
+    if (activeTab !== 'manual-grade' || !manualGradeTurmaId) return;
+    let cancelled = false;
+    getEnrollmentsByTurma(manualGradeTurmaId).then((e) => {
+      if (!cancelled) setManualGradeEnrollments(e);
+    });
+    return () => { cancelled = true; };
+  }, [activeTab, manualGradeTurmaId]);
+
+  const openVerNotasModal = async (turmaExam: TurmaExamItem) => {
+    setVerNotasModalExam(turmaExam);
+    setVerNotasLoading(true);
+    setVerNotasAttempts([]);
+    try {
+      const attempts = await getAttemptsForExam(turmaExam.id);
+      setVerNotasAttempts(attempts);
+    } catch (e) {
+      console.error('Erro ao carregar notas da prova:', e);
+    } finally {
+      setVerNotasLoading(false);
+    }
+  };
+
+  // Função reservada para futura funcionalidade
+  // const saveStudentGrades = (data: StudentGradeItem[]) => {
+  //   localStorage.setItem('student_grades', JSON.stringify(data));
+  //   setStudentGrades(data);
+  // };
+
+  // Função para calcular e selecionar questões inteligentemente
+  const generateQuestionSelection = (disciplinaId: string, maxAttempts: number, examValue: number, shuffleQuestions: boolean) => {
+    // Busca todas as questões da disciplina
+    const availableQuestions = questions.filter(q => q.disciplinaId === disciplinaId);
+    
+    if (availableQuestions.length === 0) {
+      alert('Nenhuma questão encontrada para esta disciplina!');
+      return [];
+    }
+
+    // Calcula quantas questões precisamos no total para todas as tentativas
+    const questionsPerAttempt = Math.min(examValue, availableQuestions.length);
+    const totalQuestionsNeeded = questionsPerAttempt * maxAttempts;
+
+    if (totalQuestionsNeeded > availableQuestions.length) {
+      alert(`Atenção: Você precisa de ${totalQuestionsNeeded} questões (${questionsPerAttempt} por tentativa × ${maxAttempts} tentativas), mas só há ${availableQuestions.length} questões disponíveis na disciplina. 
+
+Algumas questões podem se repetir entre tentativas.`);
+    }
+
+    // Se embaralhar está ativo, ordena aleatoriamente
+    let questionPool = [...availableQuestions];
+    if (shuffleQuestions) {
+      questionPool = questionPool.sort(() => Math.random() - 0.5);
+    }
+
+    // Para esta prova, seleciona apenas as questões da primeira tentativa
+    const selectedQuestions = questionPool.slice(0, questionsPerAttempt).map(q => q.id);
+    
+    return selectedQuestions;
+  };
+
+  // Exam functions
+  const handleExamSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!examFormData.title.trim() || !examFormData.disciplinaId) {
+      alert('Título e disciplina são obrigatórios!');
+      return;
+    }
+
+    if (!examFormData.startDate || !examFormData.endDate) {
+      alert('Datas de início e fim são obrigatórias!');
+      return;
+    }
+
+    const examValue = parseInt(examFormData.examValue);
+    const maxAttempts = parseInt(examFormData.maxAttempts);
+
+    // Gera seleção inteligente de questões
+    const selectedQuestions = generateQuestionSelection(
+      examFormData.disciplinaId, 
+      maxAttempts, 
+      examValue, 
+      examFormData.shuffleQuestions
+    );
+
+    const exam: ExamItem = {
+      id: editingExam?.id || uid('exam'),
+      title: examFormData.title.trim(),
+      description: examFormData.description.trim() || undefined,
+      disciplinaId: examFormData.disciplinaId,
+      courseId: examFormData.courseId,
+      questions: selectedQuestions,
+      duration: parseInt(examFormData.duration),
+      startDate: new Date(examFormData.startDate).getTime(),
+      endDate: new Date(examFormData.endDate).getTime(),
+      status: 'rascunho',
+      maxAttempts: maxAttempts,
+      examValue: examValue, // Novo campo
+      shuffleQuestions: examFormData.shuffleQuestions,
+      createdAt: editingExam?.createdAt || Date.now()
+    };
+
+    upsertExam(exam);
+    loadData();
+    resetExamForm();
+  };
+
+  const resetExamForm = () => {
+    setExamFormData({
+      title: '',
+      description: '',
+      disciplinaId: '',
+      courseId: '',
+      duration: '60',
+      startDate: '',
+      endDate: '',
+      maxAttempts: '3',
+      examValue: '10',
+      shuffleQuestions: true,
+      selectedQuestions: []
+    });
+    setEditingExam(null);
+    setShowExamForm(false);
+  };
+
+  // Question functions (Banco de Questões no Supabase)
+  const handleQuestionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!questionFormData.question.trim() || !questionFormData.disciplinaId) {
+      alert('Pergunta e disciplina são obrigatórios!');
+      return;
+    }
+
+    if (questionFormData.type === 'multiple' && (!questionFormData.correctAnswer || questionFormData.options.some(opt => !opt.trim()))) {
+      alert('Para questões múltipla escolha, todas as alternativas e a resposta correta são obrigatórias!');
+      return;
+    }
+
+    if (questionFormData.type === 'truefalse' && !questionFormData.correctAnswer) {
+      alert('Para questões verdadeiro/falso, a resposta correta é obrigatória!');
+      return;
+    }
+
+    const question: QuestionItem = {
+      id: editingQuestion?.id || uid('question'),
+      disciplinaId: questionFormData.disciplinaId,
+      courseId: questionFormData.courseId,
+      question: questionFormData.question.trim(),
+      type: questionFormData.type,
+      options: questionFormData.type === 'multiple' ? questionFormData.options : undefined,
+      correctAnswer: questionFormData.correctAnswer,
+      points: parseFloat(questionFormData.points),
+      difficulty: questionFormData.difficulty,
+      createdAt: editingQuestion?.createdAt || Date.now()
+    };
+
+    const saved = await upsertExamQuestion(question as import('../lib/supabaseService').QuestionItemForExam);
+    if (saved) {
+      loadData();
+      resetQuestionForm();
+    } else {
+      alert('Erro ao salvar questão. Tente novamente.');
+    }
+  };
+
+  const resetQuestionForm = () => {
+    setQuestionFormData({
+      disciplinaId: '',
+      courseId: '',
+      question: '',
+      type: 'multiple',
+      options: ['', '', '', ''],
+      correctAnswer: '',
+      points: '1',
+      difficulty: 'medio'
+    });
+    setEditingQuestion(null);
+    setShowQuestionForm(false);
+  };
+
+  // Turma Exam functions
+  // Filtro cascata para o modal Nova Prova da Turma: Curso → Disciplina → Turma
+  const turmasComDisciplinaIds = turmas as (TurmaItem & { disciplinaIds?: string[] })[];
+  const filteredTurmasForExam = useMemo(() => {
+    if (!turmaExamFormData.courseId) return [];
+    const byCourse = turmas.filter((t) => t.courseId === turmaExamFormData.courseId);
+    if (!turmaExamFormData.disciplinaId) return byCourse;
+    return byCourse.filter((t) => {
+      const ids = (t as TurmaItem & { disciplinaIds?: string[] }).disciplinaIds ?? (t.disciplinaId ? [t.disciplinaId] : []);
+      return ids.includes(turmaExamFormData.disciplinaId);
+    });
+  }, [turmaExamFormData.courseId, turmaExamFormData.disciplinaId, turmas]);
+
+  const filteredDisciplinasForExam = useMemo(() => {
+    if (!turmaExamFormData.courseId) return [];
+    let list = disciplinas.filter((d) => d.courseId === turmaExamFormData.courseId);
+    if (turmaExamFormData.turmaId) {
+      const turma = turmasComDisciplinaIds.find((t) => t.id === turmaExamFormData.turmaId);
+      const ids = turma?.disciplinaIds ?? (turma?.disciplinaId ? [turma.disciplinaId] : []);
+      if (ids.length) list = list.filter((d) => ids.includes(d.id));
+    }
+    return list;
+  }, [turmaExamFormData.courseId, turmaExamFormData.turmaId, disciplinas, turmasComDisciplinaIds]);
+
+  const handleTurmaExamSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!turmaExamFormData.courseId || !turmaExamFormData.examTitle.trim() || !turmaExamFormData.turmaId || !turmaExamFormData.disciplinaId) {
+      alert('Curso, título, turma e disciplina são obrigatórios!');
+      return;
+    }
+
+    if (!turmaExamFormData.startDate || !turmaExamFormData.endDate) {
+      alert('Datas de início e fim são obrigatórias!');
+      return;
+    }
+
+    const questionCount = parseInt(turmaExamFormData.questionCount);
+    const availableQuestions = questions.filter(q => q.disciplinaId === turmaExamFormData.disciplinaId);
+
+    if (availableQuestions.length < questionCount) {
+      alert(`Não há questões suficientes! Disponível: ${availableQuestions.length}, Solicitado: ${questionCount}`);
+      return;
+    }
+
+    const startDate = new Date(turmaExamFormData.startDate);
+    const endDate = new Date(turmaExamFormData.endDate);
+    const availableFrom = startDate.toISOString();
+    const availableUntil = endDate.toISOString();
+
+    const saved = await upsertTurmaExamSupabase({
+      id: editingTurmaExam?.id,
+      title: turmaExamFormData.examTitle.trim(),
+      turma_id: turmaExamFormData.turmaId,
+      disciplina_id: turmaExamFormData.disciplinaId,
+      total_questions: questionCount,
+      duration_minutes: parseInt(turmaExamFormData.duration),
+      available_from: availableFrom,
+      available_until: availableUntil,
+      is_active: true
+    });
+
+    if (saved) {
+      const rows = await getAllTurmaExams();
+      setTurmaExams(rows.map((r) => ({
+        id: r.id,
+        turmaId: r.turma_id,
+        examTitle: r.title,
+        disciplinaId: r.disciplina_id,
+        questionCount: r.total_questions,
+        totalPoints: r.total_questions * 10,
+        duration: r.duration_minutes,
+        startDate: new Date(r.available_from).getTime(),
+        endDate: new Date(r.available_until).getTime(),
+        status: (() => {
+          const now = Date.now();
+          const s = new Date(r.available_from).getTime();
+          const e = new Date(r.available_until).getTime();
+          if (now < s) return 'agendada';
+          if (now > e) return 'finalizada';
+          return 'em-andamento';
+        })() as 'agendada' | 'em-andamento' | 'finalizada',
+        createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
+      })));
+    }
+
+    resetTurmaExamForm();
+    alert(`Prova da turma ${editingTurmaExam ? 'atualizada' : 'criada'} com sucesso! ${questionCount} questões selecionadas automaticamente.`);
+  };
+
+  const resetTurmaExamForm = () => {
+    setTurmaExamFormData({
+      courseId: '',
+      turmaId: '',
+      examTitle: '',
+      disciplinaId: '',
+      questionCount: '10',
+      duration: '60',
+      startDate: '',
+      endDate: ''
+    });
+    setEditingTurmaExam(null);
+    setShowTurmaExamForm(false);
+  };
+
+  // Função para editar prova
+  const handleEditExam = (exam: ExamItem) => {
+    setExamFormData({
+      title: exam.title,
+      description: exam.description || '',
+      disciplinaId: exam.disciplinaId,
+      courseId: exam.courseId || '',
+      duration: exam.duration.toString(),
+      startDate: exam.startDate ? new Date(exam.startDate).toISOString().slice(0, 16) : '',
+      endDate: exam.endDate ? new Date(exam.endDate).toISOString().slice(0, 16) : '',
+      maxAttempts: exam.maxAttempts?.toString() || '3',
+      examValue: exam.examValue?.toString() || '10', // Novo campo
+      shuffleQuestions: exam.shuffleQuestions ?? true,
+      selectedQuestions: exam.questions || []
+    });
+    setEditingExam(exam);
+    setShowExamForm(true);
+  };
+
+  // Função para editar questão (correctAnswer pode ser 0 = alternativa A; 0 || '' daria '' por isso usamos != null)
+  const handleEditQuestion = (question: QuestionItem) => {
+    const rawCorrect = question.correctAnswer ?? (question as { correct_answer?: number }).correct_answer;
+    const correctAnswer = (rawCorrect !== undefined && rawCorrect !== null) ? String(rawCorrect) : '';
+    setQuestionFormData({
+      disciplinaId: question.disciplinaId,
+      courseId: question.courseId || '',
+      question: question.question,
+      type: question.type,
+      options: question.options || ['', '', '', ''],
+      correctAnswer,
+      points: question.points.toString(),
+      difficulty: question.difficulty
+    });
+    setEditingQuestion(question);
+    setShowQuestionForm(true);
+  };
+
+  const getDisciplinaNameById = (disciplinaId: string) => {
+    return disciplinas.find(d => d.id === disciplinaId)?.name || 'Disciplina não encontrada';
+  };
+
+  // Função reservada para futura funcionalidade
+  // const getCourseNameById = (courseId?: string) => {
+  //   if (!courseId) return '-';
+  //   return courses.find(c => c.id === courseId)?.name || 'Curso não encontrado';
+  // };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'rascunho': return 'bg-gray-100 text-gray-800';
+      case 'publicada': return 'bg-green-100 text-green-800';
+      case 'finalizada': return 'bg-blue-100 text-blue-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case 'rascunho': return 'Rascunho';
+      case 'publicada': return 'Publicada';
+      case 'finalizada': return 'Finalizada';
+      default: return status;
+    }
+  };
+
+  const getDifficultyColor = (difficulty: string) => {
+    switch (difficulty) {
+      case 'facil': return 'bg-green-100 text-green-800';
+      case 'medio': return 'bg-yellow-100 text-yellow-800';
+      case 'dificil': return 'bg-red-100 text-red-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  const getDifficultyLabel = (difficulty: string) => {
+    switch (difficulty) {
+      case 'facil': return 'Fácil';
+      case 'medio': return 'Médio';
+      case 'dificil': return 'Difícil';
+      default: return difficulty;
+    }
+  };
+
+  const getTypeLabel = (type: string) => {
+    switch (type) {
+      case 'multiple': return 'Múltipla Escolha';
+      case 'essay': return 'Dissertativa';
+      case 'truefalse': return 'Verdadeiro/Falso';
+      default: return type;
+    }
+  };
+
+  // Helper functions for turma exams and grades
+  const getTurmaNameById = (turmaId: string) => {
+    const turma = turmas.find(t => t.id === turmaId);
+    return turma?.name || 'Turma não encontrada';
+  };
+
+  const getTurmaExamStatusColor = (status: string) => {
+    switch (status) {
+      case 'agendada': return 'bg-yellow-100 text-yellow-800';
+      case 'em-andamento': return 'bg-blue-100 text-blue-800';
+      case 'finalizada': return 'bg-green-100 text-green-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  const match = (q: string, ...parts: (string | number | undefined)[]) => {
+    const s = parts.map(p => String(p ?? '').toLowerCase()).join(' ');
+    return s.includes(q.toLowerCase());
+  };
+
+  const filteredExams = filterText.trim()
+    ? exams.filter(exam => match(filterText, exam.title, exam.description, getDisciplinaNameById(exam.disciplinaId), exam.duration, getStatusLabel(exam.status)))
+    : exams;
+  const filteredQuestions = filterText.trim()
+    ? questions.filter(q => match(filterText, q.question, getDisciplinaNameById(q.disciplinaId), getTypeLabel(q.type), getDifficultyLabel(q.difficulty), q.points))
+    : questions;
+  const filteredTurmaExams = filterText.trim()
+    ? turmaExams.filter(te => match(filterText, te.examTitle, getTurmaNameById(te.turmaId), getDisciplinaNameById(te.disciplinaId), te.questionCount, te.duration, te.status, new Date(te.startDate).toLocaleDateString('pt-BR')))
+    : turmaExams;
+
+  const getTurmaExamStatusLabel = (status: string) => {
+    switch (status) {
+      case 'agendada': return 'Agendada';
+      case 'em-andamento': return 'Em Andamento';
+      case 'finalizada': return 'Finalizada';
+      default: return status;
+    }
+  };
+
+  const getGradeColor = (grade: number) => {
+    if (grade >= 7) return 'bg-green-100 text-green-800';
+    if (grade >= 5) return 'bg-yellow-100 text-yellow-800';
+    return 'bg-red-100 text-red-800';
+  };
+
+  const getGradeStatusColor = (status: string) => {
+    switch (status) {
+      case 'em-andamento': return 'bg-blue-100 text-blue-800';
+      case 'finalizada': return 'bg-green-100 text-green-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  const getGradeStatusLabel = (status: string) => {
+    switch (status) {
+      case 'em-andamento': return 'Em Andamento';
+      case 'finalizada': return 'Finalizada';
+      default: return status;
+    }
+  };
+
+  const getStudentById = (studentId: string) => {
+    return students.find(s => s.id === studentId);
+  };
+
+  const getStudentByUserIdOrId = (userIdOrId: string) => {
+    return students.find(s => (s as { user_id?: string }).user_id === userIdOrId || s.id === userIdOrId);
+  };
+
+  const getTurmaExamById = (turmaExamId: string) => {
+    return turmaExams.find(te => te.id === turmaExamId);
+  };
+
+  // Filtro por seletores (Curso, Turma, Disciplina, Aluno) para Histórico de Notas
+  const gradeBelongsToStudent = (userIdOrStudentId: string, filterStudentId: string) => {
+    const gradeStudent = getStudentByUserIdOrId(userIdOrStudentId) || getStudentById(userIdOrStudentId);
+    return gradeStudent?.id === filterStudentId;
+  };
+
+  const gradesFilteredBySelectorsProva = studentGrades.filter((grade) => {
+    const te = getTurmaExamById(grade.turmaExamId);
+    const turma = te ? turmas.find((t) => t.id === te.turmaId) : null;
+    if (gradeFilterCourseId && (!turma || turma.courseId !== gradeFilterCourseId)) return false;
+    if (gradeFilterTurmaId && (!te || te.turmaId !== gradeFilterTurmaId)) return false;
+    if (gradeFilterDisciplinaId && (!te || te.disciplinaId !== gradeFilterDisciplinaId)) return false;
+    if (gradeFilterStudentId && !gradeBelongsToStudent(grade.studentId, gradeFilterStudentId)) return false;
+    return true;
+  });
+
+  const gradesFilteredBySelectorsManual = supabaseGrades.filter((g) => {
+    if (gradeFilterCourseId && g.course_id !== gradeFilterCourseId) return false;
+    if (gradeFilterDisciplinaId && g.disciplina_id !== gradeFilterDisciplinaId) return false;
+    if (gradeFilterStudentId && !gradeBelongsToStudent(g.student_id || '', gradeFilterStudentId)) return false;
+    return true;
+  });
+
+  const filteredStudentGrades = filterText.trim()
+    ? gradesFilteredBySelectorsProva.filter(grade => {
+        const student = getStudentById(grade.studentId);
+        const te = getTurmaExamById(grade.turmaExamId);
+        return match(filterText, student?.name, te?.examTitle, te ? getTurmaNameById(te.turmaId) : '', grade.grade, grade.earnedPoints, grade.totalPoints, getGradeStatusLabel(grade.status), new Date(grade.startedAt).toLocaleDateString('pt-BR'));
+      })
+    : gradesFilteredBySelectorsProva;
+
+  const filteredManualGrades = filterText.trim()
+    ? gradesFilteredBySelectorsManual.filter((g) => {
+        const student = getStudentByUserIdOrId(g.student_id || '');
+        const courseName = g.course_id && courses.find((c) => c.id === g.course_id)?.name;
+        const discName = g.disciplina_id && disciplinas.find((d) => d.id === g.disciplina_id)?.name;
+        return match(filterText, student?.name, courseName, discName, g.score, g.status, g.graded_at || g.created_at);
+      })
+    : gradesFilteredBySelectorsManual;
+
+  // Função para verificar se há questões suficientes
+  const getQuestionBankStatus = (disciplinaId: string, examValue: number, maxAttempts: number) => {
+    const availableQuestions = questions.filter(q => q.disciplinaId === disciplinaId).length;
+    const neededQuestions = examValue * maxAttempts;
+    
+    if (availableQuestions === 0) {
+      return { status: 'empty', color: 'text-red-600', message: 'Sem questões' };
+    } else if (availableQuestions < examValue) {
+      return { status: 'insufficient', color: 'text-red-600', message: `Insuficiente (${availableQuestions}/${examValue})` };
+    } else if (availableQuestions < neededQuestions) {
+      return { status: 'warning', color: 'text-yellow-600', message: `Limitado (${availableQuestions}/${neededQuestions})` };
+    } else {
+      return { status: 'ok', color: 'text-green-600', message: `Suficiente (${availableQuestions})` };
+    }
+  };
+
+  // Handlers for turma exams
+  const handleEditTurmaExam = (turmaExam: TurmaExamItem) => {
+    const turma = turmas.find((t) => t.id === turmaExam.turmaId);
+    setTurmaExamFormData({
+      courseId: turma?.courseId || '',
+      turmaId: turmaExam.turmaId,
+      examTitle: turmaExam.examTitle,
+      disciplinaId: turmaExam.disciplinaId,
+      questionCount: turmaExam.questionCount.toString(),
+      duration: turmaExam.duration.toString(),
+      startDate: new Date(turmaExam.startDate).toISOString().slice(0, 16),
+      endDate: new Date(turmaExam.endDate).toISOString().slice(0, 16)
+    });
+    setEditingTurmaExam(turmaExam);
+    setShowTurmaExamForm(true);
+  };
+
+  const deleteTurmaExam = async (id: string) => {
+    if (!confirm('Excluir esta prova da turma?')) return;
+    const ok = await deleteTurmaExamSupabase(id);
+    if (ok) loadData();
+    else alert('Erro ao excluir prova.');
+  };
+
+  const viewTurmaExamGrades = (turmaExam: TurmaExamItem) => {
+    openVerNotasModal(turmaExam);
+  };
+
+  const viewStudentAnswers = async (grade: StudentGradeItem) => {
+    setVerRespostasGrade(grade);
+    setVerRespostasAttempt(null);
+    setVerRespostasQuestions([]);
+    setVerRespostasLoading(true);
+    try {
+      const attempt = await getAttemptById(grade.id);
+      setVerRespostasAttempt(attempt);
+      if (attempt?.question_ids?.length) {
+        const qs = await getExamQuestionsByIds(attempt.question_ids);
+        setVerRespostasQuestions(qs);
+      }
+    } catch (e) {
+      console.error('Erro ao carregar respostas:', e);
+    } finally {
+      setVerRespostasLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {loadingData && (
+        <div className="flex items-center justify-center py-4 text-orange-600">
+          <span className="animate-pulse">Carregando disciplinas, cursos e turmas...</span>
+        </div>
+      )}
+      <div className="flex justify-between items-center">
+        <h1 className="text-2xl font-bold text-gray-800">Gestão de Provas</h1>
+        <div className="flex gap-2">
+          {activeTab === 'questions' && (
+            <button
+              onClick={() => setShowQuestionForm(true)}
+              className="px-4 py-2 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 transition-all"
+            >
+              + Nova Questão
+            </button>
+          )}
+          {activeTab === 'exams' && (
+            <button
+              onClick={() => setShowExamForm(true)}
+              className="px-4 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg hover:from-orange-600 hover:to-amber-600 transition-all"
+            >
+              + Nova Prova
+            </button>
+          )}
+          {activeTab === 'turma-exams' && (
+            <button
+              onClick={() => setShowTurmaExamForm(true)}
+              className="px-4 py-2 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:from-green-600 hover:to-green-700 transition-all"
+            >
+              + Nova Prova da Turma
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="border-b border-gray-200">
+        <nav className="flex space-x-8">
+          <button
+            onClick={() => setActiveTab('exams')}
+            className={`py-2 px-1 border-b-2 font-medium text-sm transition-all ${
+              activeTab === 'exams'
+                ? 'border-orange-500 text-orange-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            Provas ({exams.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('questions')}
+            className={`py-2 px-1 border-b-2 font-medium text-sm transition-all ${
+              activeTab === 'questions'
+                ? 'border-orange-500 text-orange-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            Banco de Questões ({questions.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('turma-exams')}
+            className={`py-2 px-1 border-b-2 font-medium text-sm transition-all ${
+              activeTab === 'turma-exams'
+                ? 'border-orange-500 text-orange-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            Provas por Turma ({turmaExams.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('grades')}
+            className={`py-2 px-1 border-b-2 font-medium text-sm transition-all ${
+              activeTab === 'grades'
+                ? 'border-orange-500 text-orange-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            Histórico de Notas
+          </button>
+          <button
+            onClick={() => setActiveTab('manual-grade')}
+            className={`py-2 px-1 border-b-2 font-medium text-sm transition-all ${
+              activeTab === 'manual-grade'
+                ? 'border-orange-500 text-orange-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            Lançar nota
+          </button>
+        </nav>
+      </div>
+
+      {/* Question Form Modal */}
+      {showQuestionForm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-xl font-bold mb-4 text-gray-800">
+              {editingQuestion ? 'Editar Questão' : 'Nova Questão'}
+            </h2>
+            
+            <form onSubmit={handleQuestionSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Curso
+                  </label>
+                  <select
+                    value={questionFormData.courseId}
+                    onChange={(e) => {
+                      setQuestionFormData({ ...questionFormData, courseId: e.target.value, disciplinaId: '' });
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                  >
+                    <option value="">Selecione um curso</option>
+                    {courses.filter(c => c.status === 'ativo').map(course => (
+                      <option key={course.id} value={course.id}>
+                        {course.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Disciplina *
+                  </label>
+                  <select
+                    value={questionFormData.disciplinaId}
+                    onChange={(e) => setQuestionFormData({ ...questionFormData, disciplinaId: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    required
+                  >
+                    <option value="">Selecione uma disciplina</option>
+                    {disciplinas
+                      .filter(d => d.status === 'ativa' && (!questionFormData.courseId || d.courseId === questionFormData.courseId))
+                      .map(disciplina => (
+                        <option key={disciplina.id} value={disciplina.id}>
+                          {disciplina.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Pergunta *
+                </label>
+                <textarea
+                  value={questionFormData.question}
+                  onChange={(e) => setQuestionFormData({ ...questionFormData, question: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                  rows={3}
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Tipo
+                  </label>
+                  <select
+                    value={questionFormData.type}
+                    onChange={(e) => setQuestionFormData({ 
+                      ...questionFormData, 
+                      type: e.target.value as any,
+                      correctAnswer: '',
+                      options: ['', '', '', '']
+                    })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                  >
+                    <option value="multiple">Múltipla Escolha</option>
+                    <option value="essay">Dissertativa</option>
+                    <option value="truefalse">Verdadeiro/Falso</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Pontos
+                  </label>
+                  <input
+                    type="number"
+                    value={questionFormData.points}
+                    onChange={(e) => setQuestionFormData({ ...questionFormData, points: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                    min="1"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Dificuldade
+                  </label>
+                  <select
+                    value={questionFormData.difficulty}
+                    onChange={(e) => setQuestionFormData({ ...questionFormData, difficulty: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                  >
+                    <option value="facil">Fácil</option>
+                    <option value="medio">Médio</option>
+                    <option value="dificil">Difícil</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Multiple Choice Options */}
+              {questionFormData.type === 'multiple' && (
+                <div className="space-y-3">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Opções de Resposta
+                  </label>
+                  {questionFormData.options.map((option, index) => (
+                    <div key={index} className="flex gap-2 items-center">
+                      <input
+                        type="radio"
+                        name="correctAnswer"
+                        value={index.toString()}
+                        checked={questionFormData.correctAnswer === index.toString()}
+                        onChange={(e) => setQuestionFormData({ ...questionFormData, correctAnswer: e.target.value })}
+                        className="text-orange-500"
+                      />
+                      <input
+                        type="text"
+                        value={option}
+                        onChange={(e) => {
+                          const newOptions = [...questionFormData.options];
+                          newOptions[index] = e.target.value;
+                          setQuestionFormData({ ...questionFormData, options: newOptions });
+                        }}
+                        className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                        placeholder={`Opção ${index + 1}`}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* True/False Options */}
+              {questionFormData.type === 'truefalse' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Resposta Correta
+                  </label>
+                  <div className="flex gap-4">
+                    <label className="flex items-center">
+                      <input
+                        type="radio"
+                        name="correctAnswer"
+                        value="true"
+                        checked={questionFormData.correctAnswer === 'true'}
+                        onChange={(e) => setQuestionFormData({ ...questionFormData, correctAnswer: e.target.value })}
+                        className="text-orange-500"
+                      />
+                      <span className="ml-2">Verdadeiro</span>
+                    </label>
+                    <label className="flex items-center">
+                      <input
+                        type="radio"
+                        name="correctAnswer"
+                        value="false"
+                        checked={questionFormData.correctAnswer === 'false'}
+                        onChange={(e) => setQuestionFormData({ ...questionFormData, correctAnswer: e.target.value })}
+                        className="text-orange-500"
+                      />
+                      <span className="ml-2">Falso</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Essay Answer */}
+              {questionFormData.type === 'essay' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Resposta Esperada (opcional)
+                  </label>
+                  <textarea
+                    value={questionFormData.correctAnswer}
+                    onChange={(e) => setQuestionFormData({ ...questionFormData, correctAnswer: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                    rows={3}
+                    placeholder="Critérios ou resposta esperada para avaliação..."
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-4">
+                <button
+                  type="submit"
+                  className="flex-1 py-2 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 transition-all"
+                >
+                  {editingQuestion ? 'Atualizar' : 'Criar'} Questão
+                </button>
+                <button
+                  type="button"
+                  onClick={resetQuestionForm}
+                  className="flex-1 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-all"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Content based on active tab */}
+      {activeTab === 'exams' && (
+        <div className="bg-white rounded-xl shadow-lg overflow-hidden">
+          {exams.length === 0 ? (
+            <div className="p-8 text-center text-gray-500">
+              <div className="text-4xl mb-4">📝</div>
+              <p>Nenhuma prova cadastrada ainda.</p>
+              <p className="text-sm mt-1">Clique em &quot;Nova Prova&quot; para criar uma avaliação geral (por curso/disciplina).</p>
+              <p className="text-xs mt-3 text-gray-400 max-w-md mx-auto">
+                <strong>Provas (esta aba):</strong> avaliações não vinculadas a uma turma específica; você define disciplina, curso e datas. As notas são lançadas no &quot;Histórico de Notas&quot;. <strong>Provas por Turma</strong> são para uma turma específica e os alunos fazem pelo portal; as notas aparecem em &quot;Ver Notas&quot; na própria prova.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="p-4 border-b border-gray-200">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Filtrar por qualquer coluna</label>
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder="Título, disciplina, duração, status..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                />
+                {filterText.trim() && (
+                  <p className="text-xs text-gray-500 mt-1">{filteredExams.length} de {exams.length} resultado(s)</p>
+                )}
+              </div>
+              <div className="max-h-[60vh] overflow-y-auto overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-gradient-to-r from-orange-500 to-amber-500 text-white sticky top-0 z-10">
+                  <tr>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Título</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Disciplina</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Questões</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Duração</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Status</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {filteredExams.map((exam) => (
+                    <tr key={exam.id} className="hover:bg-orange-50">
+                      <td className="px-6 py-4">
+                        <div>
+                          <div className="font-medium text-gray-900">{exam.title}</div>
+                          {exam.description && (
+                            <div className="text-sm text-gray-500">{exam.description}</div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {getDisciplinaNameById(exam.disciplinaId)}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        <div>
+                          <div className="font-medium">{exam.examValue || exam.questions.length} questões</div>
+                          <div className={`text-xs ${getQuestionBankStatus(exam.disciplinaId, exam.examValue || exam.questions.length, exam.maxAttempts).color}`}>
+                            {getQuestionBankStatus(exam.disciplinaId, exam.examValue || exam.questions.length, exam.maxAttempts).message}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {exam.duration} min
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(exam.status)}`}>
+                          {getStatusLabel(exam.status)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleEditExam(exam)}
+                            className="px-3 py-1 text-sm bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-all"
+                          >
+                            Editar
+                          </button>
+                          {canDeleteExams && (
+                            <button
+                              onClick={() => {
+                                if (confirm('Tem certeza que deseja excluir esta prova?')) {
+                                  deleteExam(exam.id);
+                                  loadData();
+                                }
+                              }}
+                              className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200 transition-all"
+                            >
+                              Excluir
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              {exams.length > 0 && filteredExams.length === 0 && (
+                <p className="text-center text-gray-500 py-4">Nenhum resultado para &quot;{filterText}&quot;</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'questions' && (
+        <div className="bg-white rounded-xl shadow-lg overflow-hidden">
+          {questions.length === 0 ? (
+            <div className="p-8 text-center text-gray-500">
+              <div className="text-4xl mb-4">❓</div>
+              <p>Nenhuma questão cadastrada ainda.</p>
+              <p className="text-sm">Clique em "Nova Questão" para começar.</p>
+            </div>
+          ) : (
+            <>
+              <div className="p-4 border-b border-gray-200">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Filtrar por qualquer coluna</label>
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder="Pergunta, disciplina, tipo, dificuldade..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                />
+                {filterText.trim() && (
+                  <p className="text-xs text-gray-500 mt-1">{filteredQuestions.length} de {questions.length} resultado(s)</p>
+                )}
+              </div>
+              <div className="max-h-[60vh] overflow-y-auto overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-gradient-to-r from-orange-500 to-amber-500 text-white sticky top-0 z-10">
+                  <tr>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Pergunta</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Disciplina</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Tipo</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Dificuldade</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Pontos</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {filteredQuestions.map((question) => (
+                    <tr key={question.id} className="hover:bg-orange-50">
+                      <td className="px-6 py-4">
+                        <div className="font-medium text-gray-900 max-w-xs truncate">
+                          {question.question}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {getDisciplinaNameById(question.disciplinaId)}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {getTypeLabel(question.type)}
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getDifficultyColor(question.difficulty)}`}>
+                          {getDifficultyLabel(question.difficulty)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {question.points}
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleEditQuestion(question)}
+                            className="px-3 py-1 text-sm bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-all"
+                          >
+                            Editar
+                          </button>
+                          {canDeleteExams && (
+                            <button
+                              onClick={async () => {
+                                if (confirm('Tem certeza que deseja excluir esta questão?')) {
+                                  const ok = await deleteExamQuestion(question.id);
+                                  if (ok) loadData();
+                                  else alert('Erro ao excluir questão.');
+                                }
+                              }}
+                              className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200 transition-all"
+                            >
+                              Excluir
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              {questions.length > 0 && filteredQuestions.length === 0 && (
+                <p className="text-center text-gray-500 py-4">Nenhum resultado para &quot;{filterText}&quot;</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'turma-exams' && (
+        <div className="bg-white rounded-xl shadow-lg overflow-hidden">
+          {turmaExams.length === 0 ? (
+            <div className="p-8 text-center text-gray-500">
+              <div className="text-4xl mb-4">🎯</div>
+              <p>Nenhuma prova de turma cadastrada ainda.</p>
+              <p className="text-sm">Clique em "Nova Prova da Turma" para começar.</p>
+            </div>
+          ) : (
+            <>
+              <div className="p-4 border-b border-gray-200">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Filtrar por qualquer coluna</label>
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder="Título, turma, disciplina, status..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                />
+                {filterText.trim() && (
+                  <p className="text-xs text-gray-500 mt-1">{filteredTurmaExams.length} de {turmaExams.length} resultado(s)</p>
+                )}
+              </div>
+              <div className="max-h-[60vh] overflow-y-auto overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-gradient-to-r from-green-500 to-green-600 text-white sticky top-0 z-10">
+                  <tr>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Título</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Turma</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Disciplina</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Questões</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Duração</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Status</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {filteredTurmaExams.map((turmaExam) => (
+                    <tr key={turmaExam.id} className="hover:bg-green-50">
+                      <td className="px-6 py-4">
+                        <div className="font-medium text-gray-900">{turmaExam.examTitle}</div>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {getTurmaNameById(turmaExam.turmaId)}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {getDisciplinaNameById(turmaExam.disciplinaId)}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {turmaExam.questionCount} questões
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {turmaExam.duration} min
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getTurmaExamStatusColor(turmaExam.status)}`}>
+                          {getTurmaExamStatusLabel(turmaExam.status)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleEditTurmaExam(turmaExam)}
+                            className="px-3 py-1 text-sm bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-all"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            onClick={() => viewTurmaExamGrades(turmaExam)}
+                            className="px-3 py-1 text-sm bg-green-100 text-green-700 rounded hover:bg-green-200 transition-all"
+                          >
+                            Ver Notas
+                          </button>
+                          {canDeleteExams && (
+                            <button
+                              onClick={() => {
+                                if (confirm('Tem certeza que deseja excluir esta prova da turma?')) {
+                                  deleteTurmaExam(turmaExam.id);
+                                }
+                              }}
+                              className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200 transition-all"
+                            >
+                              Excluir
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              {turmaExams.length > 0 && filteredTurmaExams.length === 0 && (
+                <p className="text-center text-gray-500 py-4">Nenhum resultado para &quot;{filterText}&quot;</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'grades' && (
+        <div className="bg-white rounded-xl shadow-lg overflow-hidden">
+          <div className="p-6 border-b border-gray-200">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-medium text-gray-900">Histórico de Notas dos Alunos</h3>
+                <p className="text-sm text-gray-500 mt-1">Notas de provas (portal) e notas manuais (lançamento direto). No boletim do aluno, a nota da prova tem prioridade sobre a manual quando existir.</p>
+              </div>
+              {(filteredStudentGrades.length > 0 || filteredManualGrades.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const BOM = '\uFEFF';
+                    const headers = ['Origem', 'Aluno', 'Curso', 'Turma', 'Disciplina', 'Prova', 'Nota', 'Pontos', 'Status', 'Data'];
+                    const rows: string[][] = [];
+                    filteredStudentGrades.forEach((g) => {
+                      const student = getStudentById(g.studentId);
+                      const te = getTurmaExamById(g.turmaExamId);
+                      const turma = te ? turmas.find((t) => t.id === te.turmaId) : null;
+                      const courseName = (turma && courses.find((c) => c.id === turma.courseId)?.name) ?? '';
+                      rows.push([
+                        'Prova',
+                        (student?.name ?? '').replace(/"/g, '""'),
+                        courseName.replace(/"/g, '""'),
+                        (te ? getTurmaNameById(te.turmaId) : '').replace(/"/g, '""'),
+                        (te && disciplinas.find((d) => d.id === te.disciplinaId)?.name) ?? '',
+                        (te?.examTitle ?? '').replace(/"/g, '""'),
+                        g.grade.toFixed(1),
+                        `${g.earnedPoints}/${g.totalPoints}`,
+                        getGradeStatusLabel(g.status),
+                        new Date(g.startedAt).toLocaleDateString('pt-BR')
+                      ]);
+                    });
+                    filteredManualGrades.forEach((g) => {
+                      const student = getStudentByUserIdOrId(g.student_id || '');
+                      const courseName = (g.course_id && courses.find((c) => c.id === g.course_id)?.name) || '';
+                      const discName = (g.disciplina_id && disciplinas.find((d) => d.id === g.disciplina_id)?.name) || '';
+                      rows.push([
+                        'Manual',
+                        (student?.name ?? '').replace(/"/g, '""'),
+                        courseName.replace(/"/g, '""'),
+                        '',
+                        discName.replace(/"/g, '""'),
+                        '',
+                        (g.score != null ? g.score.toFixed(1) : '-'),
+                        '-',
+                        (g.status || '').replace(/"/g, '""'),
+                        (g.graded_at || g.created_at) ? new Date(g.graded_at || g.created_at!).toLocaleDateString('pt-BR') : '-'
+                      ]);
+                    });
+                    const csv = BOM + [headers.join(';'), ...rows.map((r) => r.map((c) => `"${c}"`).join(';'))].join('\r\n');
+                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `historico_notas_${new Date().toISOString().slice(0, 10)}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  }}
+                  className="px-4 py-2 bg-purple-100 text-purple-800 rounded-lg hover:bg-purple-200 text-sm font-medium"
+                >
+                  📥 Exportar relatório (CSV)
+                </button>
+              )}
+            </div>
+            {(studentGrades.length > 0 || supabaseGrades.length > 0) && (
+              <div className="mt-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Curso</label>
+                    <select
+                      value={gradeFilterCourseId}
+                      onChange={(e) => {
+                        setGradeFilterCourseId(e.target.value);
+                        setGradeFilterTurmaId('');
+                        setGradeFilterDisciplinaId('');
+                      }}
+                      className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="">Todos</option>
+                      {courses.filter((c) => c.status === 'ativo').map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Turma</label>
+                    <select
+                      value={gradeFilterTurmaId}
+                      onChange={(e) => {
+                        setGradeFilterTurmaId(e.target.value);
+                        setGradeFilterDisciplinaId('');
+                      }}
+                      className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="">Todas</option>
+                      {turmas.filter((t) => t.status === 'ativa' && (!gradeFilterCourseId || t.courseId === gradeFilterCourseId)).map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Disciplina</label>
+                    <select
+                      value={gradeFilterDisciplinaId}
+                      onChange={(e) => setGradeFilterDisciplinaId(e.target.value)}
+                      className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="">Todas</option>
+                      {disciplinas.filter((d) => d.status === 'ativa' && (!gradeFilterCourseId || d.courseId === gradeFilterCourseId)).map((d) => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Aluno</label>
+                    <select
+                      value={gradeFilterStudentId}
+                      onChange={(e) => setGradeFilterStudentId(e.target.value)}
+                      className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="">Todos</option>
+                      {students.filter((s) => s.status === 'ativo').map((s) => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGradeFilterCourseId('');
+                        setGradeFilterTurmaId('');
+                        setGradeFilterDisciplinaId('');
+                        setGradeFilterStudentId('');
+                        setFilterText('');
+                      }}
+                      className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+                    >
+                      Limpar filtros
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Busca por texto (opcional)</label>
+                  <input
+                    type="text"
+                    value={filterText}
+                    onChange={(e) => setFilterText(e.target.value)}
+                    placeholder="Aluno, prova, turma, disciplina, nota, status..."
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  />
+                </div>
+                <p className="text-xs text-gray-500">
+                  Exibindo: Provas {filteredStudentGrades.length} de {gradesFilteredBySelectorsProva.length} (após seletores) · Manuais {filteredManualGrades.length} de {gradesFilteredBySelectorsManual.length}. O CSV exporta somente o que está filtrado.
+                </p>
+              </div>
+            )}
+          </div>
+          {studentGrades.length === 0 && supabaseGrades.length === 0 ? (
+            <div className="p-8 text-center text-gray-500">
+              <div className="text-4xl mb-4">📊</div>
+              <p>Nenhuma nota registrada ainda.</p>
+              <p className="text-sm">Use &quot;Lançar nota&quot; para notas manuais ou aguarde as notas das provas realizadas no portal.</p>
+            </div>
+          ) : (
+            <>
+              {studentGrades.length > 0 && (
+                <div className="p-4 border-b border-gray-200">
+                  <h4 className="text-sm font-semibold text-gray-800 mb-2">📝 Notas de provas (realizadas no portal)</h4>
+                  <div className="max-h-[45vh] overflow-y-auto overflow-x-auto">
+                    <table className="w-full">
+                      <thead className="bg-purple-100 text-purple-900 sticky top-0 z-10">
+                        <tr>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Aluno</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Prova</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Turma</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Nota</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Pontos</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Status</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Data</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200">
+                        {filteredStudentGrades.map((grade) => {
+                          const student = getStudentById(grade.studentId);
+                          const turmaExam = getTurmaExamById(grade.turmaExamId);
+                          return (
+                            <tr key={grade.id} className="hover:bg-purple-50">
+                              <td className="px-4 py-2 text-sm font-medium text-gray-900">{student?.name || '—'}</td>
+                              <td className="px-4 py-2 text-sm text-gray-700">{turmaExam?.examTitle || '—'}</td>
+                              <td className="px-4 py-2 text-sm text-gray-700">{turmaExam ? getTurmaNameById(turmaExam.turmaId) : '—'}</td>
+                              <td className="px-4 py-2">
+                                <span className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded-full ${getGradeColor(grade.grade)}`}>{grade.grade.toFixed(1)}</span>
+                              </td>
+                              <td className="px-4 py-2 text-sm text-gray-700">{grade.earnedPoints}/{grade.totalPoints}</td>
+                              <td className="px-4 py-2">
+                                <span className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded-full ${getGradeStatusColor(grade.status)}`}>{getGradeStatusLabel(grade.status)}</span>
+                              </td>
+                              <td className="px-4 py-2 text-sm text-gray-700">{new Date(grade.startedAt).toLocaleDateString('pt-BR')}</td>
+                              <td className="px-4 py-2">
+                                <button onClick={() => viewStudentAnswers(grade)} className="px-2 py-1 text-xs bg-purple-100 text-purple-700 rounded hover:bg-purple-200">Ver Respostas</button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {filterText.trim() && filteredStudentGrades.length === 0 && (
+                    <p className="text-center text-gray-500 py-2 text-sm">Nenhuma nota de prova para &quot;{filterText}&quot;</p>
+                  )}
+                </div>
+              )}
+              {supabaseGrades.length > 0 && (
+                <div className="p-4">
+                  <h4 className="text-sm font-semibold text-gray-800 mb-2">✏️ Notas manuais (lançamento direto)</h4>
+                  <div className="max-h-[45vh] overflow-y-auto overflow-x-auto">
+                    <table className="w-full">
+                      <thead className="bg-amber-50 text-amber-900 sticky top-0 z-10">
+                        <tr>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Aluno</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Curso</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Disciplina</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Nota</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Status</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Data</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200">
+                        {filteredManualGrades.map((g) => {
+                          const student = getStudentByUserIdOrId(g.student_id || '');
+                          const courseName = (g.course_id && courses.find((c) => c.id === g.course_id)?.name) || '—';
+                          const discName = (g.disciplina_id && disciplinas.find((d) => d.id === g.disciplina_id)?.name) || '—';
+                          const dateStr = (g.graded_at || g.created_at) ? new Date(g.graded_at || g.created_at!).toLocaleDateString('pt-BR') : '—';
+                          return (
+                            <tr key={g.id} className="hover:bg-amber-50">
+                              <td className="px-4 py-2 text-sm font-medium text-gray-900">{student?.name || '—'}</td>
+                              <td className="px-4 py-2 text-sm text-gray-700">{courseName}</td>
+                              <td className="px-4 py-2 text-sm text-gray-700">{discName}</td>
+                              <td className="px-4 py-2">
+                                <span className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded-full ${g.score != null ? getGradeColor(g.score) : 'bg-gray-100 text-gray-700'}`}>
+                                  {g.score != null ? g.score.toFixed(1) : '—'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2 text-sm text-gray-600">{g.status || '—'}</td>
+                              <td className="px-4 py-2 text-sm text-gray-700">{dateStr}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {filteredManualGrades.length === 0 && (gradesFilteredBySelectorsManual.length > 0 || filterText.trim()) && (
+                    <p className="text-center text-gray-500 py-2 text-sm">Nenhuma nota manual com os filtros aplicados.</p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'manual-grade' && (
+        <div className="bg-white rounded-xl shadow-lg overflow-hidden">
+          <div className="p-6 border-b border-gray-200">
+            <h3 className="text-lg font-medium text-gray-900">Lançar nota manual</h3>
+            <p className="text-sm text-gray-500 mt-1">Escolha curso, turma e disciplina e informe a nota (0–10) para cada aluno. Não é necessário ter prova vinculada.</p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Curso</label>
+                <select
+                  value={manualGradeCourseId}
+                  onChange={(e) => {
+                    setManualGradeCourseId(e.target.value);
+                    setManualGradeTurmaId('');
+                    setManualGradeDisciplinaId('');
+                    setManualGradeInputs({});
+                  }}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                >
+                  <option value="">Selecione o curso</option>
+                  {courses.filter((c) => c.status === 'ativo').map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Turma</label>
+                <select
+                  value={manualGradeTurmaId}
+                  onChange={(e) => {
+                    setManualGradeTurmaId(e.target.value);
+                    setManualGradeDisciplinaId('');
+                    setManualGradeInputs({});
+                  }}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                >
+                  <option value="">Selecione a turma</option>
+                  {turmas
+                    .filter((t) => t.status === 'ativa' && (!manualGradeCourseId || t.courseId === manualGradeCourseId))
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
+                <select
+                  value={manualGradeDisciplinaId}
+                  onChange={(e) => {
+                    setManualGradeDisciplinaId(e.target.value);
+                    setManualGradeInputs({});
+                  }}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                >
+                  <option value="">Selecione a disciplina</option>
+                  {disciplinas
+                    .filter((d) => d.status === 'ativa' && (!manualGradeCourseId || d.courseId === manualGradeCourseId))
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                </select>
+              </div>
+            </div>
+          </div>
+          {manualGradeTurmaId && manualGradeDisciplinaId && (() => {
+            const enrollments = manualGradeEnrollments;
+            const studentsInTurma = enrollments
+              .map((e) => students.find((s) => s.id === e.student_id))
+              .filter(Boolean) as (StudentItem & { user_id?: string })[];
+            const disciplinaName = disciplinas.find((d) => d.id === manualGradeDisciplinaId)?.name ?? '';
+            const turmaName = turmas.find((t) => t.id === manualGradeTurmaId)?.name ?? '';
+            return (
+              <div className="p-6">
+                <p className="text-sm text-gray-600 mb-4">
+                  <strong>{turmaName}</strong> · <strong>{disciplinaName}</strong> — Informe a nota (0 a 10) para cada aluno e clique em Salvar.
+                </p>
+                <div className="overflow-x-auto max-h-[50vh] overflow-y-auto">
+                  <table className="w-full">
+                    <thead className="bg-gray-50 sticky top-0">
+                      <tr>
+                        <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Aluno</th>
+                        <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase w-32">Nota (0–10)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {studentsInTurma.length === 0 ? (
+                        <tr><td colSpan={2} className="px-4 py-6 text-center text-gray-500">Nenhum aluno matriculado nesta turma.</td></tr>
+                      ) : (
+                        studentsInTurma.map((student) => {
+                          const userId = (student as { user_id?: string }).user_id || student.id;
+                          const existing = savedGrades.find((g: GradeItem) => g.student_id === userId);
+                          return (
+                            <tr key={student.id} className="hover:bg-gray-50">
+                              <td className="px-4 py-2">
+                                <span className="font-medium text-gray-900">{student.name}</span>
+                                {existing != null && (
+                                  <span className="ml-2 text-xs text-gray-500">(atual: {existing.score})</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={10}
+                                  step={0.1}
+                                  placeholder="0–10"
+                                  value={manualGradeInputs[student.id] ?? ''}
+                                  onChange={(e) => setManualGradeInputs((prev) => ({ ...prev, [student.id]: e.target.value }))}
+                                  className="w-full max-w-[120px] px-2 py-1.5 border border-gray-300 rounded focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {studentsInTurma.length > 0 && (
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      disabled={manualGradeSaving}
+                      onClick={async () => {
+                        setManualGradeSaving(true);
+                        try {
+                          const allGradesNow = await getGrades();
+                          const gradesForDisciplina = (allGradesNow || []).filter((g: GradeItem) => g.disciplina_id === manualGradeDisciplinaId);
+                          const enrollments = await getEnrollmentsByTurma(manualGradeTurmaId);
+                          const toSave = enrollments
+                            .map((e) => students.find((s) => s.id === e.student_id))
+                            .filter(Boolean) as (StudentItem & { user_id?: string })[];
+                          for (const student of toSave) {
+                            const val = manualGradeInputs[student.id]?.replace(',', '.');
+                            const num = val ? parseFloat(val) : NaN;
+                            if (Number.isFinite(num) && num >= 0 && num <= 10) {
+                              const userId = (student as { user_id?: string }).user_id || student.id;
+                              const existingList = gradesForDisciplina.filter((g: GradeItem) => g.student_id === userId);
+                              const existing = existingList.length > 0 ? existingList[existingList.length - 1] : null;
+                              await upsertGrade({
+                                ...(existing?.id && { id: existing.id }),
+                                student_id: userId,
+                                disciplina_id: manualGradeDisciplinaId,
+                                course_id: manualGradeCourseId || undefined,
+                                score: Math.round(num * 100) / 100,
+                                status: 'corrigida'
+                              });
+                            }
+                          }
+                          const allGrades = await getGrades();
+                          setSavedGrades((allGrades || []).filter((g: GradeItem) => g.disciplina_id === manualGradeDisciplinaId));
+                          setSupabaseGrades(allGrades || []);
+                          alert('Notas salvas. No boletim do aluno, se houver prova da disciplina no portal, a nota da prova é usada; caso contrário, a nota manual.');
+                        } catch (e) {
+                          console.error(e);
+                          alert('Erro ao salvar notas.');
+                        } finally {
+                          setManualGradeSaving(false);
+                        }
+                      }}
+                      className="px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50 text-sm font-medium"
+                    >
+                      {manualGradeSaving ? 'Salvando…' : 'Salvar notas'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Modal Ver Respostas (prova corrigida do aluno) */}
+      <Modal open={!!verRespostasGrade} onClose={() => { setVerRespostasGrade(null); setVerRespostasAttempt(null); setVerRespostasQuestions([]); }}>
+        <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+          <h2 className="text-xl font-bold text-gray-900 mb-1">
+            Prova corrigida
+          </h2>
+          <p className="text-sm text-gray-500 mb-4">
+            {verRespostasGrade && (() => {
+              const student = getStudentById(verRespostasGrade.studentId);
+              const te = getTurmaExamById(verRespostasGrade.turmaExamId);
+              return `${student?.name ?? 'Aluno'} · ${te?.examTitle ?? 'Prova'} · ${verRespostasGrade.earnedPoints}/${verRespostasGrade.totalPoints}`;
+            })()}
+          </p>
+          {verRespostasLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="animate-spin rounded-full h-10 w-10 border-2 border-purple-500 border-t-transparent" />
+            </div>
+          ) : !verRespostasAttempt ? (
+            <p className="text-gray-500 py-6 text-center">Não foi possível carregar as respostas.</p>
+          ) : !verRespostasAttempt.question_ids?.length || verRespostasQuestions.length === 0 ? (
+            <p className="text-gray-500 py-6 text-center p-3 bg-gray-50 rounded-lg">Detalhe por questão não disponível para esta tentativa (prova antiga). Nota: {verRespostasAttempt.score}/{verRespostasGrade?.totalPoints ?? 10}.</p>
+          ) : (
+            <div className="border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100 overflow-y-auto flex-1">
+              <div className="bg-gray-50 px-4 py-2 sticky top-0">
+                <p className="text-sm font-medium text-gray-700">Quais o aluno acertou e errou (igual à visão do aluno)</p>
+              </div>
+              {verRespostasQuestions.map((q, idx) => {
+                const studentChoice = verRespostasAttempt.answers?.[idx];
+                const correct = studentChoice === q.correct_answer;
+                const opts = q.options || [];
+                const studentText = studentChoice >= 0 && opts[studentChoice] != null ? opts[studentChoice] : 'Não respondida';
+                const correctText = opts[q.correct_answer] ?? '';
+                return (
+                  <div key={q.id} className={`p-4 ${correct ? 'bg-green-50' : 'bg-red-50'}`}>
+                    <div className="flex items-start gap-3">
+                      <span className={`shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold ${correct ? 'bg-green-200 text-green-800' : 'bg-red-200 text-red-800'}`}>
+                        {correct ? '✓' : '✗'}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-gray-900 font-medium text-sm">Questão {idx + 1} — {q.question}</p>
+                        <p className={`text-sm ${correct ? 'text-green-700' : 'text-red-700'}`}>
+                          <span className="text-gray-600">Sua resposta:</span> {studentText} {correct ? '(certa)' : '(errada)'}
+                        </p>
+                        <p className="text-sm text-green-700"><span className="text-gray-600">Resposta correta:</span> {correctText}</p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="mt-4 flex justify-end">
+            <button type="button" onClick={() => { setVerRespostasGrade(null); setVerRespostasAttempt(null); setVerRespostasQuestions([]); }} className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg">Fechar</button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Ver Notas da prova por turma */}
+      <Modal open={!!verNotasModalExam} onClose={() => { setVerNotasModalExam(null); setVerNotasAttempts([]); }}>
+        <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col">
+          <h2 className="text-xl font-bold text-gray-900 mb-2">
+            Notas: {verNotasModalExam?.examTitle ?? ''}
+          </h2>
+          <p className="text-sm text-gray-500 mb-4">
+            {verNotasModalExam ? getTurmaNameById(verNotasModalExam.turmaId) : ''} · {verNotasModalExam?.questionCount ?? 0} questões
+          </p>
+          {verNotasLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="animate-spin rounded-full h-10 w-10 border-2 border-green-500 border-t-transparent" />
+            </div>
+          ) : verNotasAttempts.length === 0 ? (
+            <p className="text-gray-500 py-6 text-center">Nenhum aluno realizou esta prova ainda.</p>
+          ) : (
+            <div className="overflow-y-auto flex-1 border border-gray-200 rounded-lg">
+              <table className="w-full text-sm">
+                <thead className="bg-green-100 sticky top-0">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-semibold text-gray-800">Aluno</th>
+                    <th className="px-4 py-2 text-left font-semibold text-gray-800">Nota</th>
+                    <th className="px-4 py-2 text-left font-semibold text-gray-800">%</th>
+                    <th className="px-4 py-2 text-left font-semibold text-gray-800">Data</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {verNotasAttempts.map((a) => {
+                    const total = verNotasModalExam?.questionCount ?? 10;
+                    const pct = total > 0 ? Math.round((a.score / total) * 100) : 0;
+                    const student = getStudentById(a.student_id);
+                    return (
+                      <tr key={a.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-2 font-medium text-gray-900">{student?.name ?? `Aluno`}</td>
+                        <td className="px-4 py-2 text-gray-700">{a.score}/{total}</td>
+                        <td className="px-4 py-2">{pct}%</td>
+                        <td className="px-4 py-2 text-gray-600">{new Date(a.completed_at).toLocaleString('pt-BR')}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="mt-4 flex justify-end">
+            <button type="button" onClick={() => { setVerNotasModalExam(null); setVerNotasAttempts([]); }} className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg">
+              Fechar
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal para Criar/Editar Prova */}
+      <Modal open={showExamForm} onClose={() => { setShowExamForm(false); resetExamForm(); }}>
+        <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+          <h2 className="text-xl font-bold text-gray-900 mb-6">
+            {editingExam ? 'Editar Prova' : 'Nova Prova'}
+          </h2>
+          
+          <form onSubmit={handleExamSubmit} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Título da Prova *
+              </label>
+              <input
+                type="text"
+                value={examFormData.title}
+                onChange={(e) => setExamFormData(prev => ({ ...prev, title: e.target.value }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                placeholder="Ex: Prova de Matemática - 1º Bimestre"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Descrição
+              </label>
+              <textarea
+                value={examFormData.description}
+                onChange={(e) => setExamFormData(prev => ({ ...prev, description: e.target.value }))}
+                rows={3}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                placeholder="Descrição opcional da prova"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Disciplina *
+                </label>
+                <select
+                  value={examFormData.disciplinaId}
+                  onChange={(e) => setExamFormData(prev => ({ ...prev, disciplinaId: e.target.value, courseId: disciplinas.find(d => d.id === e.target.value)?.courseId || '' }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white text-gray-900"
+                  required
+                >
+                  <option value="">Selecione uma disciplina</option>
+                  {disciplinas.map(disciplina => (
+                    <option key={disciplina.id} value={disciplina.id}>{disciplina.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Duração (minutos) *
+                </label>
+                <input
+                  type="number"
+                  value={examFormData.duration}
+                  onChange={(e) => setExamFormData(prev => ({ ...prev, duration: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  min="1"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Valor da Prova (número de questões) *
+                </label>
+                <input
+                  type="number"
+                  value={examFormData.examValue}
+                  onChange={(e) => setExamFormData(prev => ({ ...prev, examValue: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  min="1"
+                  max="50"
+                  required
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Número de questões que será selecionado automaticamente do banco de questões desta disciplina
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Data de Início *
+                </label>
+                <input
+                  type="datetime-local"
+                  value={examFormData.startDate}
+                  onChange={(e) => setExamFormData(prev => ({ ...prev, startDate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Data de Fim *
+                </label>
+                <input
+                  type="datetime-local"
+                  value={examFormData.endDate}
+                  onChange={(e) => setExamFormData(prev => ({ ...prev, endDate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Máximo de Tentativas
+                </label>
+                <input
+                  type="number"
+                  value={examFormData.maxAttempts}
+                  onChange={(e) => setExamFormData(prev => ({ ...prev, maxAttempts: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  min="1"
+                />
+              </div>
+
+              <div className="flex items-center">
+                <input
+                  type="checkbox"
+                  id="shuffleQuestions"
+                  checked={examFormData.shuffleQuestions}
+                  onChange={(e) => setExamFormData(prev => ({ ...prev, shuffleQuestions: e.target.checked }))}
+                  className="w-4 h-4 text-orange-600 bg-gray-100 border-gray-300 rounded focus:ring-orange-500"
+                />
+                <label htmlFor="shuffleQuestions" className="ml-2 text-sm font-medium text-gray-700">
+                  Embaralhar questões
+                </label>
+              </div>
+            </div>
+
+            <div className="flex space-x-3 pt-4">
+              <button
+                type="button"
+                onClick={() => { setShowExamForm(false); resetExamForm(); }}
+                className="flex-1 px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors duration-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 px-4 py-2 bg-gradient-to-r from-orange-500 to-orange-600 text-white rounded-lg hover:from-orange-600 hover:to-orange-700 transition-all duration-200"
+              >
+                {editingExam ? 'Atualizar' : 'Criar'} Prova
+              </button>
+            </div>
+          </form>
+        </div>
+      </Modal>
+
+      {/* Modal para Criar/Editar Questão */}
+      <Modal open={showQuestionForm} onClose={() => { setShowQuestionForm(false); resetQuestionForm(); }}>
+        <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+          <h2 className="text-xl font-bold text-gray-900 mb-6">
+            {editingQuestion ? 'Editar Questão' : 'Nova Questão'}
+          </h2>
+          
+          <form onSubmit={handleQuestionSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Disciplina *
+                </label>
+                <select
+                  value={questionFormData.disciplinaId}
+                  onChange={(e) => setQuestionFormData(prev => ({ ...prev, disciplinaId: e.target.value, courseId: disciplinas.find(d => d.id === e.target.value)?.courseId || '' }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white text-gray-900"
+                  required
+                >
+                  <option value="">Selecione uma disciplina</option>
+                  {disciplinas.map(disciplina => (
+                    <option key={disciplina.id} value={disciplina.id}>{disciplina.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Tipo de Questão *
+                </label>
+                <select
+                  value={questionFormData.type}
+                  onChange={(e) => setQuestionFormData(prev => ({ ...prev, type: e.target.value as 'multiple' | 'essay' | 'truefalse' }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  required
+                >
+                  <option value="multiple">Múltipla Escolha</option>
+                  <option value="essay">Dissertativa</option>
+                  <option value="truefalse">Verdadeiro/Falso</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Pergunta *
+              </label>
+              <textarea
+                value={questionFormData.question}
+                onChange={(e) => setQuestionFormData(prev => ({ ...prev, question: e.target.value }))}
+                rows={4}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                placeholder="Digite aqui a pergunta da questão"
+                required
+              />
+            </div>
+
+            {questionFormData.type === 'multiple' && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Alternativas *
+                </label>
+                <div className="space-y-2">
+                  {questionFormData.options.map((option, index) => (
+                    <div key={index} className="flex items-center space-x-2">
+                      <span className="text-sm font-medium text-gray-500 w-6">
+                        {String.fromCharCode(65 + index)}:
+                      </span>
+                      <input
+                        type="text"
+                        value={option}
+                        onChange={(e) => {
+                          const newOptions = [...questionFormData.options];
+                          newOptions[index] = e.target.value;
+                          setQuestionFormData(prev => ({ ...prev, options: newOptions }));
+                        }}
+                        className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                        placeholder={`Alternativa ${String.fromCharCode(65 + index)}`}
+                        required
+                      />
+                    </div>
+                  ))}
+                </div>
+                
+                <div className="mt-2">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Resposta Correta *
+                  </label>
+                  <select
+                    value={questionFormData.correctAnswer}
+                    onChange={(e) => setQuestionFormData(prev => ({ ...prev, correctAnswer: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                    required
+                  >
+                    <option value="">Selecione a resposta correta</option>
+                    {questionFormData.options.map((option, index) => (
+                      <option key={index} value={index.toString()}>
+                        {String.fromCharCode(65 + index)}: {option || `Alternativa ${String.fromCharCode(65 + index)}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {questionFormData.type === 'truefalse' && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Resposta Correta *
+                </label>
+                <select
+                  value={questionFormData.correctAnswer}
+                  onChange={(e) => setQuestionFormData(prev => ({ ...prev, correctAnswer: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  required
+                >
+                  <option value="">Selecione a resposta correta</option>
+                  <option value="true">Verdadeiro</option>
+                  <option value="false">Falso</option>
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Pontuação *
+                </label>
+                <input
+                  type="number"
+                  value={questionFormData.points}
+                  onChange={(e) => setQuestionFormData(prev => ({ ...prev, points: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  min="0.1"
+                  step="0.1"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Dificuldade *
+                </label>
+                <select
+                  value={questionFormData.difficulty}
+                  onChange={(e) => setQuestionFormData(prev => ({ ...prev, difficulty: e.target.value as 'facil' | 'medio' | 'dificil' }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  required
+                >
+                  <option value="facil">Fácil</option>
+                  <option value="medio">Médio</option>
+                  <option value="dificil">Difícil</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex space-x-3 pt-4">
+              <button
+                type="button"
+                onClick={() => { setShowQuestionForm(false); resetQuestionForm(); }}
+                className="flex-1 px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors duration-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 px-4 py-2 bg-gradient-to-r from-orange-500 to-orange-600 text-white rounded-lg hover:from-orange-600 hover:to-orange-700 transition-all duration-200"
+              >
+                {editingQuestion ? 'Atualizar' : 'Criar'} Questão
+              </button>
+            </div>
+          </form>
+        </div>
+      </Modal>
+
+      {/* Modal Nova Prova da Turma — largura reduzida para evitar espaços vazios; X de fechar no canto */}
+      <Modal
+        open={showTurmaExamForm}
+        onClose={() => setShowTurmaExamForm(false)}
+        title={editingTurmaExam ? 'Editar Prova da Turma' : 'Nova Prova da Turma'}
+        maxWidth="md"
+      >
+        <form onSubmit={handleTurmaExamSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Título da Prova *
+                </label>
+                <input
+                  type="text"
+                  value={turmaExamFormData.examTitle}
+                  onChange={(e) => setTurmaExamFormData(prev => ({ ...prev, examTitle: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
+                  placeholder="Ex: Avaliação de MTC - 1º Bimestre"
+                  required
+                />
+              </div>
+
+              {/* Filtro cascata: Curso → Disciplina → Turma (todos obrigatórios) */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Curso *
+                </label>
+                <select
+                  value={turmaExamFormData.courseId}
+                  onChange={(e) => setTurmaExamFormData(prev => ({
+                    ...prev,
+                    courseId: e.target.value,
+                    disciplinaId: '',
+                    turmaId: ''
+                  }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 bg-white text-gray-900"
+                  required
+                >
+                  <option value="">Selecione um curso</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Disciplina *
+                </label>
+                <select
+                  value={turmaExamFormData.disciplinaId}
+                  onChange={(e) => setTurmaExamFormData(prev => ({
+                    ...prev,
+                    disciplinaId: e.target.value,
+                    turmaId: prev.turmaId ? (() => {
+                      const turma = turmasComDisciplinaIds.find((t) => t.id === prev.turmaId);
+                      const ids = turma?.disciplinaIds ?? (turma?.disciplinaId ? [turma.disciplinaId] : []);
+                      return ids.includes(e.target.value) ? prev.turmaId : '';
+                    })() : ''
+                  }))}
+                  disabled={!turmaExamFormData.courseId}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 bg-white text-gray-900 disabled:bg-gray-100"
+                  required
+                >
+                  <option value="">
+                    {turmaExamFormData.courseId ? 'Selecione uma disciplina' : 'Selecione um curso primeiro'}
+                  </option>
+                  {filteredDisciplinasForExam.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+                {turmaExamFormData.turmaId && (
+                  <p className="text-xs text-gray-500 mt-0.5">Apenas disciplinas desta turma.</p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Turma *
+                </label>
+                <select
+                  value={turmaExamFormData.turmaId}
+                  onChange={(e) => {
+                    const newTurmaId = e.target.value;
+                    const turma = turmasComDisciplinaIds.find((t) => t.id === newTurmaId);
+                    const ids = turma?.disciplinaIds ?? (turma?.disciplinaId ? [turma.disciplinaId] : []);
+                    const keepDisciplina = !turmaExamFormData.disciplinaId || ids.includes(turmaExamFormData.disciplinaId);
+                    setTurmaExamFormData(prev => ({
+                      ...prev,
+                      turmaId: newTurmaId,
+                      disciplinaId: keepDisciplina ? prev.disciplinaId : ''
+                    }));
+                  }}
+                  disabled={!turmaExamFormData.courseId}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 bg-white text-gray-900 disabled:bg-gray-100"
+                  required
+                >
+                  <option value="">
+                    {turmaExamFormData.courseId ? 'Selecione uma turma' : 'Selecione um curso primeiro'}
+                  </option>
+                  {filteredTurmasForExam.map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+                {turmaExamFormData.courseId && !turmaExamFormData.disciplinaId && (
+                  <p className="text-xs text-gray-500 mt-0.5">Selecione uma disciplina para filtrar as turmas.</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Número de Questões *
+                  </label>
+                  <input
+                    type="number"
+                    value={turmaExamFormData.questionCount}
+                    onChange={(e) => setTurmaExamFormData(prev => ({ ...prev, questionCount: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
+                    min="1"
+                    max="50"
+                    required
+                  />
+                  {turmaExamFormData.disciplinaId && (
+                    <p className="text-xs text-gray-500 mt-1">
+                      {questions.filter(q => q.disciplinaId === turmaExamFormData.disciplinaId).length} questões disponíveis
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Duração (min) *
+                  </label>
+                  <input
+                    type="number"
+                    value={turmaExamFormData.duration}
+                    onChange={(e) => setTurmaExamFormData(prev => ({ ...prev, duration: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
+                    min="5"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Data de Início *
+                </label>
+                <input
+                  type="datetime-local"
+                  value={turmaExamFormData.startDate}
+                  onChange={(e) => setTurmaExamFormData(prev => ({ ...prev, startDate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Data de Fim *
+                </label>
+                <input
+                  type="datetime-local"
+                  value={turmaExamFormData.endDate}
+                  onChange={(e) => setTurmaExamFormData(prev => ({ ...prev, endDate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex space-x-3 pt-4">
+              <button
+                type="button"
+                onClick={() => { setShowTurmaExamForm(false); resetTurmaExamForm(); }}
+                className="flex-1 px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors duration-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 px-4 py-2 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:from-green-600 hover:to-green-700 transition-all duration-200"
+              >
+                {editingTurmaExam ? 'Atualizar' : 'Criar'} Prova da Turma
+              </button>
+            </div>
+          </form>
+      </Modal>
+    </div>
+  );
+}

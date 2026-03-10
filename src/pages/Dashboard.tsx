@@ -1,0 +1,560 @@
+import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { getLoginPath } from '../lib/basePath';
+import { useStudentPreview } from '../contexts/StudentPreviewContext';
+import { getCurrentUser } from '../lib/storage';
+import {
+  getCourses,
+  getTurmas,
+  getEvents,
+  getMaterials,
+  getStudentEnrollments,
+  getDisciplinas,
+  getAttendanceByStudent,
+} from '../lib/supabaseService';
+
+// Início da semana (segunda-feira 00:00) em ms
+function startOfWeekMs(d: Date): number {
+  const x = new Date(d);
+  const day = x.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  x.setDate(x.getDate() + diff);
+  x.setHours(0, 0, 0, 0);
+  return x.getTime();
+}
+// Fim da semana (domingo 23:59:59) em ms
+function endOfWeekMs(d: Date): number {
+  const start = startOfWeekMs(d);
+  return start + 7 * 24 * 60 * 60 * 1000 - 1;
+}
+
+// Ícones SVG modernos para os módulos
+const CardIconPayment = () => (
+  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />
+  </svg>
+);
+const CardIconGestao = () => (
+  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M4.26 10.147a60.436 60.436 0 00-.491 6.347A48.627 48.627 0 0112 20.904a48.627 48.627 0 018.232-4.41 60.46 60.46 0 00-.491-6.347m-15.482 0a50.57 50.57 0 00-2.658-.813A59.905 59.905 0 0112 3.493a59.902 59.902 0 0110.399 5.84c-.896.248-1.783.52-2.658.814m-15.482 0A50.697 50.697 0 0112 13.489a50.702 50.702 0 017.74-3.342M6.75 15a.75.75 0 100-1.5.75.75 0 000 1.5zm0 0v-3.675A55.378 55.378 0 0112 8.443m-7.007 11.55A5.981 5.981 0 006.75 15.75v-1.5" />
+  </svg>
+);
+const CardIconSecretaria = () => (
+  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m-3.75 0h.75m-.75 0h.75m-.75 0h-.75m0 3h.75m-3.75 0h-.75m0 3h.75m-3.75 0H6.75m12 0v-3.375c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125V21M18 10.5h.008v.008H18V10.5z" />
+  </svg>
+);
+
+const adminCards = [
+  {
+    label: 'Portal Pagamentos',
+    path: '/financeiro',
+    accent: 'blue',
+    icon: CardIconPayment,
+    description: 'Gerenciar pagamentos e financeiro'
+  },
+  {
+    label: 'Gestão Escolar',
+    path: '/gestao',
+    accent: 'orange',
+    icon: CardIconGestao,
+    description: 'Administrar cursos, turmas e alunos'
+  },
+  {
+    label: 'Secretaria',
+    path: '/secretaria',
+    accent: 'emerald',
+    icon: CardIconSecretaria,
+    description: 'Atendimento e produtos'
+  },
+];
+
+const alunoCards = [
+  {
+    label: 'Meu Portal',
+    path: '/aluno',
+    color: 'from-blue-500 to-indigo-600',
+    bgLight: 'from-blue-50 to-indigo-100',
+    icon: '🏠',
+    description: 'Página inicial do aluno'
+  },
+  {
+    label: 'Materiais',
+    path: '/aluno/materiais',
+    color: 'from-violet-500 to-purple-600',
+    bgLight: 'from-violet-50 to-purple-100',
+    icon: '📚',
+    description: 'Vídeos, PDFs e arquivos'
+  },
+  {
+    label: 'Agenda',
+    path: '/aluno/agenda',
+    color: 'from-emerald-500 to-teal-600',
+    bgLight: 'from-emerald-50 to-teal-100',
+    icon: '📅',
+    description: 'Calendário de aulas'
+  },
+  {
+    label: 'Frequência',
+    path: '/aluno/frequencia',
+    color: 'from-amber-500 to-orange-600',
+    bgLight: 'from-amber-50 to-orange-100',
+    icon: '✅',
+    description: 'Controle de presença'
+  },
+  {
+    label: 'Provas',
+    path: '/aluno/provas',
+    color: 'from-rose-500 to-red-600',
+    bgLight: 'from-rose-50 to-red-100',
+    icon: '📝',
+    description: 'Avaliações online'
+  },
+  {
+    label: 'Notas',
+    path: '/aluno/notas',
+    color: 'from-cyan-500 to-blue-600',
+    bgLight: 'from-cyan-50 to-blue-100',
+    icon: '🏆',
+    description: 'Boletim e resultados'
+  },
+  {
+    label: 'Minhas Parcelas',
+    path: '/aluno/parcelas',
+    color: 'from-amber-500 to-yellow-600',
+    bgLight: 'from-amber-50 to-yellow-100',
+    icon: '💰',
+    description: 'Parcelas e pagamentos'
+  },
+];
+
+// Normaliza o role para português
+function normalizeRole(role: string): string {
+  if (role == null || typeof role !== 'string') return '';
+  const r = role.toLowerCase().trim();
+  if (['student', 'aluno'].includes(r)) return 'aluno';
+  if (['teacher', 'professor'].includes(r)) return 'professor';
+  if (['admin', 'administrator'].includes(r)) return 'admin';
+  if (['employee', 'funcionario', 'staff'].includes(r)) return 'funcionario';
+  if (['coordinator', 'coordenador'].includes(r)) return 'coordenador';
+  if (['secretary', 'secretaria'].includes(r)) return 'secretaria';
+  return r;
+}
+
+export default function Dashboard({ role }: { role?: string | null }) {
+  const navigate = useNavigate();
+  const { isPreviewMode, currentStudent, previewCourse, previewTurma } = useStudentPreview();
+  const [userName, setUserName] = useState('');
+  const [courseName, setCourseName] = useState('');
+  const [turmaName, setTurmaName] = useState('');
+  const [schoolName, setSchoolName] = useState('');
+  const [, setUserRefresh] = useState(0);
+
+  // Quick Stats do dashboard do aluno (aulas esta semana, frequência, materiais novos)
+  const [statsAulasSemana, setStatsAulasSemana] = useState<number | null>(null);
+  const [statsFrequencia, setStatsFrequencia] = useState<{ presentes: number; total: number } | null>(null);
+  const [statsMateriaisNovos, setStatsMateriaisNovos] = useState<{ estaSemana: number; esteMes: number } | null>(null);
+
+  // Atualizar quando o usuário atual for atualizado (ex.: foto removida)
+  useEffect(() => {
+    const handler = () => setUserRefresh((n) => n + 1);
+    window.addEventListener('currentUserUpdated', handler);
+    return () => window.removeEventListener('currentUserUpdated', handler);
+  }, []);
+
+  // Carregar nome da instituição (Configurações da Escola) - import dinâmico para evitar dependência circular / "before initialization"
+  useEffect(() => {
+    import('../features/documentos/services/documentService').then(({ getSchoolSettings }) => {
+      getSchoolSettings().then((settings) => {
+        if (settings?.name?.trim()) setSchoolName(settings.name.trim());
+      }).catch(() => {});
+    }).catch(() => {});
+  }, []);
+
+  // Normaliza o role e aplica modo preview (evita crash se role for undefined)
+  const normalizedRole = normalizeRole(role ?? '');
+  const effectiveRole = isPreviewMode ? 'aluno' : normalizedRole;
+  const isStudent = effectiveRole === 'aluno' || effectiveRole === 'student';
+
+  useEffect(() => {
+    if (isPreviewMode && currentStudent) {
+      setUserName(currentStudent.name || '');
+      setCourseName(previewCourse?.name ?? '');
+      setTurmaName(previewTurma?.name ?? '');
+      return;
+    }
+    const user = getCurrentUser();
+    if (user) {
+      setUserName(user.name || '');
+      if (effectiveRole === 'aluno' || effectiveRole === 'student') {
+        loadStudentData(user);
+      } else {
+        setCourseName('');
+        setTurmaName('');
+      }
+    }
+  }, [effectiveRole, isPreviewMode, currentStudent, previewCourse, previewTurma]);
+
+  const loadStudentData = async (user: any) => {
+    try {
+      const [courses, turmas] = await Promise.all([getCourses(), getTurmas()]);
+      const course = courses.find((c: { id: string }) => c.id === user.courseId);
+      const turma = turmas.find((t: { id: string }) => t.id === user.turmaId);
+      if (course) setCourseName(course.name);
+      if (turma) setTurmaName(turma.name);
+    } catch (e) {
+      console.error('Erro ao carregar dados do aluno:', e);
+    }
+  };
+
+  // Carrega os números dos cards de resumo (aulas esta semana, frequência, materiais novos)
+  useEffect(() => {
+    if (!isStudent || isPreviewMode) return;
+    const user = getCurrentUser();
+    const userId = user?.id;
+    if (!userId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const [events, materials, enrollments, disciplinas, courses, attendance] = await Promise.all([
+          getEvents(),
+          getMaterials(),
+          getStudentEnrollments(userId),
+          getDisciplinas(),
+          getCourses(),
+          getAttendanceByStudent(userId).catch(() => []),
+        ]);
+
+        if (cancelled) return;
+
+        const now = new Date();
+        const weekStart = startOfWeekMs(now);
+        const weekEnd = endOfWeekMs(now);
+        const enrolledTurmaIds = new Set(enrollments.map((e: { turma_id: string }) => e.turma_id));
+        const enrolledCourseIds = new Set(enrollments.map((e: { course_id: string }) => e.course_id));
+        if (user?.turmaId) enrolledTurmaIds.add(user.turmaId);
+        if (user?.courseId) enrolledCourseIds.add(user.courseId);
+
+        // Aulas esta semana: eventos do aluno (turma/curso) com start_time na semana, não cancelados
+        const aulasSemana = events.filter((ev: { status?: string; start_time: string; turma_id?: string; course_id?: string }) => {
+          if (ev.status === 'cancelado') return false;
+          const t = new Date(ev.start_time).getTime();
+          if (t < weekStart || t > weekEnd) return false;
+          if (ev.turma_id && enrolledTurmaIds.has(ev.turma_id)) return true;
+          if (ev.course_id && enrolledCourseIds.has(ev.course_id)) return true;
+          return false;
+        });
+        setStatsAulasSemana(aulasSemana.length);
+
+        // Frequência: registros do aluno (presente vs total)
+        const total = attendance.length;
+        const presentes = attendance.filter((a: { status?: string }) => a.status === 'presente').length;
+        setStatsFrequencia(total > 0 ? { presentes, total } : null);
+
+        // Materiais novos: mesma regra do portal (disciplinas/cursos do aluno), criados nos últimos 7 e 30 dias
+        const allowedCourseIds = new Set(enrolledCourseIds);
+        const allowedDisciplinaIds = new Set(
+          disciplinas.filter((d: { course_id?: string }) => d.course_id && allowedCourseIds.has(d.course_id)).map((d: { id: string }) => d.id)
+        );
+        const materialsForStudent = materials.filter(
+          (m: { is_active?: boolean; disciplina_id?: string; course_id?: string }) =>
+            m.is_active !== false &&
+            (m.disciplina_id ? allowedDisciplinaIds.has(m.disciplina_id) : m.course_id != null && allowedCourseIds.has(m.course_id))
+        );
+        const nowMs = now.getTime();
+        const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
+        const thirtyDaysAgo = nowMs - 30 * 24 * 60 * 60 * 1000;
+        let estaSemana = 0;
+        let esteMes = 0;
+        for (const m of materialsForStudent) {
+          const created = m.created_at ? new Date(m.created_at).getTime() : 0;
+          if (created >= sevenDaysAgo) estaSemana++;
+          if (created >= thirtyDaysAgo) esteMes++;
+        }
+        setStatsMateriaisNovos({ estaSemana, esteMes });
+      } catch (e) {
+        if (!cancelled) console.error('Erro ao carregar resumo do dashboard:', e);
+        if (!cancelled) {
+          setStatsAulasSemana(0);
+          setStatsFrequencia(null);
+          setStatsMateriaisNovos({ estaSemana: 0, esteMes: 0 });
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isStudent, isPreviewMode]);
+
+  // Se for professor, redireciona direto para o painel
+  useEffect(() => {
+    if (effectiveRole === 'professor') {
+      navigate('/prof', { replace: true });
+    }
+  }, [effectiveRole, navigate, isPreviewMode]);
+
+  // Se for professor, não renderiza nada pois já redirecionou
+  if (['professor'].includes(effectiveRole)) {
+    return null;
+  }
+
+  // Define os cards baseado no papel efetivo
+  let visibleCards = [];
+
+  if (effectiveRole === 'admin') {
+    visibleCards = adminCards;
+  } else if (effectiveRole === 'secretaria') {
+    visibleCards = [adminCards[0], adminCards[2]];
+  } else if (effectiveRole === 'funcionario' || effectiveRole === 'coordenador') {
+    visibleCards = [adminCards[0], adminCards[1]];
+  } else {
+    visibleCards = alunoCards;
+  }
+
+  const handleLogout = () => {
+    localStorage.removeItem('role');
+    localStorage.removeItem('currentUser');
+    localStorage.removeItem('userId');
+    window.location.href = getLoginPath();
+  };
+
+  const currentUser = getCurrentUser();
+  const userPhoto = (currentUser as { photoUrl?: string; photo_url?: string })?.photoUrl ?? (currentUser as { photo_url?: string })?.photo_url;
+  const showUserPhoto = userPhoto && String(userPhoto).trim();
+
+  // Dashboard do Aluno - Design Moderno
+  if (isStudent) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900">
+        {/* Header */}
+        <header className="bg-white/10 backdrop-blur-lg border-b border-white/10">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-full overflow-hidden bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white text-xl font-bold shadow-lg">
+                  {showUserPhoto ? (
+                    <img src={userPhoto} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    userName.charAt(0).toUpperCase() || '👤'
+                  )}
+                </div>
+                <div>
+                  <h2 className="text-white font-semibold text-lg">{userName || 'Aluno'}</h2>
+                  <p className="text-blue-200 text-sm">
+                    {courseName && <span>{courseName}</span>}
+                    {turmaName && <span className="ml-2">• {turmaName}</span>}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={handleLogout}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-all duration-200 border border-white/20"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                </svg>
+                <span className="hidden sm:inline">Sair</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          {/* Welcome Section */}
+          <div className="text-center mb-10">
+            <h1 className="text-3xl md:text-4xl font-bold text-white mb-2">
+              Olá, {userName.split(' ')[0] || 'Aluno'}! 👋
+            </h1>
+            <p className="text-blue-200 text-lg">
+              Bem-vindo ao seu portal acadêmico
+            </p>
+          </div>
+
+          {/* Menu Grid - alunoCards têm color (string) e icon (emoji) */}
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-4 md:gap-6">
+            {(visibleCards as typeof alunoCards).map((card, index) => (
+              <button
+                key={card.label}
+                onClick={() => navigate(card.path)}
+                className="group relative overflow-hidden rounded-2xl bg-white/10 backdrop-blur-sm border border-white/20 p-6 hover:bg-white/20 transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl"
+                style={{ animationDelay: `${index * 100}ms` }}
+              >
+                {/* Gradient Background on Hover */}
+                <div className={`absolute inset-0 bg-gradient-to-br ${card.color} opacity-0 group-hover:opacity-20 transition-opacity duration-300`} />
+                
+                {/* Icon */}
+                <div className={`w-14 h-14 rounded-xl bg-gradient-to-br ${card.color} flex items-center justify-center text-2xl mb-4 shadow-lg group-hover:scale-110 transition-transform duration-300`}>
+                  {card.icon}
+                </div>
+                
+                {/* Text */}
+                <h3 className="text-white font-semibold text-lg mb-1 text-left">
+                  {card.label}
+                </h3>
+                <p className="text-blue-200 text-sm text-left">
+                  {card.description}
+                </p>
+
+                {/* Arrow */}
+                <div className="absolute top-6 right-6 text-white/40 group-hover:text-white/80 group-hover:translate-x-1 transition-all duration-300">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                  </svg>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Quick Stats */}
+          <div className="mt-10 grid grid-cols-3 gap-4">
+            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-4 border border-white/20 text-center">
+              <div className="text-2xl font-bold text-white">
+                {statsAulasSemana !== null ? statsAulasSemana : '-'}
+              </div>
+              <div className="text-blue-200 text-sm">Aulas esta semana</div>
+            </div>
+            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-4 border border-white/20 text-center">
+              <div className="text-2xl font-bold text-emerald-400">
+                {statsFrequencia != null
+                  ? `${statsFrequencia.presentes}/${statsFrequencia.total}`
+                  : '-'}
+              </div>
+              <div className="text-blue-200 text-sm">Frequência (presenças)</div>
+            </div>
+            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-4 border border-white/20 text-center">
+              <div className="text-2xl font-bold text-amber-400">
+                {statsMateriaisNovos != null
+                  ? statsMateriaisNovos.estaSemana
+                  : '-'}
+              </div>
+              <div className="text-blue-200 text-sm">Materiais esta semana</div>
+              {statsMateriaisNovos != null && (
+                <div className="text-blue-300/80 text-xs mt-0.5">
+                  {statsMateriaisNovos.esteMes} este mês
+                </div>
+              )}
+            </div>
+          </div>
+        </main>
+
+        {/* Footer */}
+        <footer className="mt-auto py-6 text-center text-blue-300/60 text-sm">
+          {schoolName ? `${schoolName} • Portal do Aluno` : 'Portal do Aluno'}
+        </footer>
+      </div>
+    );
+  }
+
+  // Cores por accent (para os cards que podem vir de adminCards com nova estrutura)
+  const accentStyles: Record<string, { bg: string; icon: string; border: string; hover: string }> = {
+    blue: { bg: 'bg-blue-500', icon: 'text-blue-500', border: 'border-blue-200', hover: 'hover:border-blue-300 hover:shadow-lg' },
+    orange: { bg: 'bg-orange-500', icon: 'text-orange-500', border: 'border-orange-200', hover: 'hover:border-orange-300 hover:shadow-lg' },
+    emerald: { bg: 'bg-emerald-500', icon: 'text-emerald-500', border: 'border-emerald-200', hover: 'hover:border-emerald-300 hover:shadow-lg' },
+  };
+
+  const roleLabel: Record<string, string> = {
+    admin: 'Administrador',
+    secretaria: 'Secretaria',
+    funcionario: 'Funcionário',
+    coordenador: 'Coordenador',
+  };
+
+  // Dashboard Admin/Staff - Redesign moderno
+  return (
+    <div className="min-h-screen bg-[#f8fafc]">
+      {/* Header minimalista */}
+      <header className="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <div className="w-11 h-11 rounded-full overflow-hidden bg-gradient-to-br from-orange-400 to-amber-500 flex items-center justify-center text-white font-semibold text-lg shadow-sm ring-2 ring-white">
+                {showUserPhoto ? (
+                  <img src={userPhoto} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  userName.charAt(0).toUpperCase() || 'U'
+                )}
+              </div>
+              <div>
+                <h2 className="text-slate-800 font-semibold text-base tracking-tight">{userName || 'Usuário'}</h2>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-orange-50 text-orange-600">
+                  {roleLabel[effectiveRole] || effectiveRole}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {effectiveRole === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/gestao/documentos/config-escola')}
+                  className="p-2 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+                  aria-label="Configurações"
+                  title="Configurações da Escola"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                </button>
+              )}
+              <button
+                onClick={handleLogout}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all duration-200 text-sm font-medium"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                </svg>
+                <span className="hidden sm:inline">Sair</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Conteúdo */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
+        <div className="text-center mb-14">
+          <h1 className="text-3xl md:text-4xl font-bold text-slate-800 tracking-tight">
+            Selecione o módulo
+          </h1>
+          <p className="text-slate-500 mt-2 text-base">Escolha a área que deseja acessar</p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
+          {visibleCards.map((card) => {
+            const accent = 'accent' in card ? card.accent as string : 'orange';
+            const styles = accentStyles[accent] || accentStyles.orange;
+            const IconComponent = 'icon' in card && typeof card.icon === 'function' ? card.icon : CardIconGestao;
+            return (
+              <button
+                key={card.label}
+                onClick={() => navigate(card.path)}
+                type="button"
+                className={`group relative flex flex-col items-start text-left rounded-2xl bg-white p-6 md:p-8 border border-slate-200/90 shadow-sm hover:shadow-lg ${styles.hover} transition-all duration-300 hover:-translate-y-0.5`}
+              >
+                <div className={`w-14 h-14 rounded-2xl ${styles.bg} flex items-center justify-center mb-5 shadow-sm group-hover:scale-105 transition-transform duration-300 text-white`}>
+                  <IconComponent />
+                </div>
+                <h3 className="text-slate-800 font-semibold text-lg mb-1.5 tracking-tight">
+                  {card.label}
+                </h3>
+                <p className="text-slate-500 text-sm leading-relaxed">
+                  {card.description}
+                </p>
+                <span className={`mt-4 inline-flex items-center gap-1.5 text-sm font-medium ${styles.icon}`}>
+                  Acessar
+                  <svg className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                  </svg>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-center text-slate-400 text-sm mt-12">
+          {schoolName ? `${schoolName} · Portal de Módulos` : 'Portal de Módulos'}
+        </p>
+      </main>
+    </div>
+  );
+}

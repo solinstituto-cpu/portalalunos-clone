@@ -1,0 +1,1866 @@
+import { useState, useEffect } from 'react';
+import { flushSync } from 'react-dom';
+import { 
+  getEvents, upsertEvent, deleteEvent, 
+  getTeachers, getDisciplinas, getTurmas, getRooms, getCourses,
+  getHolidays, findHolidayBlockingDate,
+  getStudents, getAttendance, upsertAttendanceBatch,
+  type EventItem, type TeacherItem, 
+  type DisciplinaItem, type TurmaItem, type RoomItem, type CourseItem,
+  type AttendanceItem
+} from '../lib/supabaseService';
+import { getSchoolSettings } from '../features/documentos/services/documentService';
+import type { EventTypeConfig } from '../features/documentos/types';
+import { uid, randomUUID } from '../lib/storage';
+import Modal from '../components/Modal';
+import ConfirmActionModal, { DEFAULT_CONFIRM_MESSAGE } from '../components/ConfirmActionModal';
+import WeekCalendar from '../components/WeekCalendar';
+import DatePickerPtBr from '../components/DatePickerPtBr';
+
+type AttendanceStatus = 'presente' | 'ausente' | 'justificado' | 'atrasado';
+
+interface StudentAttendanceRow {
+  id?: string;
+  studentId: string;
+  studentName: string;
+  status: AttendanceStatus;
+  justification?: string;
+}
+
+// Conflitos: só bloqueia se o MESMO professor ou a MESMA sala estiver ocupada no horário.
+// Permite vários eventos no mesmo dia/hora desde que professor e sala sejam diferentes.
+function getConflictsAgainstAgenda(
+  agendaEvents: EventItem[],
+  payload: { teacherId: string; roomId?: string; start: number; end: number; id?: string }
+): { hasConflicts: boolean; teacherConflicts: EventItem[]; roomConflicts: EventItem[] } {
+  const start = payload.start;
+  const end = payload.end;
+  const teacherConflicts = agendaEvents.filter((ev) => {
+    if (ev.status === 'cancelado') return false;
+    if (payload.id && ev.id === payload.id) return false;
+    if (!payload.teacherId || ev.teacher_id !== payload.teacherId) return false;
+    const evStart = new Date(ev.start_time).getTime();
+    const evEnd = new Date(ev.end_time).getTime();
+    return start < evEnd && end > evStart;
+  });
+  const roomIdToCheck = payload.roomId && payload.roomId.trim() ? payload.roomId : undefined;
+  const roomConflicts = roomIdToCheck
+    ? agendaEvents.filter((ev) => {
+        if (ev.status === 'cancelado') return false;
+        if (payload.id && ev.id === payload.id) return false;
+        if (!ev.room_id || ev.room_id !== roomIdToCheck) return false;
+        const evStart = new Date(ev.start_time).getTime();
+        const evEnd = new Date(ev.end_time).getTime();
+        return start < evEnd && end > evStart;
+      })
+    : [];
+  return {
+    hasConflicts: teacherConflicts.length > 0 || roomConflicts.length > 0,
+    teacherConflicts,
+    roomConflicts
+  };
+}
+
+// Funções auxiliares para manipulação de datas
+function startOfWeek(d: Date) {
+  const x = new Date(d);
+  const day = x.getDay(); // 0-6, Sun=0
+  const diff = (day === 0 ? -6 : 1 - day); // start Monday
+  x.setDate(x.getDate() + diff);
+  x.setHours(0,0,0,0);
+  return x;
+}
+
+function addDays(d: Date, n: number) {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+}
+
+type FormState = {
+  id?: string;
+  title: string;
+  startDate: string; // yyyy-mm-dd - data de início das aulas
+  startTime: string; // HH:MM
+  endTime: string;   // HH:MM
+  type: string; // valor do tipo (presencial, online, hibrido ou outro cadastrado)
+  teacherId: string;
+  courseId: string; // opcional: filtra disciplinas e turmas por curso
+  disciplinaId: string;
+  turmaId: string;
+  roomId?: string;
+  meetLink?: string;
+  recordingLink?: string;
+  location?: string;
+  description?: string;
+  // Novos campos para recorrência
+  hasRecurrence: boolean;
+  repetitions: number; // Número de aulas/repetições
+  weekDays: number[]; // Dias da semana selecionados (0=Dom, 1=Seg, ..., 6=Sab)
+  recurrenceType: 'weekly' | 'weekend'; // Tipo de recorrência
+};
+
+function toLocalDateString(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const DEFAULT_FORM: FormState = {
+  title: '',
+  startDate: toLocalDateString(new Date()),
+  startTime: '09:00',
+  endTime: '10:00',
+  type: 'presencial',
+  teacherId: '',
+  courseId: '',
+  disciplinaId: '',
+  turmaId: '',
+  roomId: '',
+  meetLink: '',
+  recordingLink: '',
+  hasRecurrence: false,
+  repetitions: 1,
+  weekDays: [],
+  recurrenceType: 'weekly'
+};
+
+// Tipo interno para eventos gerados localmente (antes de salvar no Supabase)
+type LocalEvent = {
+  id: string;
+  title: string;
+  start: number;
+  end: number;
+  type: string;
+  teacherId: string;
+  disciplinaId: string;
+  turmaId: string;
+  roomId?: string;
+  meetLink?: string;
+  recordingLink?: string;
+  location?: string;
+  status: string;
+  /** Só preenchido quando é uma série recorrente (mesmo ID para todas as ocorrências) */
+  recurrence_series_id?: string;
+};
+
+export default function Agenda() {
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [form, setForm] = useState<FormState>(DEFAULT_FORM);
+  const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [weekStart, setWeekStart] = useState<Date>();
+  const [loading, setLoading] = useState(true);
+  
+  // Dados auxiliares
+  const [teachers, setTeachers] = useState<TeacherItem[]>([]);
+  const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
+  const [turmas, setTurmas] = useState<TurmaItem[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [rooms, setRooms] = useState<RoomItem[]>([]);
+  const [conflicts, setConflicts] = useState<{
+    teacherConflicts: any[];
+    roomConflicts: any[];
+    hasConflicts: boolean;
+  }>({ teacherConflicts: [], roomConflicts: [], hasConflicts: false });
+  const [holidays, setHolidays] = useState<Awaited<ReturnType<typeof getHolidays>>>([]);
+  // Alunos e frequência (para modal "Alunos da turma" na Agenda)
+  const [students, setStudents] = useState<Awaited<ReturnType<typeof getStudents>>>([]);
+  const [attendance, setAttendance] = useState<AttendanceItem[]>([]);
+  const [eventForFrequencia, setEventForFrequencia] = useState<EventItem | null>(null);
+  const [studentAttendances, setStudentAttendances] = useState<StudentAttendanceRow[]>([]);
+  const [savingFrequencia, setSavingFrequencia] = useState(false);
+  // Configurações da escola: horário do calendário e tipos de aula
+  const [agendaStartHour, setAgendaStartHour] = useState(7);
+  const [agendaEndHour, setAgendaEndHour] = useState(20);
+  const [eventTypes, setEventTypes] = useState<EventTypeConfig[]>([
+    { value: 'presencial', label: 'Presencial', hasLink: false, hasRoom: true },
+    { value: 'online', label: 'Online', hasLink: true, hasRoom: false },
+    { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
+  ]);
+  // Filtros do relatório exportável (não alteram a agenda)
+  const [filterReportStart, setFilterReportStart] = useState('');
+  const [filterReportEnd, setFilterReportEnd] = useState('');
+  const [filterReportCourse, setFilterReportCourse] = useState('');
+  const [filterReportDisciplina, setFilterReportDisciplina] = useState('');
+  const [filterReportProfessor, setFilterReportProfessor] = useState('');
+  // Arrastar e soltar: mover evento para outro dia (modal "apenas este" vs "recorrência")
+  const [showDropModal, setShowDropModal] = useState(false);
+  const [dropEventId, setDropEventId] = useState<string | null>(null);
+  const [dropTargetDay, setDropTargetDay] = useState<Date | null>(null);
+  const [dropSiblings, setDropSiblings] = useState<EventItem[]>([]);
+  const [dropSaving, setDropSaving] = useState(false);
+  // Edição de evento recorrente: escopo (apenas este / todos / deste em diante) + confirmação
+  const [showEditScopeModal, setShowEditScopeModal] = useState(false);
+  const [showEditConfirmModal, setShowEditConfirmModal] = useState(false);
+  const [pendingEditScope, setPendingEditScope] = useState<'only' | 'all' | 'from' | null>(null);
+  const [editConfirmLoading, setEditConfirmLoading] = useState(false);
+  // Exclusão: escopo (apenas este / todos / deste em diante), igual ao alterar
+  const [showDeleteScopeModal, setShowDeleteScopeModal] = useState(false);
+  /** Quando definido, o modal de exclusão foi aberto a partir do calendário/lista (sem formulário). */
+  const [deleteScopeEventId, setDeleteScopeEventId] = useState<string | null>(null);
+  // Drop: confirmação antes de mover (mesma modal de "ação irreversível")
+  const [dropConfirmAction, setDropConfirmAction] = useState<'only' | 'all' | null>(null);
+
+  const loadData = async () => {
+    setLoading(true);
+    const [eventsData, teachersData, disciplinasData, turmasData, coursesData, roomsData, holidaysData, schoolSettings, studentsData, attendanceData] = await Promise.all([
+      getEvents(),
+      getTeachers(),
+      getDisciplinas(),
+      getTurmas(),
+      getCourses(),
+      getRooms(),
+      getHolidays(),
+      getSchoolSettings(),
+      getStudents(),
+      getAttendance(),
+    ]);
+    setEvents(eventsData);
+    setTeachers(teachersData);
+    setDisciplinas(disciplinasData);
+    setTurmas(turmasData);
+    setCourses(coursesData);
+    setRooms(roomsData);
+    setHolidays(holidaysData);
+    setStudents(studentsData);
+    setAttendance(attendanceData);
+    if (schoolSettings) {
+      setAgendaStartHour(schoolSettings.agenda_start_hour ?? 7);
+      setAgendaEndHour(schoolSettings.agenda_end_hour ?? 22);
+      if (schoolSettings.event_types?.length) setEventTypes(schoolSettings.event_types);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  function resetForm() {
+    const newStart = toLocalDateString(new Date());
+    setForm({ ...DEFAULT_FORM, startDate: newStart });
+    setEditing(false);
+    setConflicts({ teacherConflicts: [], roomConflicts: [], hasConflicts: false });
+  }
+
+  /** Retorna a data da última aula da recorrência (só exibição; não editável). */
+  function getLastRecurrenceDate(): Date | null {
+    if (!form.hasRecurrence || !form.startDate || form.repetitions < 1) return null;
+    const startDate = parseLocalDate(form.startDate);
+    const selectedDays = [...form.weekDays].sort((a, b) => a - b);
+    if (selectedDays.length === 0) return null;
+    let currentWeek = new Date(startDate);
+    currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay());
+    let lastDate: Date | null = null;
+    if (form.recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
+      for (let i = 0; i < form.repetitions; i++) {
+        const sat = new Date(currentWeek);
+        sat.setDate(sat.getDate() + 6);
+        const sun = new Date(currentWeek);
+        sun.setDate(sun.getDate() + 7);
+        if (sat >= new Date(startDate.toDateString())) lastDate = sat;
+        if (sun >= new Date(startDate.toDateString())) lastDate = sun;
+        currentWeek.setDate(currentWeek.getDate() + 7);
+      }
+    } else {
+      let count = 0;
+      for (let rep = 0; rep < form.repetitions + 10; rep++) {
+        for (const dayOfWeek of selectedDays) {
+          const eventDate = new Date(currentWeek);
+          eventDate.setDate(eventDate.getDate() + dayOfWeek);
+          if (eventDate >= new Date(startDate.toDateString())) {
+            count++;
+            lastDate = new Date(eventDate);
+            if (count >= form.repetitions) return lastDate;
+          }
+        }
+        currentWeek.setDate(currentWeek.getDate() + 7);
+      }
+    }
+    return lastDate;
+  }
+
+  function checkConflicts() {
+    if (!form.teacherId || !form.startDate || !form.startTime || !form.endTime) {
+      setConflicts({ teacherConflicts: [], roomConflicts: [], hasConflicts: false });
+      return;
+    }
+
+    const d = parseLocalDate(form.startDate);
+    const [sh, sm] = form.startTime.split(':').map(Number);
+    const [eh, em] = form.endTime.split(':').map(Number);
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), sh, sm, 0).getTime();
+    const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), eh, em, 0).getTime();
+    
+    const eventConflicts = getConflictsAgainstAgenda(events, {
+      id: form.id,
+      teacherId: form.teacherId,
+      roomId: form.roomId,
+      start,
+      end
+    });
+    
+    setConflicts(eventConflicts);
+  }
+
+  // Verificar conflitos sempre que dados relevantes mudarem (usa eventos da Agenda/Supabase)
+  useEffect(() => {
+    checkConflicts();
+  }, [events, form.teacherId, form.roomId, form.startDate, form.startTime, form.endTime]);
+
+  
+  // Verificar se uma data está em período de férias ou feriado (Supabase)
+  function isDateBlocked(date: Date): { blocked: boolean; reason?: string } {
+    const dateStr = date.toISOString().slice(0, 10);
+    const holiday = findHolidayBlockingDate(dateStr, holidays);
+    if (holiday) {
+      return {
+        blocked: true,
+        reason: `${holiday.type === 'feriado' ? 'Feriado' : 'Período de Férias'}: ${holiday.name}`
+      };
+    }
+    return { blocked: false };
+  }
+
+  // Parse yyyy-mm-dd como data LOCAL (evita new Date('yyyy-mm-dd') = UTC meia-noite = dia anterior no Brasil)
+  function parseLocalDate(isoDate: string): Date {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    return new Date(y, (m ?? 1) - 1, d ?? 1);
+  }
+
+  // Função para gerar eventos recorrentes (usa eventos atuais da agenda para conflitos)
+  function generateRecurrentEvents(baseEvent: Omit<LocalEvent, 'id' | 'start' | 'end'>, agendaEvents: EventItem[]): LocalEvent[] {
+    const events: LocalEvent[] = [];
+    const startDate = parseLocalDate(form.startDate);
+    const startTime = form.startTime.split(':').map(Number);
+    const endTime = form.endTime.split(':').map(Number);
+
+    if (!form.hasRecurrence) {
+      // Evento único
+      const start = new Date(startDate);
+      start.setHours(startTime[0], startTime[1], 0, 0);
+      
+      const end = new Date(startDate);
+      end.setHours(endTime[0], endTime[1], 0, 0);
+
+      // Verificar se a data está bloqueada por férias ou feriados
+      const dateCheck = isDateBlocked(start);
+      if (dateCheck.blocked) {
+        alert(`Não é possível agendar nesta data. ${dateCheck.reason}`);
+        return [];
+      }
+
+      events.push({
+        ...baseEvent,
+        id: uid('ev'),
+        start: start.getTime(),
+        end: end.getTime()
+      });
+      return events;
+    }
+
+    // Lógica para eventos recorrentes: vincular todos à mesma série
+    const seriesId = randomUUID();
+    const selectedDays = form.weekDays.sort();
+    let currentWeek = new Date(startDate);
+    currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay()); // Início da semana (domingo)
+
+    if (form.recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
+      // Final de semana (sábado e domingo juntos)
+      for (let i = 0; i < form.repetitions; i++) {
+        // Sábado
+        const saturdayStart = new Date(currentWeek);
+        saturdayStart.setDate(saturdayStart.getDate() + 6); // Sábado
+        saturdayStart.setHours(startTime[0], startTime[1], 0, 0);
+        
+        const saturdayEnd = new Date(saturdayStart);
+        saturdayEnd.setHours(endTime[0], endTime[1], 0, 0);
+
+        // Domingo
+        const sundayStart = new Date(currentWeek);
+        sundayStart.setDate(sundayStart.getDate() + 7); // Domingo
+        sundayStart.setHours(startTime[0], startTime[1], 0, 0);
+        
+        const sundayEnd = new Date(sundayStart);
+        sundayEnd.setHours(endTime[0], endTime[1], 0, 0);
+
+        // Verificar conflitos e feriados antes de adicionar
+        const satDateCheck = isDateBlocked(saturdayStart);
+        const sunDateCheck = isDateBlocked(sundayStart);
+        
+        const satConflicts = getConflictsAgainstAgenda(agendaEvents, {
+          teacherId: form.teacherId,
+          roomId: form.roomId,
+          start: saturdayStart.getTime(),
+          end: saturdayEnd.getTime()
+        });
+
+        const sunConflicts = getConflictsAgainstAgenda(agendaEvents, {
+          teacherId: form.teacherId,
+          roomId: form.roomId,
+          start: sundayStart.getTime(),
+          end: sundayEnd.getTime()
+        });
+
+        if (!satConflicts.hasConflicts && !satDateCheck.blocked) {
+          events.push({
+            ...baseEvent,
+            id: uid('ev'),
+            start: saturdayStart.getTime(),
+            end: saturdayEnd.getTime(),
+            recurrence_series_id: seriesId
+          });
+        }
+
+        if (!sunConflicts.hasConflicts && !sunDateCheck.blocked) {
+          events.push({
+            ...baseEvent,
+            id: uid('ev'),
+            start: sundayStart.getTime(),
+            end: sundayEnd.getTime(),
+            recurrence_series_id: seriesId
+          });
+        }
+
+        // Próximo final de semana (adicionar 7 dias)
+        currentWeek.setDate(currentWeek.getDate() + 7);
+      }
+    } else {
+      // Lógica regular para dias da semana
+      for (let repetition = 0; repetition < form.repetitions; repetition++) {
+        for (const dayOfWeek of selectedDays) {
+          const eventDate = new Date(currentWeek);
+          eventDate.setDate(eventDate.getDate() + dayOfWeek);
+          
+          const eventStart = new Date(eventDate);
+          eventStart.setHours(startTime[0], startTime[1], 0, 0);
+          
+          const eventEnd = new Date(eventDate);
+          eventEnd.setHours(endTime[0], endTime[1], 0, 0);
+
+          // Verificar conflitos (agenda Supabase) e feriados antes de adicionar
+          const dateCheck = isDateBlocked(eventStart);
+          const conflicts = getConflictsAgainstAgenda(agendaEvents, {
+            teacherId: form.teacherId,
+            roomId: form.roomId,
+            start: eventStart.getTime(),
+            end: eventEnd.getTime()
+          });
+
+          if (!conflicts.hasConflicts && !dateCheck.blocked) {
+            events.push({
+              ...baseEvent,
+              id: uid('ev'),
+              start: eventStart.getTime(),
+              end: eventEnd.getTime(),
+              recurrence_series_id: seriesId
+            });
+          } else {
+            if (conflicts.hasConflicts) {
+              console.warn(`Conflito detectado para ${eventDate.toLocaleDateString()} - evento não criado`);
+            }
+            if (dateCheck.blocked) {
+              console.warn(`Data bloqueada para ${eventDate.toLocaleDateString()}: ${dateCheck.reason} - evento não criado`);
+            }
+          }
+        }
+        
+        // Próxima semana
+        currentWeek.setDate(currentWeek.getDate() + 7);
+      }
+    }
+
+    return events;
+  }
+
+  async function submit() {
+    if (!form.title.trim()) return alert('Informe o título');
+    if (!form.courseId) return alert('Selecione um curso');
+    if (!form.teacherId) return alert('Selecione um professor');
+    if (!form.disciplinaId) return alert('Selecione uma disciplina');
+    if (!form.turmaId) return alert('Selecione uma turma');
+    if (form.hasRecurrence && form.weekDays.length === 0) return alert('Selecione pelo menos um dia da semana');
+    if (form.hasRecurrence && form.repetitions < 1) return alert('Número de repetições deve ser maior que 0');
+    if (conflicts.hasConflicts) {
+      return alert('Não é possível salvar: o professor ou a sala já está ocupado(a) neste horário. Corrija a data, o horário ou escolha outro professor/sala.');
+    }
+
+    const courseId = form.courseId || turmas.find((t) => t.id === form.turmaId)?.course_id;
+
+    // Edição: se for evento de uma série com mais de um, perguntar escopo (apenas este / todos / deste em diante)
+    if (editing && form.id) {
+      const ev = events.find(e => e.id === form.id);
+      if (!ev) return;
+      const siblings = getSiblingEvents(ev);
+      if (siblings.length > 1) {
+        setShowEditScopeModal(true);
+        return;
+      }
+      // Um único evento: atualizar direto
+      const d = parseLocalDate(form.startDate);
+      const [sh, sm] = form.startTime.split(':').map(Number);
+      const [eh, em] = form.endTime.split(':').map(Number);
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), sh, sm, 0).getTime();
+      const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), eh, em, 0).getTime();
+      const supabaseEvent: Partial<EventItem> = {
+        id: form.id,
+        title: form.title.trim(),
+        start_time: new Date(start).toISOString(),
+        end_time: new Date(end).toISOString(),
+        teacher_id: form.teacherId,
+        course_id: courseId,
+        disciplina_id: form.disciplinaId,
+        turma_id: form.turmaId,
+        room_id: form.roomId || undefined,
+        modality: form.type as 'online' | 'presencial' | 'hibrido',
+        online_link: form.meetLink || undefined,
+        recording_link: form.recordingLink || undefined,
+        status: 'agendado' as const,
+        ...(ev.recurrence_series_id && { recurrence_series_id: ev.recurrence_series_id })
+      };
+      await upsertEvent(supabaseEvent);
+      await loadData();
+      setOpen(false);
+      resetForm();
+      alert('Evento atualizado com sucesso!');
+      return;
+    }
+
+    // Criação: evento único ou série recorrente (todas as ocorrências vão para a agenda)
+    const baseEvent = {
+      title: form.title.trim(),
+      type: form.type,
+      teacherId: form.teacherId,
+      disciplinaId: form.disciplinaId,
+      turmaId: form.turmaId,
+      roomId: form.roomId,
+      meetLink: form.meetLink,
+      recordingLink: form.recordingLink,
+      location: form.location,
+      status: 'agendado' as const
+    };
+
+    const eventsToCreate = generateRecurrentEvents(baseEvent, events);
+    
+    if (eventsToCreate.length === 0) {
+      return alert('Nenhum evento pôde ser criado devido a conflitos de agenda ou datas bloqueadas (feriados/férias).');
+    }
+
+    for (const event of eventsToCreate) {
+      const supabaseEvent: Partial<EventItem> = {
+        title: event.title,
+        start_time: new Date(event.start).toISOString(),
+        end_time: new Date(event.end).toISOString(),
+        teacher_id: event.teacherId,
+        course_id: courseId,
+        disciplina_id: event.disciplinaId,
+        turma_id: event.turmaId,
+        room_id: event.roomId || undefined,
+        modality: event.type as 'online' | 'presencial' | 'hibrido',
+        online_link: event.meetLink || undefined,
+        recording_link: event.recordingLink || undefined,
+        status: 'agendado' as const,
+        ...(event.recurrence_series_id && { recurrence_series_id: event.recurrence_series_id })
+      };
+      const created = await upsertEvent(supabaseEvent);
+      if (!created) {
+        await loadData();
+        alert('Erro ao salvar um ou mais eventos. Verifique o console (F12) para detalhes. Os eventos podem não ter sido criados.');
+        return;
+      }
+    }
+    
+    await loadData();
+    setOpen(false);
+    resetForm();
+    
+    const expectedCount = form.hasRecurrence
+      ? (form.recurrenceType === 'weekend' && form.weekDays.length === 2 ? form.repetitions * 2 : form.repetitions * form.weekDays.length)
+      : 1;
+    if (eventsToCreate.length < expectedCount && form.hasRecurrence) {
+      const firstDate = new Date(Math.min(...eventsToCreate.map(e => e.start)));
+      const lastDate = new Date(Math.max(...eventsToCreate.map(e => e.end)));
+      const firstStr = firstDate.toLocaleDateString('pt-BR');
+      const lastStr = lastDate.toLocaleDateString('pt-BR');
+      alert(`${eventsToCreate.length} de ${expectedCount} aula(s) criada(s). Algumas não foram criadas (conflitos ou feriados/férias).\nInício: ${firstStr}\nTérmino: ${lastStr}`);
+    } else if (form.hasRecurrence && eventsToCreate.length > 0) {
+      const firstDate = new Date(Math.min(...eventsToCreate.map(e => e.start)));
+      const lastDate = new Date(Math.max(...eventsToCreate.map(e => e.end)));
+      alert(`${eventsToCreate.length} aula(s) criada(s) na agenda.\nInício: ${firstDate.toLocaleDateString('pt-BR')} (1ª aula)\nTérmino: ${lastDate.toLocaleDateString('pt-BR')} (última recorrência)\nRespeitando feriados e férias.`);
+    } else {
+      alert('Evento criado com sucesso!');
+    }
+  }
+
+  /** Aplica a edição do formulário ao(s) evento(s) conforme o escopo escolhido (apenas este / todos / deste em diante). */
+  async function applyEditWithScope(scope: 'only' | 'all' | 'from') {
+    const ev = events.find(e => e.id === form.id);
+    if (!ev) return;
+    const siblings = getSiblingEvents(ev);
+    const currentStart = new Date(ev.start_time).getTime();
+    const sortedSiblings = [...siblings].sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+    let targets: EventItem[];
+    if (scope === 'only') targets = [ev];
+    else if (scope === 'all') targets = sortedSiblings;
+    else targets = sortedSiblings.filter(s => new Date(s.start_time).getTime() >= currentStart);
+    const courseId = form.courseId || turmas.find((t) => t.id === form.turmaId)?.course_id;
+    for (const target of targets) {
+      const useFormDateTime = target.id === form.id;
+      let start_time: string;
+      let end_time: string;
+      if (useFormDateTime) {
+        const d = parseLocalDate(form.startDate);
+        const [sh, sm] = form.startTime.split(':').map(Number);
+        const [eh, em] = form.endTime.split(':').map(Number);
+        start_time = new Date(d.getFullYear(), d.getMonth(), d.getDate(), sh, sm, 0).toISOString();
+        end_time = new Date(d.getFullYear(), d.getMonth(), d.getDate(), eh, em, 0).toISOString();
+      } else {
+        start_time = target.start_time;
+        end_time = target.end_time;
+      }
+      await upsertEvent({
+        id: target.id,
+        title: form.title.trim(),
+        start_time,
+        end_time,
+        teacher_id: form.teacherId,
+        course_id: courseId,
+        disciplina_id: form.disciplinaId,
+        turma_id: form.turmaId,
+        room_id: form.roomId || undefined,
+        modality: form.type as 'online' | 'presencial' | 'hibrido',
+        online_link: form.meetLink || undefined,
+        recording_link: form.recordingLink || undefined,
+        status: 'agendado' as const,
+        ...(target.recurrence_series_id && { recurrence_series_id: target.recurrence_series_id })
+      });
+    }
+  }
+
+  function edit(ev: EventItem) {
+    const startDt = new Date(ev.start_time);
+    const endDt = new Date(ev.end_time);
+    const localDateStr = `${startDt.getFullYear()}-${String(startDt.getMonth() + 1).padStart(2, '0')}-${String(startDt.getDate()).padStart(2, '0')}`;
+    const turma = ev.turma_id ? turmas.find((t) => t.id === ev.turma_id) : undefined;
+    setForm({
+      id: ev.id,
+      title: ev.title,
+      startDate: localDateStr,
+      startTime: `${String(startDt.getHours()).padStart(2, '0')}:${String(startDt.getMinutes()).padStart(2, '0')}`,
+      endTime: `${String(endDt.getHours()).padStart(2, '0')}:${String(endDt.getMinutes()).padStart(2, '0')}`,
+      type: (ev.modality as any) || 'presencial',
+      teacherId: ev.teacher_id || '',
+      courseId: turma?.course_id || '',
+      disciplinaId: ev.disciplina_id || '',
+      turmaId: ev.turma_id || '',
+      roomId: ev.room_id,
+      meetLink: ev.online_link,
+      recordingLink: ev.recording_link,
+      location: '',
+      hasRecurrence: false,
+      repetitions: 1,
+      weekDays: [],
+      recurrenceType: 'weekly'
+    });
+    setEditing(true);
+    setOpen(true);
+  }
+
+  async function remove(id: string) {
+    if (!confirm('Deseja realmente excluir este evento? Esta ação não pode ser desfeita.')) return;
+    await deleteEvent(id);
+    await loadData();
+  }
+
+  /** Aplica a exclusão conforme o escopo: apenas este / todos / deste em diante. eventId: do formulário ou do calendário/lista. */
+  async function applyDeleteWithScope(scope: 'only' | 'all' | 'from', eventId?: string) {
+    const id = eventId ?? deleteScopeEventId ?? form.id;
+    const ev = events.find(e => e.id === id);
+    if (!ev) return;
+    const siblings = getSiblingEvents(ev);
+    const currentStart = new Date(ev.start_time).getTime();
+    const sortedSiblings = [...siblings].sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+    let toDelete: EventItem[];
+    if (scope === 'only') toDelete = [ev];
+    else if (scope === 'all') toDelete = sortedSiblings;
+    else toDelete = sortedSiblings.filter(s => new Date(s.start_time).getTime() >= currentStart);
+    for (const e of toDelete) {
+      await deleteEvent(e.id);
+    }
+    await loadData();
+    setOpen(false);
+    resetForm();
+    setShowDeleteScopeModal(false);
+    setDeleteScopeEventId(null);
+    alert(toDelete.length === 1 ? 'Evento excluído com sucesso!' : `${toDelete.length} evento(s) excluído(s) com sucesso!`);
+  }
+
+  /** Abre o fluxo de exclusão: pelo formulário (sem arg) ou pelo calendário/lista (passando eventId). */
+  function openDeleteFlow(eventId?: string) {
+    const id = eventId ?? form.id;
+    if (!id) return;
+    const ev = events.find(e => e.id === id);
+    if (!ev) return;
+    const siblings = getSiblingEvents(ev);
+    if (siblings.length <= 1) {
+      if (confirm('Deseja realmente excluir este evento? Esta ação não pode ser desfeita.')) {
+        remove(id);
+        if (!eventId) {
+          setOpen(false);
+          resetForm();
+        }
+      }
+      return;
+    }
+    setDeleteScopeEventId(id);
+    setShowDeleteScopeModal(true);
+  }
+
+  // --- Alunos e Frequência (modal a partir do calendário) ---
+  function getStudentsForTurma(turmaId: string): { id: string; name: string }[] {
+    const turma = turmas.find(t => t.id === turmaId);
+    const list = students.filter(
+      s => s.turma_id === turmaId || (turma?.student_ids?.length && turma.student_ids.includes(s.id))
+    );
+    return list.map(s => ({ id: s.id, name: s.name }));
+  }
+
+  function openFrequenciaModal(calEvent: { id: string }) {
+    const ev = events.find(e => e.id === calEvent.id);
+    if (!ev) return;
+    setEventForFrequencia(ev);
+    const turmaStudents = ev.turma_id ? getStudentsForTurma(ev.turma_id) : [];
+    const existing = attendance.filter(a => a.event_id === ev.id);
+    const rows: StudentAttendanceRow[] = turmaStudents.map(student => {
+      const rec = existing.find(a => a.student_id === student.id || a.user_id === student.id);
+      return {
+        id: rec?.id,
+        studentId: student.id,
+        studentName: student.name,
+        status: (rec?.status as AttendanceStatus) || 'presente',
+        justification: rec?.justification
+      };
+    });
+    setStudentAttendances(rows);
+  }
+
+  function updateFrequenciaStatus(studentId: string, status: AttendanceStatus) {
+    setStudentAttendances(prev =>
+      prev.map(sa => sa.studentId === studentId ? { ...sa, status } : sa)
+    );
+  }
+
+  function updateFrequenciaJustification(studentId: string, justification: string) {
+    setStudentAttendances(prev =>
+      prev.map(sa => sa.studentId === studentId ? { ...sa, justification } : sa)
+    );
+  }
+
+  function markAllFrequenciaPresent() {
+    setStudentAttendances(prev => prev.map(sa => ({ ...sa, status: 'presente' as AttendanceStatus })));
+  }
+
+  function markAllFrequenciaAbsent() {
+    setStudentAttendances(prev => prev.map(sa => ({ ...sa, status: 'ausente' as AttendanceStatus })));
+  }
+
+  async function saveFrequencia() {
+    if (!eventForFrequencia) return;
+    setSavingFrequencia(true);
+    try {
+      const eventDate = new Date(eventForFrequencia.start_time).toISOString().split('T')[0];
+      const records: Partial<AttendanceItem>[] = studentAttendances.map(sa => ({
+        id: sa.id,
+        event_id: eventForFrequencia.id,
+        student_id: sa.studentId,
+        turma_id: eventForFrequencia.turma_id,
+        disciplina_id: eventForFrequencia.disciplina_id,
+        course_id: eventForFrequencia.course_id,
+        date: eventDate,
+        status: sa.status,
+        justification: sa.justification
+      }));
+      const ok = await upsertAttendanceBatch(records);
+      if (ok) {
+        const updated = await getAttendance();
+        setAttendance(updated);
+        setEventForFrequencia(null);
+        alert('Frequência salva com sucesso!');
+      } else {
+        alert('Erro ao salvar frequência.');
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao salvar frequência.');
+    } finally {
+      setSavingFrequencia(false);
+    }
+  }
+
+  /** Retorna eventos da mesma série: por recurrence_series_id (novos) ou por título/professor/turma/horário (retrocompat). */
+  function getSiblingEvents(ev: EventItem): EventItem[] {
+    if (ev.recurrence_series_id) {
+      return events.filter(e => e.status !== 'cancelado' && e.recurrence_series_id === ev.recurrence_series_id);
+    }
+    const startDt = new Date(ev.start_time);
+    const endDt = new Date(ev.end_time);
+    const startKey = `${startDt.getHours()}:${startDt.getMinutes()}`;
+    const endKey = `${endDt.getHours()}:${endDt.getMinutes()}`;
+    return events.filter(e => {
+      if (e.status === 'cancelado') return false;
+      if (e.title !== ev.title || e.teacher_id !== ev.teacher_id || e.turma_id !== ev.turma_id) return false;
+      const s = new Date(e.start_time);
+      const en = new Date(e.end_time);
+      return `${s.getHours()}:${s.getMinutes()}` === startKey && `${en.getHours()}:${en.getMinutes()}` === endKey;
+    });
+  }
+
+  async function handleEventDrop(eventId: string, targetDay: Date) {
+    const ev = events.find(e => e.id === eventId);
+    if (!ev || ev.status === 'cancelado') return;
+    const startDt = new Date(ev.start_time);
+    const endDt = new Date(ev.end_time);
+    const targetDateStr = targetDay.toDateString();
+    if (startDt.toDateString() === targetDateStr) return;
+
+    const newStart = new Date(targetDay);
+    newStart.setHours(startDt.getHours(), startDt.getMinutes(), 0, 0);
+    const newEnd = new Date(targetDay);
+    newEnd.setHours(endDt.getHours(), endDt.getMinutes(), 0, 0);
+
+    const siblings = getSiblingEvents(ev);
+    if (siblings.length <= 1) {
+      await upsertEvent({
+        id: ev.id,
+        start_time: newStart.toISOString(),
+        end_time: newEnd.toISOString(),
+        title: ev.title,
+        teacher_id: ev.teacher_id,
+        turma_id: ev.turma_id,
+        disciplina_id: ev.disciplina_id,
+        course_id: ev.course_id,
+        room_id: ev.room_id,
+        modality: ev.modality,
+        online_link: ev.online_link,
+        recording_link: ev.recording_link,
+        status: ev.status ?? 'agendado'
+      });
+      await loadData();
+      alert('Evento movido para ' + newStart.toLocaleDateString('pt-BR') + '.');
+      return;
+    }
+    setDropEventId(eventId);
+    setDropTargetDay(targetDay);
+    setDropSiblings(siblings);
+    setShowDropModal(true);
+  }
+
+  function addDaysToDate(iso: string, days: number): string {
+    const d = new Date(iso);
+    d.setDate(d.getDate() + days);
+    return d.toISOString();
+  }
+
+  async function handleDropOnlyThis() {
+    if (!dropEventId || !dropTargetDay) return;
+    const ev = events.find(e => e.id === dropEventId);
+    if (!ev) return;
+    setDropSaving(true);
+    const startDt = new Date(ev.start_time);
+    const endDt = new Date(ev.end_time);
+    const newStart = new Date(dropTargetDay);
+    newStart.setHours(startDt.getHours(), startDt.getMinutes(), 0, 0);
+    const newEnd = new Date(dropTargetDay);
+    newEnd.setHours(endDt.getHours(), endDt.getMinutes(), 0, 0);
+    await upsertEvent({
+      id: ev.id,
+      start_time: newStart.toISOString(),
+      end_time: newEnd.toISOString(),
+      title: ev.title,
+      teacher_id: ev.teacher_id,
+      turma_id: ev.turma_id,
+      disciplina_id: ev.disciplina_id,
+      course_id: ev.course_id,
+      room_id: ev.room_id,
+      modality: ev.modality,
+      online_link: ev.online_link,
+      recording_link: ev.recording_link,
+      status: ev.status ?? 'agendado'
+    });
+    await loadData();
+    setShowDropModal(false);
+    setDropEventId(null);
+    setDropTargetDay(null);
+    setDropSiblings([]);
+    setDropSaving(false);
+    alert('Evento movido para ' + newStart.toLocaleDateString('pt-BR') + '.');
+  }
+
+  async function handleDropRecurrence() {
+    if (!dropEventId || !dropTargetDay) return;
+    const ev = events.find(e => e.id === dropEventId);
+    if (!ev) return;
+    setDropSaving(true);
+    const startDt = new Date(ev.start_time);
+    const offsetDays = Math.round((dropTargetDay.getTime() - startDt.getTime()) / (24 * 60 * 60 * 1000));
+    for (const s of dropSiblings) {
+      const newStart = addDaysToDate(s.start_time, offsetDays);
+      const newEnd = addDaysToDate(s.end_time, offsetDays);
+      await upsertEvent({
+        id: s.id,
+        start_time: newStart,
+        end_time: newEnd,
+        title: s.title,
+        teacher_id: s.teacher_id,
+        turma_id: s.turma_id,
+        disciplina_id: s.disciplina_id,
+        course_id: s.course_id,
+        room_id: s.room_id,
+        modality: s.modality,
+        online_link: s.online_link,
+        recording_link: s.recording_link,
+        status: s.status ?? 'agendado'
+      });
+    }
+    await loadData();
+    setShowDropModal(false);
+    setDropEventId(null);
+    setDropTargetDay(null);
+    setDropSiblings([]);
+    setDropSaving(false);
+    alert(dropSiblings.length + ' evento(s) da recorrência movidos.');
+  }
+
+  const availableRooms = rooms.filter(room => room.status === 'ativo');
+  // Turmas: primeiro por curso (se selecionado), depois as que têm a disciplina (usa disciplina_ids)
+  const turmasByCourse = form.courseId
+    ? turmas.filter((t) => t.course_id === form.courseId)
+    : turmas;
+  const filteredTurmas = form.disciplinaId
+    ? turmasByCourse.filter((turma) => {
+        const ids = turma.disciplina_ids ?? (turma.disciplina_id ? [turma.disciplina_id] : []);
+        return ids.includes(form.disciplinaId);
+      })
+    : form.teacherId
+      ? turmasByCourse.filter((turma) => {
+          const ids = turma.disciplina_ids ?? (turma.disciplina_id ? [turma.disciplina_id] : []);
+          const spec = teachers.find((t) => t.id === form.teacherId)?.specialties ?? [];
+          return spec.some((discId) => ids.includes(discId));
+        })
+      : turmasByCourse;
+
+  // Professores no modal: se curso selecionado, só os que têm alguma disciplina daquele curso (specialties)
+  const teachersForModal = form.courseId
+    ? teachers.filter((t) => t.status === 'ativo' && (t.specialties || []).some((discId) => disciplinas.find((d) => d.id === discId)?.course_id === form.courseId))
+    : teachers.filter((t) => t.status === 'ativo');
+
+  // Disciplinas no modal: por curso → por professor (specialties) → por turma (disciplinas disponíveis na turma)
+  let disciplinasForModal = form.courseId
+    ? disciplinas.filter((d) => d.course_id === form.courseId)
+    : disciplinas;
+  if (form.teacherId) {
+    const teacher = teachers.find((t) => t.id === form.teacherId);
+    const spec = teacher?.specialties ?? [];
+    if (spec.length) disciplinasForModal = disciplinasForModal.filter((d) => spec.includes(d.id));
+  }
+  if (form.turmaId) {
+    const turma = turmas.find((t) => t.id === form.turmaId);
+    const ids = turma?.disciplina_ids ?? (turma?.disciplina_id ? [turma.disciplina_id] : []);
+    if (ids.length) disciplinasForModal = disciplinasForModal.filter((d) => ids.includes(d.id));
+  }
+
+  // Relatório: eventos filtrados (mesma lógica da aba Relatórios)
+  const eventsForReport = events.filter((e) => {
+    if (filterReportStart) {
+      const startMs = new Date(e.start_time).getTime();
+      const filterStartMs = new Date(filterReportStart + 'T00:00:00').getTime();
+      if (startMs < filterStartMs) return false;
+    }
+    if (filterReportEnd) {
+      const startMs = new Date(e.start_time).getTime();
+      const filterEndMs = new Date(filterReportEnd + 'T23:59:59.999').getTime();
+      if (startMs > filterEndMs) return false;
+    }
+    if (filterReportCourse) {
+      const turma = turmas.find((t) => t.id === e.turma_id);
+      if (turma?.course_id !== filterReportCourse) return false;
+    }
+    if (filterReportDisciplina && e.disciplina_id !== filterReportDisciplina) return false;
+    if (filterReportProfessor && e.teacher_id !== filterReportProfessor) return false;
+    return true;
+  });
+
+  const STATUS_AGENDA: Record<string, string> = { agendado: 'Agendado', concluido: 'Concluído', cancelado: 'Cancelado' };
+
+  const exportAgendaReportCSV = () => {
+    const BOM = '\uFEFF';
+    const headers = ['Título', 'Início', 'Fim', 'Disciplina', 'Turma', 'Professor', 'Tipo', 'Status'];
+    const rows = eventsForReport.map((e) => {
+      const titulo = e.title;
+      const inicio = e.start_time ? new Date(e.start_time).toLocaleString('pt-BR') : '-';
+      const fim = e.end_time ? new Date(e.end_time).toLocaleString('pt-BR') : '-';
+      const disciplina = e.disciplina_id ? (disciplinas.find((d) => d.id === e.disciplina_id)?.name ?? '-') : '-';
+      const turma = e.turma_id ? (turmas.find((t) => t.id === e.turma_id)?.name ?? '-') : '-';
+      const professor = e.teacher_id ? (teachers.find((t) => t.id === e.teacher_id)?.name ?? '-') : '-';
+      const tipo = e.modality === 'online' ? 'Online' : e.modality === 'hibrido' ? 'Híbrido' : 'Presencial';
+      const status = STATUS_AGENDA[e.status] ?? e.status ?? '-';
+      return [titulo, inicio, fim, disciplina, turma, professor, tipo, status];
+    });
+    const csv = BOM + [headers.join(';'), ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'))].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `relatorio_agenda_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-500"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Agenda Escolar</h1>
+          <p className="text-gray-600">Gerencie aulas e eventos da instituição</p>
+        </div>
+        <button
+          onClick={() => { resetForm(); setOpen(true); }}
+          className="bg-gradient-to-r from-orange-500 to-orange-600 text-white px-6 py-2 rounded-lg hover:from-orange-600 hover:to-orange-700 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105"
+        >
+          + Novo Evento
+        </button>
+      </div>
+
+      {/* Exportar relatório da Agenda (filtros por data, curso, disciplina, professor) */}
+      <div className="bg-white rounded-xl shadow border border-gray-200 p-4">
+        <h2 className="text-base font-semibold text-gray-900 mb-3">Exportar relatório da Agenda</h2>
+        <p className="text-sm text-gray-500 mb-3">Filtros opcionais por período, curso, disciplina e professor. O CSV exporta os eventos conforme os filtros.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-gray-600">Início:</label>
+            <input
+              type="date"
+              value={filterReportStart}
+              onChange={(e) => setFilterReportStart(e.target.value)}
+              className="px-2 py-1.5 border border-gray-300 rounded text-sm"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-gray-600">Término:</label>
+            <input
+              type="date"
+              value={filterReportEnd}
+              onChange={(e) => setFilterReportEnd(e.target.value)}
+              className="px-2 py-1.5 border border-gray-300 rounded text-sm"
+            />
+          </div>
+          <select
+            value={filterReportCourse}
+            onChange={(e) => setFilterReportCourse(e.target.value)}
+            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+            title="Curso"
+          >
+            <option value="">Curso: Todos</option>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <select
+            value={filterReportDisciplina}
+            onChange={(e) => setFilterReportDisciplina(e.target.value)}
+            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+            title="Disciplina"
+          >
+            <option value="">Disciplina: Todas</option>
+            {disciplinas.map((d) => (
+              <option key={d.id} value={d.id}>{d.name}</option>
+            ))}
+          </select>
+          <select
+            value={filterReportProfessor}
+            onChange={(e) => setFilterReportProfessor(e.target.value)}
+            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+            title="Professor"
+          >
+            <option value="">Professor: Todos</option>
+            {teachers.filter((t) => t.status === 'ativo').map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={exportAgendaReportCSV}
+            className="px-4 py-2 bg-green-100 text-green-800 rounded-lg hover:bg-green-200 text-sm font-medium"
+          >
+            📥 Exportar relatório (CSV)
+          </button>
+        </div>
+      </div>
+
+      <WeekCalendar 
+        events={events.map(ev => {
+          const turma = turmas.find(t => t.id === ev.turma_id);
+          const courseName = turma?.course_id ? courses.find(c => c.id === turma.course_id)?.name : undefined;
+          const course = ev.course_id ? courses.find(c => c.id === ev.course_id) : undefined;
+          return {
+            ...ev,
+            id: ev.id,
+            title: ev.title,
+            start: new Date(ev.start_time).getTime(),
+            end: new Date(ev.end_time).getTime(),
+            teacherId: ev.teacher_id || '',
+            disciplinaId: ev.disciplina_id || '',
+            turmaId: ev.turma_id || '',
+      roomId: ev.room_id,
+      meetLink: ev.online_link,
+      recordingLink: ev.recording_link,
+      type: ev.modality || 'presencial',
+            teacherName: ev.teacher_id ? teachers.find(t => t.id === ev.teacher_id)?.name : undefined,
+            disciplinaName: ev.disciplina_id ? disciplinas.find(d => d.id === ev.disciplina_id)?.name : undefined,
+            courseName: courseName ?? course?.name,
+            turmaName: ev.turma_id ? turmas.find(t => t.id === ev.turma_id)?.name : undefined,
+            courseColor: course?.color ?? undefined
+          };
+        }) as any}
+        weekStart={weekStart}
+        startHour={agendaStartHour}
+        endHour={agendaEndHour}
+        onPrev={() => setWeekStart(prev => prev ? addDays(prev, -7) : startOfWeek(addDays(new Date(), -7)))}
+        onNext={() => setWeekStart(prev => prev ? addDays(prev, 7) : startOfWeek(addDays(new Date(), 7)))}
+        onAdd={(day: Date) => {
+          const localDate = toLocalDateString(day);
+          flushSync(() => {
+            setForm(f => ({
+              ...f,
+              startDate: localDate,
+              endDate: localDate
+            }));
+          });
+          setOpen(true);
+        }}
+        onEdit={(ev: any) => edit(events.find(e => e.id === ev.id)!)}
+        onDelete={(id: string) => openDeleteFlow(id)}
+        onFrequencia={(ev) => openFrequenciaModal(ev)}
+        getEventStudentNames={(ev) => getStudentsForTurma((ev as { turmaId?: string; turma_id?: string }).turmaId ?? (ev as { turma_id?: string }).turma_id ?? '').map(s => s.name)}
+        onEventDrop={handleEventDrop}
+      />
+
+      <Modal open={open} onClose={() => { setOpen(false); resetForm(); }} title={editing ? 'Editar Evento' : 'Novo Evento'}>
+        <div>
+          
+          {/* Conflitos Warning */}
+          {conflicts.hasConflicts && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
+              <div className="flex items-center text-red-800 font-medium mb-2">
+                <span className="mr-2">⚠️</span>
+                Conflitos Detectados
+              </div>
+              {conflicts.teacherConflicts.length > 0 && (
+                <div className="text-sm text-red-600 mb-2">
+                  <strong>Professor ocupado:</strong>
+                  {conflicts.teacherConflicts.map(conf => (
+                    <div key={conf.id} className="ml-4">
+                      • {conf.title} ({new Date(conf.start_time).toLocaleString('pt-BR')} – {new Date(conf.end_time).toLocaleString('pt-BR')})
+                    </div>
+                  ))}
+                </div>
+              )}
+              {conflicts.roomConflicts.length > 0 && (
+                <div className="text-sm text-red-600">
+                  <strong>Sala ocupada:</strong>
+                  {conflicts.roomConflicts.map(conf => (
+                    <div key={conf.id} className="ml-4">
+                      • {conf.title} ({new Date(conf.start_time).toLocaleString('pt-BR')} – {new Date(conf.end_time).toLocaleString('pt-BR')})
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Título *</label>
+              <input
+                type="text"
+                value={form.title}
+                onChange={(e) => setForm(f => ({ ...f, title: e.target.value }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                placeholder="Ex: Aula de Matemática, Prova de História"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Curso *</label>
+              <select
+                value={form.courseId}
+                onChange={(e) => setForm((f) => ({
+                  ...f,
+                  courseId: e.target.value,
+                  teacherId: '',
+                  disciplinaId: '',
+                  turmaId: ''
+                }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                required
+              >
+                <option value="">Selecione um curso</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+              <p className="text-xs text-gray-500 mt-0.5">Filtra disciplinas, professores e turmas pelo curso.</p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Professor *</label>
+              <select
+                value={form.teacherId}
+                disabled={!form.courseId}
+                onChange={(e) => {
+                  const teacherId = e.target.value;
+                  const teacher = teachers.find((t) => t.id === teacherId);
+                  setForm((f) => ({
+                    ...f,
+                    teacherId,
+                    disciplinaId: '',
+                    turmaId: '',
+                    meetLink: (f.type === 'online' || f.type === 'hibrido') && teacher?.meet_link
+                      ? teacher.meet_link
+                      : f.meetLink
+                  }));
+                }}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              >
+                <option value="">Selecione um professor</option>
+                {teachersForModal.map((teacher) => (
+                  <option key={teacher.id} value={teacher.id}>{teacher.name}</option>
+                ))}
+              </select>
+              {form.courseId ? (
+                <p className="text-xs text-gray-500 mt-0.5">Apenas professores com disciplinas deste curso.</p>
+              ) : (
+                <p className="text-xs text-gray-500 mt-0.5">Selecione um curso acima para habilitar.</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina *</label>
+              <select
+                value={form.disciplinaId}
+                disabled={!form.courseId}
+                onChange={(e) => setForm((f) => ({ ...f, disciplinaId: e.target.value, turmaId: '' }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              >
+                <option value="">Selecione uma disciplina</option>
+                {disciplinasForModal.map((disciplina) => (
+                  <option key={disciplina.id} value={disciplina.id}>{disciplina.name}</option>
+                ))}
+              </select>
+              {form.courseId && disciplinasForModal.length === 0 && (
+                <p className="text-xs text-amber-600 mt-0.5">Nenhuma disciplina vinculada a este curso. Cadastre em Cursos/Disciplinas.</p>
+              )}
+              {!form.courseId && (
+                <p className="text-xs text-gray-500 mt-0.5">Selecione um curso para habilitar.</p>
+              )}
+              {form.teacherId && !form.courseId && disciplinasForModal.length === 0 && (
+                <p className="text-xs text-amber-600 mt-0.5">Nenhuma disciplina vinculada a este professor. Vincule em Gestão → Professores.</p>
+              )}
+              {form.teacherId && form.turmaId && (
+                <p className="text-xs text-gray-500 mt-0.5">Apenas disciplinas do professor que estão nesta turma.</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Turma *</label>
+              <select
+                value={form.turmaId}
+                onChange={(e) => {
+                  const newTurmaId = e.target.value;
+                  const newTurma = turmas.find((t) => t.id === newTurmaId);
+                  const ids = newTurma?.disciplina_ids ?? (newTurma?.disciplina_id ? [newTurma.disciplina_id] : []);
+                  const keepDisciplina = !form.disciplinaId || ids.includes(form.disciplinaId);
+                  setForm((f) => ({ ...f, turmaId: newTurmaId, disciplinaId: keepDisciplina ? f.disciplinaId : '' }));
+                }}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                disabled={!form.disciplinaId && !form.teacherId}
+              >
+                <option value="">Selecione uma turma</option>
+                {filteredTurmas.map((turma) => (
+                  <option key={turma.id} value={turma.id}>{turma.name}</option>
+                ))}
+              </select>
+              {!form.disciplinaId && !form.teacherId && (
+                <p className="text-xs text-gray-500 mt-0.5">Selecione um professor ou uma disciplina para escolher a turma.</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Tipo</label>
+              <select
+                value={form.type}
+                onChange={(e) => {
+                  const type = e.target.value;
+                  const teacher = form.teacherId ? teachers.find(t => t.id === form.teacherId) : undefined;
+                  setForm(f => ({
+                    ...f,
+                    type,
+                    meetLink: (type === 'online' || type === 'hibrido') && teacher?.meet_link
+                      ? teacher.meet_link
+                      : f.meetLink
+                  }));
+                }}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              >
+                {eventTypes.map(t => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
+              </select>
+            </div>
+
+            {eventTypes.some(t => t.value === form.type && (t.hasRoom !== false)) && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Sala</label>
+                <select
+                  value={form.roomId || ''}
+                  onChange={(e) => setForm(f => ({ ...f, roomId: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                >
+                  <option value="">Selecione uma sala</option>
+                  {availableRooms.map(room => (
+                    <option key={room.id} value={room.id}>
+                      {room.name} ({room.capacity} pessoas)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Data de Início * (dia/mês/ano)</label>
+              <DatePickerPtBr
+                value={form.startDate || ''}
+                onChange={(iso) => setForm(f => ({ ...f, startDate: iso }))}
+                placeholder="dd/mm/aaaa"
+                className="w-full"
+              />
+              {form.startDate && (() => {
+                const [y, m, d] = form.startDate.split('-').map(Number);
+                const dataObj = new Date(y, (m ?? 1) - 1, d ?? 1);
+                return (
+                  <p className="text-xs text-gray-600 mt-1" aria-hidden="true">
+                    Data do evento: <strong>{dataObj.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })}</strong>
+                  </p>
+                );
+              })()}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Hora Início *</label>
+              <input
+                type="time"
+                value={form.startTime}
+                onChange={(e) => setForm(f => ({ ...f, startTime: e.target.value }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Hora Fim *</label>
+              <input
+                type="time"
+                value={form.endTime}
+                onChange={(e) => setForm(f => ({ ...f, endTime: e.target.value }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              />
+            </div>
+
+            {/* Seção de Recorrência */}
+            <div className="md:col-span-2 border-t pt-4">
+              <div className="flex items-center mb-4">
+                <input
+                  type="checkbox"
+                  id="hasRecurrence"
+                  checked={form.hasRecurrence}
+                  onChange={(e) => setForm(f => ({ ...f, hasRecurrence: e.target.checked }))}
+                  className="w-4 h-4 text-orange-600 bg-gray-100 border-gray-300 rounded focus:ring-orange-500"
+                />
+                <label htmlFor="hasRecurrence" className="ml-2 text-sm font-medium text-gray-700">
+                  Aula recorrente (múltiplas aulas)
+                </label>
+              </div>
+
+              {form.hasRecurrence && (
+                <div className="space-y-4 bg-orange-50 p-4 rounded-lg">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Número de Aulas/Repetições *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="52"
+                        value={form.repetitions}
+                        onChange={(e) => setForm(f => ({ ...f, repetitions: parseInt(e.target.value) || 1 }))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Tipo de Recorrência
+                      </label>
+                      <select
+                        value={form.recurrenceType}
+                        onChange={(e) => setForm(f => ({ 
+                          ...f, 
+                          recurrenceType: e.target.value as 'weekly' | 'weekend',
+                          weekDays: e.target.value === 'weekend' ? [6, 0] : []
+                        }))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                      >
+                        <option value="weekly">Semanal</option>
+                        <option value="weekend">Final de Semana</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Dias da Semana *
+                    </label>
+                    <div className="grid grid-cols-7 gap-2">
+                      {[
+                        { label: 'Dom', value: 0 },
+                        { label: 'Seg', value: 1 },
+                        { label: 'Ter', value: 2 },
+                        { label: 'Qua', value: 3 },
+                        { label: 'Qui', value: 4 },
+                        { label: 'Sex', value: 5 },
+                        { label: 'Sáb', value: 6 }
+                      ].map(day => (
+                        <label key={day.value} className="flex flex-col items-center">
+                          <input
+                            type="checkbox"
+                            checked={form.weekDays.includes(day.value)}
+                            disabled={form.recurrenceType === 'weekend' && ![0, 6].includes(day.value)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setForm(f => ({ ...f, weekDays: [...f.weekDays, day.value].sort() }));
+                              } else {
+                                setForm(f => ({ ...f, weekDays: f.weekDays.filter(d => d !== day.value) }));
+                              }
+                            }}
+                            className="w-4 h-4 text-orange-600 bg-gray-100 border-gray-300 rounded focus:ring-orange-500"
+                          />
+                          <span className="text-xs mt-1 text-gray-600">{day.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                    
+                    {form.recurrenceType === 'weekend' && (
+                      <p className="text-xs text-gray-500 mt-2">
+                        💡 Final de semana: Marque Sábado E Domingo para aulas que acontecem nos dois dias (conta como 1 repetição)
+                      </p>
+                    )}
+                    
+                    {form.recurrenceType === 'weekly' && form.weekDays.length > 0 && (
+                      <p className="text-xs text-gray-500 mt-2">
+                        💡 {form.weekDays.length > 1 
+                          ? `Aula ${form.weekDays.length}x por semana durante ${form.repetitions} semanas` 
+                          : `Aula 1x por semana durante ${form.repetitions} semanas`
+                        }
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Data da última recorrência (somente leitura) */}
+                  {(() => {
+                    const lastRec = getLastRecurrenceDate();
+                    return lastRec ? (
+                      <div className="pt-2 border-t border-orange-200 mt-2">
+                        <span className="text-sm font-medium text-gray-700">Data da última recorrência: </span>
+                        <span className="text-sm text-gray-800">
+                          {lastRec.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })}
+                        </span>
+                        <p className="text-xs text-gray-500 mt-0.5">Somente exibição; a data é calculada pelas repetições e dias da semana.</p>
+                      </div>
+                    ) : null;
+                  })()}
+                </div>
+              )}
+            </div>
+
+            {eventTypes.some(t => t.value === form.type && t.hasLink) && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Link da Reunião</label>
+                <input
+                  type="url"
+                  value={form.meetLink || ''}
+                  onChange={(e) => setForm(f => ({ ...f, meetLink: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  placeholder="https://meet.google.com/..."
+                />
+                <p className="text-xs text-gray-500 mt-1">Ao selecionar professor e tipo Online/Híbrido, o link do professor é preenchido automaticamente (se cadastrado em Gestão → Professores).</p>
+              </div>
+            )}
+
+            {eventTypes.some(t => t.value === form.type && t.hasLink) && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Link Gravação da Aula</label>
+                <input
+                  type="url"
+                  value={form.recordingLink || ''}
+                  onChange={(e) => setForm(f => ({ ...f, recordingLink: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  placeholder="https://..."
+                />
+                <p className="text-xs text-gray-500 mt-1">Link da gravação da aula (YouTube, Drive, etc.). Exibido no portal do aluno para acesso quando quiser.</p>
+              </div>
+            )}
+
+            {eventTypes.some(t => t.value === form.type && (t.hasRoom !== false)) && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Local</label>
+                <input
+                  type="text"
+                  value={form.location || ''}
+                  onChange={(e) => setForm(f => ({ ...f, location: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  placeholder="Ex: Bloco A - Sala 101"
+                />
+              </div>
+            )}
+
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Observações</label>
+              <textarea
+                value={form.description || ''}
+                onChange={(e) => setForm(f => ({ ...f, description: e.target.value }))}
+                rows={3}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                placeholder="Informações adicionais sobre o evento"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 pt-6">
+            {editing && form.id && (
+              <button
+                type="button"
+                onClick={() => openDeleteFlow()}
+                className="px-4 py-2 text-red-700 bg-red-100 rounded-lg hover:bg-red-200 transition-colors duration-200"
+              >
+                Excluir
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => { setOpen(false); resetForm(); }}
+              className="flex-1 min-w-[100px] px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors duration-200"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={submit}
+              className={`flex-1 min-w-[100px] px-4 py-2 text-white rounded-lg transition-all duration-200 ${
+                conflicts.hasConflicts 
+                  ? 'bg-red-500 hover:bg-red-600' 
+                  : 'bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700'
+              }`}
+            >
+              {conflicts.hasConflicts ? 'Corrija o horário ou professor/sala' : editing ? 'Atualizar' : 'Criar'} Evento
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal: Alunos da turma e frequência */}
+      <Modal
+        open={!!eventForFrequencia}
+        onClose={() => setEventForFrequencia(null)}
+        title={eventForFrequencia ? `Alunos e frequência — ${eventForFrequencia.title}` : 'Alunos e frequência'}
+        footer={
+          <div className="flex justify-between items-center w-full flex-wrap gap-2">
+            <div className="flex gap-2">
+              <button type="button" onClick={markAllFrequenciaPresent} className="px-3 py-1.5 text-sm bg-green-100 text-green-700 rounded-lg hover:bg-green-200">
+                ✓ Todos presentes
+              </button>
+              <button type="button" onClick={markAllFrequenciaAbsent} className="px-3 py-1.5 text-sm bg-red-100 text-red-700 rounded-lg hover:bg-red-200">
+                ✗ Todos ausentes
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setEventForFrequencia(null)} className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">
+                Fechar
+              </button>
+              <button type="button" onClick={saveFrequencia} disabled={savingFrequencia} className="px-6 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:opacity-50">
+                {savingFrequencia ? 'Salvando...' : 'Salvar frequência'}
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {eventForFrequencia && (
+            <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 text-sm">
+              <div className="grid grid-cols-2 gap-2">
+                <div><span className="text-gray-500">Data:</span> {new Date(eventForFrequencia.start_time).toLocaleDateString('pt-BR')}</div>
+                <div><span className="text-gray-500">Horário:</span> {new Date(eventForFrequencia.start_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
+                <div><span className="text-gray-500">Turma:</span> {eventForFrequencia.turma_id ? turmas.find(t => t.id === eventForFrequencia.turma_id)?.name ?? '—' : '—'}</div>
+                <div><span className="text-gray-500">Disciplina:</span> {eventForFrequencia.disciplina_id ? disciplinas.find(d => d.id === eventForFrequencia.disciplina_id)?.name ?? '—' : '—'}</div>
+              </div>
+            </div>
+          )}
+          {studentAttendances.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">
+              <div className="text-4xl mb-2">👥</div>
+              <p className="font-medium">Nenhum aluno nesta turma.</p>
+              <p className="text-sm mt-1">Vincule alunos à turma em <strong>Gestão → Turmas</strong> e cadastre em <strong>Gestão → Alunos</strong>.</p>
+            </div>
+          ) : (
+            <>
+              <p className="text-sm text-gray-600">Lista de alunos da turma. Altere o status e clique em <strong>Salvar frequência</strong>. Status: P = Presente, F = Falta, J = Justificado, A = Atrasado.</p>
+              <div className="border border-gray-200 rounded-lg divide-y max-h-[320px] overflow-y-auto">
+                {studentAttendances.map((sa, idx) => (
+                  <div key={sa.studentId}>
+                    <div className="p-3 hover:bg-gray-50 flex items-center justify-between gap-4 flex-wrap">
+                      <div className="flex items-center gap-3">
+                        <span className="text-sm text-gray-400 w-6">{idx + 1}.</span>
+                        <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 font-medium text-sm">
+                          {sa.studentName.charAt(0).toUpperCase()}
+                        </div>
+                        <span className="font-medium text-gray-900">{sa.studentName}</span>
+                        <span className={`text-xs px-2 py-0.5 rounded ${
+                          sa.status === 'presente' ? 'bg-green-100 text-green-800' :
+                          sa.status === 'ausente' ? 'bg-red-100 text-red-800' :
+                          sa.status === 'justificado' ? 'bg-yellow-100 text-yellow-800' :
+                          'bg-blue-100 text-blue-800'
+                        }`}>
+                          {sa.status === 'presente' ? 'Presente' : sa.status === 'ausente' ? 'Ausente' : sa.status === 'justificado' ? 'Justificado' : 'Atrasado'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button type="button" onClick={() => updateFrequenciaStatus(sa.studentId, 'presente')} className={`px-2.5 py-1 rounded text-sm ${sa.status === 'presente' ? 'bg-green-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-green-100'}`}>P</button>
+                        <button type="button" onClick={() => updateFrequenciaStatus(sa.studentId, 'ausente')} className={`px-2.5 py-1 rounded text-sm ${sa.status === 'ausente' ? 'bg-red-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100'}`}>F</button>
+                        <button type="button" onClick={() => updateFrequenciaStatus(sa.studentId, 'justificado')} className={`px-2.5 py-1 rounded text-sm ${sa.status === 'justificado' ? 'bg-yellow-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-yellow-100'}`}>J</button>
+                        <button type="button" onClick={() => updateFrequenciaStatus(sa.studentId, 'atrasado')} className={`px-2.5 py-1 rounded text-sm ${sa.status === 'atrasado' ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-blue-100'}`}>A</button>
+                      </div>
+                    </div>
+                    {(sa.status === 'justificado' || sa.status === 'atrasado') && (
+                      <div className="pl-14 pr-3 pb-2">
+                        <input type="text" placeholder="Justificativa (opcional)" value={sa.justification || ''} onChange={(e) => updateFrequenciaJustification(sa.studentId, e.target.value)} className="w-full border border-gray-300 rounded px-2 py-1 text-sm" />
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-4 text-xs text-gray-500 pt-1">
+                <span><span className="text-green-600">P</span> Presente</span>
+                <span><span className="text-red-600">F</span> Falta</span>
+                <span><span className="text-yellow-600">J</span> Justificado</span>
+                <span><span className="text-blue-600">A</span> Atrasado</span>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      {/* Modal: escopo da edição (evento recorrente) — apenas este / todos / deste em diante */}
+      {showEditScopeModal && form.id && (() => {
+        const ev = events.find(e => e.id === form.id);
+        if (!ev) return null;
+        const editSiblings = getSiblingEvents(ev);
+        const fromCount = editSiblings.filter(s => new Date(s.start_time).getTime() >= new Date(ev.start_time).getTime()).length;
+        return (
+          <div className="fixed inset-0 z-[55] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowEditScopeModal(false)} />
+            <div className="relative bg-white w-full max-w-md rounded-xl shadow-xl border border-gray-200 p-6">
+              <h3 className="font-semibold text-lg text-gray-900 mb-2">Alterar evento recorrente</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Este evento faz parte de uma série com <strong>{editSiblings.length} agendamento(s)</strong>. O que deseja alterar?
+              </p>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setPendingEditScope('only'); setShowEditScopeModal(false); setShowEditConfirmModal(true); }}
+                  className="w-full px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                >
+                  Alterar apenas este evento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPendingEditScope('all'); setShowEditScopeModal(false); setShowEditConfirmModal(true); }}
+                  className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                >
+                  Alterar todos os agendamentos ({editSiblings.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPendingEditScope('from'); setShowEditScopeModal(false); setShowEditConfirmModal(true); }}
+                  className="w-full px-4 py-2 bg-slate-600 text-white rounded-lg hover:bg-slate-700"
+                >
+                  Alterar este evento e os próximos ({fromCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowEditScopeModal(false)}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal: escopo da EXCLUSÃO (evento recorrente) — apenas este / todos / deste em diante */}
+      {showDeleteScopeModal && (deleteScopeEventId ?? form.id) && (() => {
+        const eventId = deleteScopeEventId ?? form.id;
+        const ev = events.find(e => e.id === eventId);
+        if (!ev) return null;
+        const deleteSiblings = getSiblingEvents(ev);
+        const fromCount = deleteSiblings.filter(s => new Date(s.start_time).getTime() >= new Date(ev.start_time).getTime()).length;
+        const closeModal = () => {
+          setShowDeleteScopeModal(false);
+          setDeleteScopeEventId(null);
+        };
+        return (
+          <div className="fixed inset-0 z-[55] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={closeModal} />
+            <div className="relative bg-white w-full max-w-md rounded-xl shadow-xl border border-gray-200 p-6">
+              <h3 className="font-semibold text-lg text-gray-900 mb-2">Excluir evento recorrente</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Este evento faz parte de uma série com <strong>{deleteSiblings.length} agendamento(s)</strong>. O que deseja excluir?
+              </p>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirm('Deseja realmente excluir apenas este evento? Esta ação não pode ser desfeita.')) {
+                      applyDeleteWithScope('only');
+                    }
+                  }}
+                  className="w-full px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                >
+                  Excluir apenas este evento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirm(`Deseja realmente excluir todos os ${deleteSiblings.length} agendamentos? Esta ação não pode ser desfeita.`)) {
+                      applyDeleteWithScope('all');
+                    }
+                  }}
+                  className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                >
+                  Excluir todos os agendamentos ({deleteSiblings.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirm(`Deseja realmente excluir este evento e os próximos (${fromCount})? Esta ação não pode ser desfeita.`)) {
+                      applyDeleteWithScope('from');
+                    }
+                  }}
+                  className="w-full px-4 py-2 bg-slate-600 text-white rounded-lg hover:bg-slate-700"
+                >
+                  Excluir este evento e os próximos ({fromCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal: confirmação antes de aplicar edição em lote (mesma mensagem em todo o sistema) */}
+      <ConfirmActionModal
+        open={showEditConfirmModal}
+        onClose={() => { setShowEditConfirmModal(false); setPendingEditScope(null); }}
+        title="Confirmar alteração"
+        message={DEFAULT_CONFIRM_MESSAGE}
+        confirmLabel="Continuar"
+        loading={editConfirmLoading}
+        onConfirm={async () => {
+          if (!pendingEditScope) return;
+          setEditConfirmLoading(true);
+          await applyEditWithScope(pendingEditScope);
+          setEditConfirmLoading(false);
+          await loadData();
+          setOpen(false);
+          resetForm();
+          setPendingEditScope(null);
+          alert('Evento(s) atualizado(s) com sucesso!');
+        }}
+      />
+
+      {/* Modal: ao soltar evento em outro dia — apenas este ou toda a recorrência */}
+      {showDropModal && dropTargetDay && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">Mover evento</h3>
+            <p className="text-sm text-gray-600 mb-4">
+              Este evento faz parte de uma recorrência ({dropSiblings.length} evento(s)). Deseja mover apenas este evento ou toda a recorrência para <strong>{dropTargetDay.toLocaleDateString('pt-BR')}</strong>?
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => { setDropConfirmAction('only'); }}
+                disabled={dropSaving}
+                className="w-full px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:opacity-50"
+              >
+                Alterar apenas este evento
+              </button>
+              <button
+                type="button"
+                onClick={() => { setDropConfirmAction('all'); }}
+                disabled={dropSaving}
+                className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+              >
+                Alterar toda a recorrência ({dropSiblings.length} eventos)
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowDropModal(false); setDropEventId(null); setDropTargetDay(null); setDropSiblings([]); }}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmação antes de aplicar o movimento (drop) — mesma modal de ação irreversível */}
+      <ConfirmActionModal
+        open={dropConfirmAction !== null}
+        onClose={() => setDropConfirmAction(null)}
+        title="Confirmar alteração"
+        message={DEFAULT_CONFIRM_MESSAGE}
+        confirmLabel="Continuar"
+        loading={dropSaving}
+        onConfirm={async () => {
+          if (dropConfirmAction === 'only') await handleDropOnlyThis();
+          else if (dropConfirmAction === 'all') await handleDropRecurrence();
+          setDropConfirmAction(null);
+        }}
+      />
+    </div>
+  );
+}

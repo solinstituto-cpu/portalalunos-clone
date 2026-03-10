@@ -1,0 +1,1649 @@
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  PlusIcon,
+  PencilIcon,
+  TrashIcon,
+  MagnifyingGlassIcon,
+  AcademicCapIcon,
+  DocumentTextIcon,
+  ClipboardDocumentListIcon,
+  XMarkIcon,
+  CheckIcon,
+  GiftIcon,
+  ChartBarIcon,
+  UserGroupIcon
+} from '@heroicons/react/24/outline';
+import { getDisciplinas, getCourses, getTurmas } from '../lib/supabaseService';
+import type { DisciplinaItem, CourseItem, TurmaItem } from '../lib/supabaseService';
+import {
+  getExerciseQuestions,
+  getExerciseSets,
+  getExercises,
+  createExerciseQuestion,
+  updateExerciseQuestion,
+  deleteExerciseQuestion,
+  createExerciseSet,
+  updateExerciseSet,
+  deleteExerciseSet,
+  createExercise,
+  updateExercise,
+  deleteExercise,
+  updateExerciseQuestions,
+  getExerciseWithQuestions,
+  getExerciseStatistics,
+  getStudentExerciseStatistics,
+  type ExerciseQuestion,
+  type ExerciseSet,
+  type Exercise,
+  type ExerciseStats,
+  type StudentExerciseStats
+} from '../features/exercicios';
+
+type Tab = 'questions' | 'sets' | 'exercises' | 'relatorios';
+
+const DIFFICULTY_LABELS: Record<string, string> = {
+  easy: 'Fácil',
+  medium: 'Médio',
+  hard: 'Difícil'
+};
+
+const DIFFICULTY_COLORS: Record<string, string> = {
+  easy: 'bg-green-100 text-green-800',
+  medium: 'bg-yellow-100 text-yellow-800',
+  hard: 'bg-red-100 text-red-800'
+};
+
+const BONUS_TYPE_LABELS: Record<string, string> = {
+  add_to_lower: 'Soma na menor nota',
+  add_to_prova: 'Soma na prova',
+  add_to_pratica: 'Soma na prática'
+};
+
+export default function ExerciciosGestao() {
+  const [activeTab, setActiveTab] = useState<Tab>('questions');
+  const [loading, setLoading] = useState(true);
+  const [filterText, setFilterText] = useState('');
+
+  // Data
+  const [questions, setQuestions] = useState<ExerciseQuestion[]>([]);
+  const [sets, setSets] = useState<ExerciseSet[]>([]);
+  const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [turmas, setTurmas] = useState<TurmaItem[]>([]);
+
+  // Estatísticas
+  const [exerciseStats, setExerciseStats] = useState<ExerciseStats[]>([]);
+  const [studentStats, setStudentStats] = useState<StudentExerciseStats[]>([]);
+  const [statsView, setStatsView] = useState<'exercises' | 'students'>('exercises');
+  const [statsFilterDisciplina, setStatsFilterDisciplina] = useState('');
+  const [loadingStats, setLoadingStats] = useState(false);
+
+  // Modals
+  const [showQuestionForm, setShowQuestionForm] = useState(false);
+  const [showSetForm, setShowSetForm] = useState(false);
+  const [showExerciseForm, setShowExerciseForm] = useState(false);
+
+  // Editing
+  const [editingQuestion, setEditingQuestion] = useState<ExerciseQuestion | null>(null);
+  const [editingSet, setEditingSet] = useState<ExerciseSet | null>(null);
+  const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
+
+  // ============= LOAD DATA =============
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [questionsData, setsData, exercisesData, disciplinasData, coursesData, turmasData] = await Promise.all([
+        getExerciseQuestions({ is_active: true }),
+        getExerciseSets(),
+        getExercises(),
+        getDisciplinas(),
+        getCourses(),
+        getTurmas()
+      ]);
+      setQuestions(questionsData);
+      setSets(setsData);
+      setExercises(exercisesData);
+      setDisciplinas(disciplinasData);
+      setCourses(coursesData);
+      setTurmas(turmasData);
+    } catch (error) {
+      console.error('Erro ao carregar dados:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadStats = useCallback(async () => {
+    setLoadingStats(true);
+    try {
+      const filters = statsFilterDisciplina ? { disciplina_id: statsFilterDisciplina } : undefined;
+      const [exStats, stuStats] = await Promise.all([
+        getExerciseStatistics(filters),
+        getStudentExerciseStatistics(filters)
+      ]);
+      setExerciseStats(exStats);
+      setStudentStats(stuStats);
+    } catch (error) {
+      console.error('Erro ao carregar estatísticas:', error);
+    } finally {
+      setLoadingStats(false);
+    }
+  }, [statsFilterDisciplina]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (activeTab === 'relatorios') {
+      loadStats();
+    }
+  }, [activeTab, loadStats]);
+
+  // ============= HELPERS =============
+  const getDisciplinaName = (id?: string) => disciplinas.find(d => d.id === id)?.name || '-';
+
+  // ============= QUESTION FORM =============
+  const [questionForm, setQuestionForm] = useState({
+    question_text: '',
+    question_type: 'multiple_choice' as 'multiple_choice' | 'true_false' | 'essay',
+    disciplina_id: '',
+    course_id: '',
+    difficulty: 'medium' as 'easy' | 'medium' | 'hard',
+    points: 1,
+    explanation: '',
+    options: [
+      { text: '', isCorrect: false },
+      { text: '', isCorrect: false },
+      { text: '', isCorrect: false },
+      { text: '', isCorrect: false }
+    ],
+    correct_answer: ''
+  });
+
+  const resetQuestionForm = () => {
+    setQuestionForm({
+      question_text: '',
+      question_type: 'multiple_choice',
+      disciplina_id: '',
+      course_id: '',
+      difficulty: 'medium',
+      points: 1,
+      explanation: '',
+      options: [
+        { text: '', isCorrect: false },
+        { text: '', isCorrect: false },
+        { text: '', isCorrect: false },
+        { text: '', isCorrect: false }
+      ],
+      correct_answer: ''
+    });
+    setEditingQuestion(null);
+  };
+
+  const openQuestionForm = (question?: ExerciseQuestion) => {
+    if (question) {
+      setEditingQuestion(question);
+      setQuestionForm({
+        question_text: question.question_text,
+        question_type: question.question_type,
+        disciplina_id: question.disciplina_id || '',
+        course_id: question.course_id || '',
+        difficulty: question.difficulty,
+        points: question.points,
+        explanation: question.explanation || '',
+        options: question.options || [
+          { text: '', isCorrect: false },
+          { text: '', isCorrect: false },
+          { text: '', isCorrect: false },
+          { text: '', isCorrect: false }
+        ],
+        correct_answer: question.correct_answer || ''
+      });
+    } else {
+      resetQuestionForm();
+    }
+    setShowQuestionForm(true);
+  };
+
+  const saveQuestion = async () => {
+    if (!questionForm.question_text.trim()) {
+      alert('Digite o texto da questão');
+      return;
+    }
+
+    const data: Partial<ExerciseQuestion> = {
+      question_text: questionForm.question_text,
+      question_type: questionForm.question_type,
+      disciplina_id: questionForm.disciplina_id || undefined,
+      course_id: questionForm.course_id || undefined,
+      difficulty: questionForm.difficulty,
+      points: questionForm.points,
+      explanation: questionForm.explanation || undefined,
+      is_active: true
+    };
+
+    if (questionForm.question_type === 'multiple_choice') {
+      data.options = questionForm.options.filter(o => o.text.trim());
+    } else if (questionForm.question_type === 'true_false') {
+      data.correct_answer = questionForm.correct_answer;
+    }
+
+    let result;
+    if (editingQuestion) {
+      result = await updateExerciseQuestion(editingQuestion.id, data);
+    } else {
+      result = await createExerciseQuestion(data);
+    }
+
+    if (result) {
+      await loadData();
+      setShowQuestionForm(false);
+      resetQuestionForm();
+    } else {
+      alert('Erro ao salvar questão');
+    }
+  };
+
+  const handleDeleteQuestion = async (id: string) => {
+    if (!confirm('Excluir esta questão?')) return;
+    const success = await deleteExerciseQuestion(id);
+    if (success) {
+      await loadData();
+    } else {
+      alert('Erro ao excluir questão');
+    }
+  };
+
+  // ============= SET FORM =============
+  const [setForm, setSetForm] = useState({
+    title: '',
+    description: '',
+    disciplina_id: '',
+    course_id: '',
+    turma_id: '',
+    bonus_value: 0.5,
+    bonus_type: 'add_to_lower' as 'add_to_lower' | 'add_to_prova' | 'add_to_pratica',
+    requires_all_exercises: true,
+    min_score_percent: 60,
+    available_from: '',
+    available_until: ''
+  });
+
+  // Filtros cascata para SET: Curso -> Disciplina -> Turma
+  const setFilteredDisciplinas = useMemo(() => {
+    if (!setForm.course_id) return disciplinas;
+    return disciplinas.filter(d => d.course_id === setForm.course_id);
+  }, [disciplinas, setForm.course_id]);
+
+  const setFilteredTurmas = useMemo(() => {
+    if (!setForm.disciplina_id) {
+      if (!setForm.course_id) return turmas;
+      return turmas.filter(t => t.course_id === setForm.course_id);
+    }
+    return turmas.filter(t => 
+      t.disciplina_ids?.includes(setForm.disciplina_id) || 
+      t.disciplina_id === setForm.disciplina_id
+    );
+  }, [turmas, setForm.course_id, setForm.disciplina_id]);
+
+  const resetSetForm = () => {
+    setSetForm({
+      title: '',
+      description: '',
+      disciplina_id: '',
+      course_id: '',
+      turma_id: '',
+      bonus_value: 0.5,
+      bonus_type: 'add_to_lower',
+      requires_all_exercises: true,
+      min_score_percent: 60,
+      available_from: '',
+      available_until: ''
+    });
+    setEditingSet(null);
+  };
+
+  const openSetForm = (set?: ExerciseSet) => {
+    if (set) {
+      setEditingSet(set);
+      setSetForm({
+        title: set.title,
+        description: set.description || '',
+        disciplina_id: set.disciplina_id || '',
+        course_id: set.course_id || '',
+        turma_id: set.turma_id || '',
+        bonus_value: set.bonus_value,
+        bonus_type: set.bonus_type,
+        requires_all_exercises: set.requires_all_exercises,
+        min_score_percent: set.min_score_percent,
+        available_from: set.available_from ? set.available_from.slice(0, 16) : '',
+        available_until: set.available_until ? set.available_until.slice(0, 16) : ''
+      });
+    } else {
+      resetSetForm();
+    }
+    setShowSetForm(true);
+  };
+
+  const saveSet = async () => {
+    if (!setForm.title.trim()) {
+      alert('Digite o título do conjunto');
+      return;
+    }
+
+    const data: Partial<ExerciseSet> = {
+      title: setForm.title,
+      description: setForm.description || undefined,
+      disciplina_id: setForm.disciplina_id || undefined,
+      course_id: setForm.course_id || undefined,
+      turma_id: setForm.turma_id || undefined,
+      bonus_value: setForm.bonus_value,
+      bonus_type: setForm.bonus_type,
+      requires_all_exercises: setForm.requires_all_exercises,
+      min_score_percent: setForm.min_score_percent,
+      available_from: setForm.available_from ? new Date(setForm.available_from).toISOString() : undefined,
+      available_until: setForm.available_until ? new Date(setForm.available_until).toISOString() : undefined,
+      is_active: true
+    };
+
+    let result;
+    if (editingSet) {
+      result = await updateExerciseSet(editingSet.id, data);
+    } else {
+      result = await createExerciseSet(data);
+    }
+
+    if (result) {
+      await loadData();
+      setShowSetForm(false);
+      resetSetForm();
+    } else {
+      alert('Erro ao salvar conjunto');
+    }
+  };
+
+  const handleDeleteSet = async (id: string) => {
+    if (!confirm('Excluir este conjunto? Os exercícios ficarão sem conjunto.')) return;
+    const success = await deleteExerciseSet(id);
+    if (success) {
+      await loadData();
+    } else {
+      alert('Erro ao excluir conjunto');
+    }
+  };
+
+  // ============= EXERCISE FORM =============
+  const [exerciseForm, setExerciseForm] = useState({
+    title: '',
+    description: '',
+    instructions: '',
+    exercise_set_id: '',
+    disciplina_id: '',
+    course_id: '',
+    turma_id: '',
+    standalone_bonus_value: 0,
+    standalone_bonus_type: 'add_to_lower' as 'add_to_lower' | 'add_to_prova' | 'add_to_pratica',
+    time_limit_minutes: 0,
+    max_attempts: 3,
+    questions_per_attempt: 0, // 0 = usar todas as questões
+    shuffle_questions: true,
+    shuffle_options: true,
+    show_correct_answers: true,
+    show_explanation: true,
+    available_from: '',
+    available_until: '',
+    selected_questions: [] as string[]
+  });
+
+  // Filtros cascata para EXERCISE: Curso -> Disciplina -> Turma
+  const exerciseFilteredDisciplinas = useMemo(() => {
+    if (!exerciseForm.course_id) return disciplinas;
+    return disciplinas.filter(d => d.course_id === exerciseForm.course_id);
+  }, [disciplinas, exerciseForm.course_id]);
+
+  const exerciseFilteredTurmas = useMemo(() => {
+    if (!exerciseForm.disciplina_id) {
+      if (!exerciseForm.course_id) return turmas;
+      return turmas.filter(t => t.course_id === exerciseForm.course_id);
+    }
+    return turmas.filter(t => 
+      t.disciplina_ids?.includes(exerciseForm.disciplina_id) || 
+      t.disciplina_id === exerciseForm.disciplina_id
+    );
+  }, [turmas, exerciseForm.course_id, exerciseForm.disciplina_id]);
+
+  const resetExerciseForm = () => {
+    setExerciseForm({
+      title: '',
+      description: '',
+      instructions: '',
+      exercise_set_id: '',
+      disciplina_id: '',
+      course_id: '',
+      turma_id: '',
+      standalone_bonus_value: 0,
+      standalone_bonus_type: 'add_to_lower',
+      time_limit_minutes: 0,
+      max_attempts: 3,
+      questions_per_attempt: 0,
+      shuffle_questions: true,
+      shuffle_options: true,
+      show_correct_answers: true,
+      show_explanation: true,
+      available_from: '',
+      available_until: '',
+      selected_questions: []
+    });
+    setEditingExercise(null);
+  };
+
+  const openExerciseForm = async (exercise?: Exercise) => {
+    if (exercise) {
+      setEditingExercise(exercise);
+      // Buscar exercício completo com questões vinculadas
+      const fullExercise = await getExerciseWithQuestions(exercise.id);
+      const ex = fullExercise || exercise; // Usar dados atualizados
+      setExerciseForm({
+        title: ex.title,
+        description: ex.description || '',
+        instructions: ex.instructions || '',
+        exercise_set_id: ex.exercise_set_id || '',
+        disciplina_id: ex.disciplina_id || '',
+        course_id: ex.course_id || '',
+        turma_id: ex.turma_id || '',
+        standalone_bonus_value: ex.standalone_bonus_value || 0,
+        standalone_bonus_type: ex.standalone_bonus_type || 'add_to_lower',
+        time_limit_minutes: ex.time_limit_minutes || 0,
+        max_attempts: ex.max_attempts,
+        questions_per_attempt: ex.questions_per_attempt || 0,
+        shuffle_questions: ex.shuffle_questions,
+        shuffle_options: ex.shuffle_options,
+        show_correct_answers: ex.show_correct_answers,
+        show_explanation: ex.show_explanation,
+        available_from: ex.available_from ? ex.available_from.slice(0, 16) : '',
+        available_until: ex.available_until ? ex.available_until.slice(0, 16) : '',
+        selected_questions: fullExercise?.questions?.map(q => q.id) || []
+      });
+    } else {
+      resetExerciseForm();
+    }
+    setShowExerciseForm(true);
+  };
+
+  const saveExercise = async () => {
+    if (!exerciseForm.title.trim()) {
+      alert('Digite o título do exercício');
+      return;
+    }
+
+    const data: Partial<Exercise> = {
+      title: exerciseForm.title,
+      description: exerciseForm.description || undefined,
+      instructions: exerciseForm.instructions || undefined,
+      exercise_set_id: exerciseForm.exercise_set_id || undefined,
+      disciplina_id: exerciseForm.disciplina_id || undefined,
+      course_id: exerciseForm.course_id || undefined,
+      turma_id: exerciseForm.turma_id || undefined,
+      standalone_bonus_value: exerciseForm.standalone_bonus_value,
+      standalone_bonus_type: exerciseForm.standalone_bonus_type,
+      time_limit_minutes: exerciseForm.time_limit_minutes || undefined,
+      max_attempts: exerciseForm.max_attempts,
+      questions_per_attempt: exerciseForm.questions_per_attempt, // 0 = todas
+      shuffle_questions: exerciseForm.shuffle_questions,
+      shuffle_options: exerciseForm.shuffle_options,
+      show_correct_answers: exerciseForm.show_correct_answers,
+      show_explanation: exerciseForm.show_explanation,
+      available_from: exerciseForm.available_from ? new Date(exerciseForm.available_from).toISOString() : undefined,
+      available_until: exerciseForm.available_until ? new Date(exerciseForm.available_until).toISOString() : undefined,
+      is_active: true
+    };
+
+    let result;
+    if (editingExercise) {
+      result = await updateExercise(editingExercise.id, data);
+    } else {
+      result = await createExercise(data);
+    }
+
+    if (result) {
+      // Atualizar questões vinculadas
+      await updateExerciseQuestions(result.id, exerciseForm.selected_questions);
+      await loadData();
+      setShowExerciseForm(false);
+      resetExerciseForm();
+    } else {
+      alert('Erro ao salvar exercício');
+    }
+  };
+
+  const handleDeleteExercise = async (id: string) => {
+    if (!confirm('Excluir este exercício?')) return;
+    const success = await deleteExercise(id);
+    if (success) {
+      await loadData();
+    } else {
+      alert('Erro ao excluir exercício');
+    }
+  };
+
+  const toggleQuestionSelection = (qId: string) => {
+    setExerciseForm(prev => ({
+      ...prev,
+      selected_questions: prev.selected_questions.includes(qId)
+        ? prev.selected_questions.filter(id => id !== qId)
+        : [...prev.selected_questions, qId]
+    }));
+  };
+
+  // Questões filtradas pela disciplina do exercício
+  const exerciseAvailableQuestions = useMemo(() => {
+    // Se tem conjunto selecionado, usar disciplina do conjunto
+    let discId = exerciseForm.disciplina_id;
+    if (exerciseForm.exercise_set_id) {
+      const selectedSet = sets.find(s => s.id === exerciseForm.exercise_set_id);
+      discId = selectedSet?.disciplina_id || '';
+    }
+    
+    if (!discId) return questions; // Se não tem disciplina, mostra todas
+    return questions.filter(q => q.disciplina_id === discId);
+  }, [questions, sets, exerciseForm.disciplina_id, exerciseForm.exercise_set_id]);
+
+  // ============= FILTERED DATA =============
+  const filteredQuestions = questions.filter(q =>
+    q.question_text.toLowerCase().includes(filterText.toLowerCase()) ||
+    getDisciplinaName(q.disciplina_id).toLowerCase().includes(filterText.toLowerCase())
+  );
+
+  const filteredSets = sets.filter(s =>
+    s.title.toLowerCase().includes(filterText.toLowerCase()) ||
+    getDisciplinaName(s.disciplina_id).toLowerCase().includes(filterText.toLowerCase())
+  );
+
+  const filteredExercises = exercises.filter(e =>
+    e.title.toLowerCase().includes(filterText.toLowerCase()) ||
+    getDisciplinaName(e.disciplina_id).toLowerCase().includes(filterText.toLowerCase())
+  );
+
+  // ============= RENDER TABS =============
+  const tabs: { id: Tab; label: string; icon: typeof DocumentTextIcon }[] = [
+    { id: 'questions', label: 'Banco de Questões', icon: DocumentTextIcon },
+    { id: 'sets', label: 'Conjuntos', icon: ClipboardDocumentListIcon },
+    { id: 'exercises', label: 'Exercícios', icon: AcademicCapIcon },
+    { id: 'relatorios', label: 'Relatórios', icon: ChartBarIcon }
+  ];
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-500"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+            <AcademicCapIcon className="w-7 h-7 text-orange-500" />
+            Exercícios
+          </h1>
+          <p className="text-gray-600 text-sm mt-1">
+            Gerencie questões, conjuntos e exercícios com bônus configurável
+          </p>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="border-b border-gray-200">
+        <nav className="flex gap-4">
+          {tabs.map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-2 px-4 py-3 border-b-2 font-medium text-sm transition-colors ${
+                activeTab === tab.id
+                  ? 'border-orange-500 text-orange-600'
+                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+              }`}
+            >
+              <tab.icon className="w-5 h-5" />
+              {tab.label}
+              {tab.id === 'questions' && <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full text-xs">{questions.length}</span>}
+              {tab.id === 'sets' && <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full text-xs">{sets.length}</span>}
+              {tab.id === 'exercises' && <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full text-xs">{exercises.length}</span>}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {/* Search + Add Button */}
+      <div className="flex flex-wrap gap-4 items-center">
+        <div className="relative flex-1 min-w-[200px]">
+          <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+          <input
+            type="text"
+            placeholder="Buscar..."
+            value={filterText}
+            onChange={e => setFilterText(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+          />
+        </div>
+        {activeTab !== 'relatorios' && (
+          <button
+            onClick={() => {
+              if (activeTab === 'questions') openQuestionForm();
+              else if (activeTab === 'sets') openSetForm();
+              else openExerciseForm();
+            }}
+            className="flex items-center gap-2 px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors"
+          >
+            <PlusIcon className="w-5 h-5" />
+            {activeTab === 'questions' ? 'Nova Questão' : activeTab === 'sets' ? 'Novo Conjunto' : 'Novo Exercício'}
+          </button>
+        )}
+      </div>
+
+      {/* Content */}
+      <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
+        {/* QUESTIONS TAB */}
+        {activeTab === 'questions' && (
+          <div className="divide-y divide-gray-200">
+            {filteredQuestions.length === 0 ? (
+              <div className="p-8 text-center text-gray-500">
+                Nenhuma questão cadastrada
+              </div>
+            ) : (
+              filteredQuestions.map(q => (
+                <div key={q.id} className="p-4 hover:bg-gray-50">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1">
+                      <p className="text-gray-800 font-medium">{q.question_text}</p>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <span className={`px-2 py-0.5 rounded text-xs ${DIFFICULTY_COLORS[q.difficulty]}`}>
+                          {DIFFICULTY_LABELS[q.difficulty]}
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-xs bg-blue-100 text-blue-800">
+                          {q.question_type === 'multiple_choice' ? 'Múltipla Escolha' : q.question_type === 'true_false' ? 'V ou F' : 'Dissertativa'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
+                          {q.points} pt{q.points !== 1 ? 's' : ''}
+                        </span>
+                        {q.disciplina_id && (
+                          <span className="px-2 py-0.5 rounded text-xs bg-orange-100 text-orange-700">
+                            {getDisciplinaName(q.disciplina_id)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => openQuestionForm(q)}
+                        className="p-2 text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-lg"
+                      >
+                        <PencilIcon className="w-5 h-5" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteQuestion(q.id)}
+                        className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                      >
+                        <TrashIcon className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* SETS TAB */}
+        {activeTab === 'sets' && (
+          <div className="divide-y divide-gray-200">
+            {filteredSets.length === 0 ? (
+              <div className="p-8 text-center text-gray-500">
+                Nenhum conjunto cadastrado
+              </div>
+            ) : (
+              filteredSets.map(s => (
+                <div key={s.id} className="p-4 hover:bg-gray-50">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-gray-800 font-semibold">{s.title}</h3>
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-green-100 text-green-800">
+                          <GiftIcon className="w-3 h-3" />
+                          +{s.bonus_value} pts
+                        </span>
+                      </div>
+                      {s.description && <p className="text-gray-600 text-sm mt-1">{s.description}</p>}
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <span className="px-2 py-0.5 rounded text-xs bg-purple-100 text-purple-800">
+                          {BONUS_TYPE_LABELS[s.bonus_type]}
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
+                          {s.exercise_count || 0} exercício(s)
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
+                          Mín. {s.min_score_percent}%
+                        </span>
+                        {s.disciplina_id && (
+                          <span className="px-2 py-0.5 rounded text-xs bg-orange-100 text-orange-700">
+                            {getDisciplinaName(s.disciplina_id)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => openSetForm(s)}
+                        className="p-2 text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-lg"
+                      >
+                        <PencilIcon className="w-5 h-5" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteSet(s.id)}
+                        className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                      >
+                        <TrashIcon className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* EXERCISES TAB */}
+        {activeTab === 'exercises' && (
+          <div className="divide-y divide-gray-200">
+            {filteredExercises.length === 0 ? (
+              <div className="p-8 text-center text-gray-500">
+                Nenhum exercício cadastrado
+              </div>
+            ) : (
+              filteredExercises.map(e => (
+                <div key={e.id} className="p-4 hover:bg-gray-50">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-gray-800 font-semibold">{e.title}</h3>
+                        {e.exercise_set_id && (
+                          <span className="px-2 py-0.5 rounded text-xs bg-blue-100 text-blue-800">
+                            {sets.find(s => s.id === e.exercise_set_id)?.title || 'Conjunto'}
+                          </span>
+                        )}
+                        {!e.exercise_set_id && e.standalone_bonus_value > 0 && (
+                          <span className="flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-green-100 text-green-800">
+                            <GiftIcon className="w-3 h-3" />
+                            +{e.standalone_bonus_value} pts
+                          </span>
+                        )}
+                      </div>
+                      {e.description && <p className="text-gray-600 text-sm mt-1">{e.description}</p>}
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
+                          {e.question_count || 0} questão(ões)
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
+                          {e.max_attempts} tentativa(s)
+                        </span>
+                        {e.time_limit_minutes && (
+                          <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
+                            {e.time_limit_minutes} min
+                          </span>
+                        )}
+                        {e.disciplina_id && (
+                          <span className="px-2 py-0.5 rounded text-xs bg-orange-100 text-orange-700">
+                            {getDisciplinaName(e.disciplina_id)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => openExerciseForm(e)}
+                        className="p-2 text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-lg"
+                      >
+                        <PencilIcon className="w-5 h-5" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteExercise(e.id)}
+                        className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                      >
+                        <TrashIcon className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* RELATORIOS TAB */}
+        {activeTab === 'relatorios' && (
+          <div className="p-6">
+            {/* Filtros */}
+            <div className="flex flex-wrap gap-4 items-center mb-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
+                <select
+                  value={statsFilterDisciplina}
+                  onChange={e => setStatsFilterDisciplina(e.target.value)}
+                  className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 min-w-[200px]"
+                >
+                  <option value="">Todas</option>
+                  {disciplinas.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Visualizar</label>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setStatsView('exercises')}
+                    className={`flex items-center gap-1 px-3 py-2 rounded-lg border text-sm ${
+                      statsView === 'exercises' 
+                        ? 'bg-orange-500 text-white border-orange-500' 
+                        : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    <AcademicCapIcon className="w-4 h-4" />
+                    Por Exercício
+                  </button>
+                  <button
+                    onClick={() => setStatsView('students')}
+                    className={`flex items-center gap-1 px-3 py-2 rounded-lg border text-sm ${
+                      statsView === 'students' 
+                        ? 'bg-orange-500 text-white border-orange-500' 
+                        : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    <UserGroupIcon className="w-4 h-4" />
+                    Por Aluno
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {loadingStats ? (
+              <div className="flex items-center justify-center py-12">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500"></div>
+              </div>
+            ) : (
+              <>
+                {/* Stats por Exercício */}
+                {statsView === 'exercises' && (
+                  <div className="overflow-x-auto">
+                    {exerciseStats.length === 0 ? (
+                      <div className="text-center text-gray-500 py-8">
+                        Nenhuma estatística disponível
+                      </div>
+                    ) : (
+                      <table className="w-full">
+                        <thead className="bg-gray-50">
+                          <tr>
+                            <th className="text-left px-4 py-3 text-sm font-semibold text-gray-600">Exercício</th>
+                            <th className="text-left px-4 py-3 text-sm font-semibold text-gray-600">Disciplina</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Alunos</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Concluídos</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Em Progresso</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Média</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Taxa</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-200">
+                          {exerciseStats.map(stat => (
+                            <tr key={stat.exerciseId} className="hover:bg-gray-50">
+                              <td className="px-4 py-3 font-medium text-gray-800">{stat.exerciseTitle}</td>
+                              <td className="px-4 py-3 text-gray-600">{stat.disciplinaName || '-'}</td>
+                              <td className="px-4 py-3 text-center text-gray-600">{stat.totalStudents}</td>
+                              <td className="px-4 py-3 text-center">
+                                <span className="text-green-600 font-medium">{stat.studentsCompleted}</span>
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                <span className="text-yellow-600">{stat.studentsInProgress}</span>
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                <span className={`font-medium ${stat.averageScore >= 70 ? 'text-green-600' : stat.averageScore >= 50 ? 'text-yellow-600' : 'text-red-600'}`}>
+                                  {stat.averageScore.toFixed(1)}%
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                <div className="flex items-center justify-center gap-2">
+                                  <div className="w-20 h-2 bg-gray-200 rounded-full overflow-hidden">
+                                    <div 
+                                      className={`h-full ${stat.completionRate >= 70 ? 'bg-green-500' : stat.completionRate >= 50 ? 'bg-yellow-500' : 'bg-red-500'}`}
+                                      style={{ width: `${Math.min(stat.completionRate, 100)}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-xs text-gray-500">{stat.completionRate.toFixed(0)}%</span>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+
+                {/* Stats por Aluno */}
+                {statsView === 'students' && (
+                  <div className="overflow-x-auto">
+                    {studentStats.length === 0 ? (
+                      <div className="text-center text-gray-500 py-8">
+                        Nenhuma estatística disponível
+                      </div>
+                    ) : (
+                      <table className="w-full">
+                        <thead className="bg-gray-50">
+                          <tr>
+                            <th className="text-left px-4 py-3 text-sm font-semibold text-gray-600">Aluno</th>
+                            <th className="text-left px-4 py-3 text-sm font-semibold text-gray-600">Email</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Exercícios</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Concluídos</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Bônus</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Média</th>
+                            <th className="text-center px-4 py-3 text-sm font-semibold text-gray-600">Taxa</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-200">
+                          {studentStats.map(stat => (
+                            <tr key={stat.studentId} className="hover:bg-gray-50">
+                              <td className="px-4 py-3 font-medium text-gray-800">{stat.studentName}</td>
+                              <td className="px-4 py-3 text-gray-600 text-sm">{stat.studentEmail || '-'}</td>
+                              <td className="px-4 py-3 text-center text-gray-600">{stat.totalExercises}</td>
+                              <td className="px-4 py-3 text-center">
+                                <span className="text-green-600 font-medium">{stat.completedExercises}</span>
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                {stat.totalBonusEarned > 0 ? (
+                                  <span className="flex items-center justify-center gap-1 text-green-600">
+                                    <GiftIcon className="w-4 h-4" />
+                                    +{stat.totalBonusEarned.toFixed(1)}
+                                  </span>
+                                ) : (
+                                  <span className="text-gray-400">-</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                <span className={`font-medium ${stat.averageScore >= 70 ? 'text-green-600' : stat.averageScore >= 50 ? 'text-yellow-600' : 'text-red-600'}`}>
+                                  {stat.averageScore.toFixed(1)}%
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                <div className="flex items-center justify-center gap-2">
+                                  <div className="w-20 h-2 bg-gray-200 rounded-full overflow-hidden">
+                                    <div 
+                                      className={`h-full ${stat.completionRate >= 70 ? 'bg-green-500' : stat.completionRate >= 50 ? 'bg-yellow-500' : 'bg-red-500'}`}
+                                      style={{ width: `${Math.min(stat.completionRate, 100)}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-xs text-gray-500">{stat.completionRate.toFixed(0)}%</span>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ============= QUESTION MODAL ============= */}
+      {showQuestionForm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <h3 className="text-lg font-semibold">
+                {editingQuestion ? 'Editar Questão' : 'Nova Questão'}
+              </h3>
+              <button onClick={() => setShowQuestionForm(false)} className="p-2 hover:bg-gray-100 rounded-lg">
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Texto da Questão *</label>
+                <textarea
+                  rows={3}
+                  value={questionForm.question_text}
+                  onChange={e => setQuestionForm({ ...questionForm, question_text: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  placeholder="Digite a pergunta..."
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Tipo</label>
+                  <select
+                    value={questionForm.question_type}
+                    onChange={e => setQuestionForm({ ...questionForm, question_type: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="multiple_choice">Múltipla Escolha</option>
+                    <option value="true_false">Verdadeiro ou Falso</option>
+                    <option value="essay">Dissertativa</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Dificuldade</label>
+                  <select
+                    value={questionForm.difficulty}
+                    onChange={e => setQuestionForm({ ...questionForm, difficulty: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="easy">Fácil</option>
+                    <option value="medium">Médio</option>
+                    <option value="hard">Difícil</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
+                  <select
+                    value={questionForm.disciplina_id}
+                    onChange={e => setQuestionForm({ ...questionForm, disciplina_id: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="">Selecione...</option>
+                    {disciplinas.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Pontos</label>
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    value={questionForm.points}
+                    onChange={e => setQuestionForm({ ...questionForm, points: parseFloat(e.target.value) || 1 })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+
+              {/* Multiple Choice Options */}
+              {questionForm.question_type === 'multiple_choice' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Alternativas (marque a correta)</label>
+                  <div className="space-y-2">
+                    {questionForm.options.map((opt, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newOptions = questionForm.options.map((o, i) => ({
+                              ...o,
+                              isCorrect: i === idx
+                            }));
+                            setQuestionForm({ ...questionForm, options: newOptions });
+                          }}
+                          className={`w-6 h-6 rounded-full border-2 flex items-center justify-center ${
+                            opt.isCorrect ? 'bg-green-500 border-green-500 text-white' : 'border-gray-300'
+                          }`}
+                        >
+                          {opt.isCorrect && <CheckIcon className="w-4 h-4" />}
+                        </button>
+                        <input
+                          type="text"
+                          value={opt.text}
+                          onChange={e => {
+                            const newOptions = [...questionForm.options];
+                            newOptions[idx] = { ...newOptions[idx], text: e.target.value };
+                            setQuestionForm({ ...questionForm, options: newOptions });
+                          }}
+                          placeholder={`Alternativa ${String.fromCharCode(65 + idx)}`}
+                          className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* True/False */}
+              {questionForm.question_type === 'true_false' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Resposta Correta</label>
+                  <div className="flex gap-4">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="correct_answer"
+                        checked={questionForm.correct_answer === 'true'}
+                        onChange={() => setQuestionForm({ ...questionForm, correct_answer: 'true' })}
+                        className="w-4 h-4 text-orange-500"
+                      />
+                      Verdadeiro
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="correct_answer"
+                        checked={questionForm.correct_answer === 'false'}
+                        onChange={() => setQuestionForm({ ...questionForm, correct_answer: 'false' })}
+                        className="w-4 h-4 text-orange-500"
+                      />
+                      Falso
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Explicação (opcional)</label>
+                <textarea
+                  rows={2}
+                  value={questionForm.explanation}
+                  onChange={e => setQuestionForm({ ...questionForm, explanation: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  placeholder="Explicação da resposta correta..."
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 px-6 py-4 border-t bg-gray-50">
+              <button
+                onClick={() => setShowQuestionForm(false)}
+                className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={saveQuestion}
+                className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+              >
+                Salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============= SET MODAL ============= */}
+      {showSetForm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <h3 className="text-lg font-semibold">
+                {editingSet ? 'Editar Conjunto' : 'Novo Conjunto'}
+              </h3>
+              <button onClick={() => setShowSetForm(false)} className="p-2 hover:bg-gray-100 rounded-lg">
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Título *</label>
+                <input
+                  type="text"
+                  value={setForm.title}
+                  onChange={e => setSetForm({ ...setForm, title: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  placeholder="Ex: Exercícios de Revisão - Módulo 1"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Descrição</label>
+                <textarea
+                  rows={2}
+                  value={setForm.description}
+                  onChange={e => setSetForm({ ...setForm, description: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Curso</label>
+                  <select
+                    value={setForm.course_id}
+                    onChange={e => setSetForm({ ...setForm, course_id: e.target.value, disciplina_id: '', turma_id: '' })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="">Todos</option>
+                    {courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
+                  <select
+                    value={setForm.disciplina_id}
+                    onChange={e => setSetForm({ ...setForm, disciplina_id: e.target.value, turma_id: '' })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="">Selecione...</option>
+                    {setFilteredDisciplinas.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Turma (opcional)</label>
+                  <select
+                    value={setForm.turma_id}
+                    onChange={e => setSetForm({ ...setForm, turma_id: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="">Todas</option>
+                    {setFilteredTurmas.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                <h4 className="font-medium text-green-800 flex items-center gap-2 mb-3">
+                  <GiftIcon className="w-5 h-5" />
+                  Configuração do Bônus
+                </h4>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Valor do Bônus (pontos)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={setForm.bonus_value}
+                      onChange={e => setSetForm({ ...setForm, bonus_value: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Aplicar bônus em</label>
+                    <select
+                      value={setForm.bonus_type}
+                      onChange={e => setSetForm({ ...setForm, bonus_type: e.target.value as any })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="add_to_lower">Menor nota (prova ou prática)</option>
+                      <option value="add_to_prova">Nota da Prova</option>
+                      <option value="add_to_pratica">Nota Prática</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">% Mínimo para bônus</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={setForm.min_score_percent}
+                      onChange={e => setSetForm({ ...setForm, min_score_percent: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div className="flex items-center">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={setForm.requires_all_exercises}
+                        onChange={e => setSetForm({ ...setForm, requires_all_exercises: e.target.checked })}
+                        className="w-4 h-4 text-orange-500 rounded"
+                      />
+                      <span className="text-sm text-gray-700">Requer completar todos os exercícios</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Disponível a partir de</label>
+                  <input
+                    type="datetime-local"
+                    value={setForm.available_from}
+                    onChange={e => setSetForm({ ...setForm, available_from: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Disponível até</label>
+                  <input
+                    type="datetime-local"
+                    value={setForm.available_until}
+                    onChange={e => setSetForm({ ...setForm, available_until: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 px-6 py-4 border-t bg-gray-50">
+              <button
+                onClick={() => setShowSetForm(false)}
+                className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={saveSet}
+                className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+              >
+                Salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============= EXERCISE MODAL ============= */}
+      {showExerciseForm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <h3 className="text-lg font-semibold">
+                {editingExercise ? 'Editar Exercício' : 'Novo Exercício'}
+              </h3>
+              <button onClick={() => setShowExerciseForm(false)} className="p-2 hover:bg-gray-100 rounded-lg">
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Título *</label>
+                <input
+                  type="text"
+                  value={exerciseForm.title}
+                  onChange={e => setExerciseForm({ ...exerciseForm, title: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  placeholder="Ex: Exercício de Fixação - Anatomia"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Descrição</label>
+                  <textarea
+                    rows={2}
+                    value={exerciseForm.description}
+                    onChange={e => setExerciseForm({ ...exerciseForm, description: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Instruções para o aluno</label>
+                  <textarea
+                    rows={2}
+                    value={exerciseForm.instructions}
+                    onChange={e => setExerciseForm({ ...exerciseForm, instructions: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Conjunto (opcional)</label>
+                  <select
+                    value={exerciseForm.exercise_set_id}
+                    onChange={e => {
+                      const setId = e.target.value;
+                      const selectedSet = sets.find(s => s.id === setId);
+                      setExerciseForm({ 
+                        ...exerciseForm, 
+                        exercise_set_id: setId,
+                        // Herdar disciplina do conjunto se selecionado
+                        disciplina_id: setId ? (selectedSet?.disciplina_id || '') : exerciseForm.disciplina_id,
+                        course_id: setId ? (selectedSet?.course_id || '') : exerciseForm.course_id,
+                        turma_id: setId ? (selectedSet?.turma_id || '') : exerciseForm.turma_id
+                      });
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="">Avulso (sem conjunto)</option>
+                    {sets.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
+                  </select>
+                </div>
+                {exerciseForm.exercise_set_id ? (
+                  <div className="flex items-center">
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-2 text-blue-700 text-sm">
+                      <span className="font-medium">Herda do conjunto:</span> Disciplina, Curso e Turma são definidos pelo conjunto selecionado.
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Curso</label>
+                    <select
+                      value={exerciseForm.course_id}
+                      onChange={e => setExerciseForm({ ...exerciseForm, course_id: e.target.value, disciplina_id: '', turma_id: '' })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="">Todos</option>
+                      {courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* Campos de Disciplina e Turma - apenas para exercícios avulsos */}
+              {!exerciseForm.exercise_set_id && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina *</label>
+                    <select
+                      value={exerciseForm.disciplina_id}
+                      onChange={e => setExerciseForm({ ...exerciseForm, disciplina_id: e.target.value, turma_id: '' })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="">Selecione...</option>
+                      {exerciseFilteredDisciplinas.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Turma (opcional)</label>
+                    <select
+                      value={exerciseForm.turma_id}
+                      onChange={e => setExerciseForm({ ...exerciseForm, turma_id: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="">Todas</option>
+                      {exerciseFilteredTurmas.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Bônus para exercício avulso */}
+              {!exerciseForm.exercise_set_id && (
+                <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                  <h4 className="font-medium text-green-800 flex items-center gap-2 mb-3">
+                    <GiftIcon className="w-5 h-5" />
+                    Bônus do Exercício Avulso
+                  </h4>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Valor do Bônus</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        value={exerciseForm.standalone_bonus_value}
+                        onChange={e => setExerciseForm({ ...exerciseForm, standalone_bonus_value: parseFloat(e.target.value) || 0 })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Aplicar em</label>
+                      <select
+                        value={exerciseForm.standalone_bonus_type}
+                        onChange={e => setExerciseForm({ ...exerciseForm, standalone_bonus_type: e.target.value as any })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                      >
+                        <option value="add_to_lower">Menor nota</option>
+                        <option value="add_to_prova">Nota da Prova</option>
+                        <option value="add_to_pratica">Nota Prática</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-5 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Tempo (min)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={exerciseForm.time_limit_minutes}
+                    onChange={e => setExerciseForm({ ...exerciseForm, time_limit_minutes: parseInt(e.target.value) || 0 })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    placeholder="0 = sem limite"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Máx. tentativas</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={exerciseForm.max_attempts}
+                    onChange={e => setExerciseForm({ ...exerciseForm, max_attempts: parseInt(e.target.value) || 1 })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Questões/tent.</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={exerciseForm.questions_per_attempt}
+                    onChange={e => setExerciseForm({ ...exerciseForm, questions_per_attempt: parseInt(e.target.value) || 0 })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    placeholder="0 = todas"
+                    title="Número de questões por tentativa. 0 = usar todas as questões selecionadas"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Disponível de</label>
+                  <input
+                    type="datetime-local"
+                    value={exerciseForm.available_from}
+                    onChange={e => setExerciseForm({ ...exerciseForm, available_from: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Disponível até</label>
+                  <input
+                    type="datetime-local"
+                    value={exerciseForm.available_until}
+                    onChange={e => setExerciseForm({ ...exerciseForm, available_until: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={exerciseForm.shuffle_questions}
+                    onChange={e => setExerciseForm({ ...exerciseForm, shuffle_questions: e.target.checked })}
+                    className="w-4 h-4 text-orange-500 rounded"
+                  />
+                  <span className="text-sm text-gray-700">Embaralhar questões</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={exerciseForm.shuffle_options}
+                    onChange={e => setExerciseForm({ ...exerciseForm, shuffle_options: e.target.checked })}
+                    className="w-4 h-4 text-orange-500 rounded"
+                  />
+                  <span className="text-sm text-gray-700">Embaralhar alternativas</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={exerciseForm.show_correct_answers}
+                    onChange={e => setExerciseForm({ ...exerciseForm, show_correct_answers: e.target.checked })}
+                    className="w-4 h-4 text-orange-500 rounded"
+                  />
+                  <span className="text-sm text-gray-700">Mostrar respostas corretas</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={exerciseForm.show_explanation}
+                    onChange={e => setExerciseForm({ ...exerciseForm, show_explanation: e.target.checked })}
+                    className="w-4 h-4 text-orange-500 rounded"
+                  />
+                  <span className="text-sm text-gray-700">Mostrar explicações</span>
+                </label>
+              </div>
+
+              {/* Question Selection */}
+              <div className="border border-gray-200 rounded-lg">
+                <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
+                  <h4 className="font-medium text-gray-800">
+                    Selecionar Questões ({exerciseForm.selected_questions.length} selecionada(s)
+                    {exerciseForm.questions_per_attempt > 0 && ` - ${exerciseForm.questions_per_attempt} por tentativa`})
+                  </h4>
+                  {(exerciseForm.disciplina_id || exerciseForm.exercise_set_id) && (
+                    <span className="text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded">
+                      Mostrando apenas questões da disciplina selecionada
+                    </span>
+                  )}
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-gray-100">
+                  {exerciseAvailableQuestions.length === 0 ? (
+                    <div className="p-4 text-center text-gray-500">
+                      {questions.length === 0 
+                        ? 'Nenhuma questão cadastrada. Crie questões primeiro.'
+                        : 'Nenhuma questão disponível para a disciplina selecionada.'}
+                    </div>
+                  ) : (
+                    exerciseAvailableQuestions.map(q => (
+                        <label key={q.id} className="flex items-start gap-3 p-3 hover:bg-gray-50 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={exerciseForm.selected_questions.includes(q.id)}
+                            onChange={() => toggleQuestionSelection(q.id)}
+                            className="w-4 h-4 text-orange-500 rounded mt-1"
+                          />
+                          <div className="flex-1">
+                            <p className="text-sm text-gray-800">{q.question_text}</p>
+                            <div className="flex gap-2 mt-1">
+                              <span className={`px-1.5 py-0.5 rounded text-xs ${DIFFICULTY_COLORS[q.difficulty]}`}>
+                                {DIFFICULTY_LABELS[q.difficulty]}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded text-xs bg-gray-100 text-gray-600">
+                                {q.points} pt
+                              </span>
+                            </div>
+                          </div>
+                        </label>
+                      ))
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 px-6 py-4 border-t bg-gray-50">
+              <button
+                onClick={() => setShowExerciseForm(false)}
+                className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={saveExercise}
+                className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+              >
+                Salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

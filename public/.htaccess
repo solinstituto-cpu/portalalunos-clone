@@ -1,0 +1,14 @@
+Options -MultiViews
+RewriteEngine On
+RewriteBase /portalsolalunos/
+
+# Se o arquivo existe, serve ele
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^ - [L]
+
+# Se o diretório existe, serve ele
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Tudo mais vai para index.html (SPA)
+RewriteRule ^ index.html [L]

@@ -1,0 +1,813 @@
+/**
+ * Página de gestão: Financeiro dos alunos (parcelas e baixas).
+ * Disponível apenas na versão Vercel. Design alinhado ao portal financeiro existente.
+ * Atualizado para buscar dados financeiros de cada enrollment (matrícula).
+ */
+import { useState, useEffect, useMemo } from 'react';
+import { isVercelPortal } from '../../lib/vercelFinance';
+import { useTheme } from '../../hooks/useTheme';
+import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
+import {
+  getStudentsWithContract,
+  getParcelasWithStatusByEnrollment,
+  getParcelasWithStatus,
+  darBaixaEnrollment,
+  removerBaixa,
+  buildExportRows,
+  exportToCSV,
+  parseCSVImport,
+  importBaixas,
+  computeParcelasFromEnrollment,
+  type ParcelaItem,
+  type ParcelasSummary,
+} from './financeService';
+import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+
+const statusConfig = {
+  pago: { label: 'Pago', color: 'bg-green-100 text-green-800 border-green-200', icon: '✅' },
+  pendente: { label: 'Pendente', color: 'bg-yellow-100 text-yellow-800 border-yellow-200', icon: '⏳' },
+  em_atraso: { label: 'Em atraso', color: 'bg-red-100 text-red-800 border-red-200', icon: '❌' },
+};
+
+function formatCurrency(value: number): string {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
+}
+function formatDate(s: string): string {
+  if (!s) return '—';
+  return new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
+}
+
+/** Informações calculadas de financeiro por aluno */
+interface StudentFinanceInfo {
+  student: StudentItem;
+  enrollments: (StudentEnrollment & { courseName: string })[];
+  totalParcelas: number;
+  parcelasEmAtraso: number;
+  valorSemDesconto: number;
+  valorComDesconto: number;
+  temDesconto: boolean;
+  inadimplente: boolean;
+}
+
+export default function FinanceiroAlunosPage() {
+  const [students, setStudents] = useState<StudentItem[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [studentsFinanceInfo, setStudentsFinanceInfo] = useState<StudentFinanceInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingFinanceInfo, setLoadingFinanceInfo] = useState(false);
+  const [selectedStudent, setSelectedStudent] = useState<StudentItem | null>(null);
+  const [studentEnrollments, setStudentEnrollments] = useState<StudentEnrollment[]>([]);
+  const [selectedEnrollmentId, setSelectedEnrollmentId] = useState<string | null>(null);
+  const [summary, setSummary] = useState<ParcelasSummary | null>(null);
+  const [baixaModal, setBaixaModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [cancelarModal, setCancelarModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [valorPago, setValorPago] = useState('');
+  const [dataPagamento, setDataPagamento] = useState(new Date().toISOString().slice(0, 10));
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importResult, setImportResult] = useState<{ ok: number; errors: string[] } | null>(null);
+  const [reportAtraso, setReportAtraso] = useState<StudentItem[]>([]);
+  
+  // Filtros
+  const [filterName, setFilterName] = useState('');
+  const [filterCourse, setFilterCourse] = useState('');
+  const [filterInadimplente, setFilterInadimplente] = useState(false);
+
+  // Filtrar enrollments com dados financeiros
+  const enrollmentsWithFinance = studentEnrollments.filter(e => 
+    (e.num_parcelas != null && e.num_parcelas > 0) &&
+    e.data_vencimento &&
+    ((e.valor_com_desconto != null && e.valor_com_desconto > 0) || (e.valor_sem_desconto != null && e.valor_sem_desconto > 0))
+  );
+  const selectedEnrollment = enrollmentsWithFinance.find(e => e.id === selectedEnrollmentId) || enrollmentsWithFinance[0];
+  const selectedCourse = selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id) : null;
+
+  const isVercel = isVercelPortal();
+  const { isDark, toggleTheme } = useTheme();
+  
+  // Filtrar lista de alunos
+  const filteredStudentsInfo = useMemo(() => {
+    return studentsFinanceInfo.filter(info => {
+      // Filtro por nome
+      if (filterName && !info.student.name.toLowerCase().includes(filterName.toLowerCase())) {
+        return false;
+      }
+      // Filtro por curso
+      if (filterCourse && !info.enrollments.some(e => e.course_id === filterCourse)) {
+        return false;
+      }
+      // Filtro por inadimplência
+      if (filterInadimplente && !info.inadimplente) {
+        return false;
+      }
+      return true;
+    });
+  }, [studentsFinanceInfo, filterName, filterCourse, filterInadimplente]);
+  
+  // Cursos únicos para o filtro (somente dos que têm dados financeiros)
+  const coursesWithFinance = useMemo(() => {
+    const courseIds = new Set<string>();
+    studentsFinanceInfo.forEach(info => {
+      info.enrollments.forEach(e => courseIds.add(e.course_id));
+    });
+    return courses.filter(c => courseIds.has(c.id));
+  }, [studentsFinanceInfo, courses]);
+
+  useEffect(() => {
+    if (!isVercel) return;
+    (async () => {
+      setLoading(true);
+      const [list, courseList] = await Promise.all([getStudents(), getCourses()]);
+      setStudents(list);
+      setCourses(courseList);
+      setLoading(false);
+      
+      // Carregar informações financeiras de todos os alunos
+      setLoadingFinanceInfo(true);
+      const infoList: StudentFinanceInfo[] = [];
+      const hoje = new Date().toISOString().slice(0, 10);
+      
+      for (const student of list) {
+        try {
+          const enrollments = await getEnrollmentsFromTable(student.id);
+          const enrollmentsWithFinanceData = enrollments.filter(e => 
+            (e.num_parcelas != null && e.num_parcelas > 0) &&
+            e.data_vencimento &&
+            ((e.valor_com_desconto != null && e.valor_com_desconto > 0) || (e.valor_sem_desconto != null && e.valor_sem_desconto > 0))
+          );
+          
+          if (enrollmentsWithFinanceData.length === 0) continue;
+          
+          // Buscar pagamentos do aluno
+          const payments = await getFinancePaymentsForStudent(student.id);
+          const paidParcelas = new Set(payments.map(p => `${p.enrollment_id || ''}_${p.parcela_numero}`));
+          
+          let totalParcelas = 0;
+          let parcelasEmAtraso = 0;
+          let valorSemDesconto = 0;
+          let valorComDesconto = 0;
+          
+          const enrichedEnrollments = enrollmentsWithFinanceData.map(e => {
+            const course = courseList.find(c => c.id === e.course_id);
+            const parcelas = computeParcelasFromEnrollment(e);
+            
+            totalParcelas += parcelas.length;
+            valorSemDesconto += (e.valor_sem_desconto ?? 0) * parcelas.length;
+            valorComDesconto += (e.valor_com_desconto ?? e.valor_sem_desconto ?? 0) * parcelas.length;
+            
+            // Contar parcelas em atraso (não pagas e vencidas)
+            parcelas.forEach(p => {
+              const key = `${e.id}_${p.numero}`;
+              if (!paidParcelas.has(key) && p.data_vencimento < hoje) {
+                parcelasEmAtraso++;
+              }
+            });
+            
+            return {
+              ...e,
+              courseName: course?.name ?? 'Curso desconhecido',
+            };
+          });
+          
+          const temDesconto = valorSemDesconto > valorComDesconto;
+          
+          infoList.push({
+            student,
+            enrollments: enrichedEnrollments,
+            totalParcelas,
+            parcelasEmAtraso,
+            valorSemDesconto,
+            valorComDesconto,
+            temDesconto,
+            inadimplente: parcelasEmAtraso > 0,
+          });
+        } catch (err) {
+          console.error('Erro ao carregar dados financeiros do aluno', student.id, err);
+        }
+      }
+      
+      setStudentsFinanceInfo(infoList);
+      setLoadingFinanceInfo(false);
+    })();
+  }, [isVercel]);
+
+  // Carregar enrollments quando selecionar um student
+  useEffect(() => {
+    if (!isVercel || !selectedStudent?.id) {
+      setStudentEnrollments([]);
+      setSelectedEnrollmentId(null);
+      setSummary(null);
+      return;
+    }
+    let cancelled = false;
+    getEnrollmentsFromTable(selectedStudent.id).then((enrollments) => {
+      if (cancelled) return;
+      setStudentEnrollments(enrollments);
+      // Selecionar primeiro enrollment com dados financeiros
+      const withFinance = enrollments.filter(e => 
+        (e.num_parcelas != null && e.num_parcelas > 0) &&
+        e.data_vencimento &&
+        ((e.valor_com_desconto != null && e.valor_com_desconto > 0) || (e.valor_sem_desconto != null && e.valor_sem_desconto > 0))
+      );
+      if (withFinance.length > 0) {
+        setSelectedEnrollmentId(withFinance[0].id);
+      } else {
+        setSelectedEnrollmentId(null);
+        setSummary(null);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [isVercel, selectedStudent?.id]);
+
+  // Carregar parcelas quando enrollment selecionado mudar
+  useEffect(() => {
+    if (!selectedEnrollment || !selectedStudent) {
+      setSummary(null);
+      return;
+    }
+    let cancelled = false;
+    getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id).then(({ summary: s }) => {
+      if (!cancelled) setSummary(s);
+    });
+    return () => { cancelled = true; };
+  }, [selectedEnrollment?.id, selectedStudent?.id]);
+
+  const handleChangeEnrollment = (enrollmentId: string) => {
+    setSelectedEnrollmentId(enrollmentId);
+  };
+
+  const handleDarBaixa = async () => {
+    if (!selectedStudent || !baixaModal || !selectedEnrollment) return;
+    const valor = parseFloat(valorPago.replace(',', '.'));
+    if (Number.isNaN(valor) || valor <= 0) {
+      alert('Informe um valor válido.');
+      return;
+    }
+    const ok = await darBaixaEnrollment(
+      selectedEnrollment.id,
+      selectedStudent.id,
+      baixaModal.parcela.numero,
+      valor,
+      dataPagamento,
+      baixaModal.parcela.valor_parcela
+    );
+    if (ok) {
+      setBaixaModal(null);
+      setValorPago('');
+      const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
+      setSummary(s);
+    } else alert('Erro ao lançar baixa.');
+  };
+
+  const handleRemoverBaixa = async () => {
+    if (!selectedStudent || !cancelarModal) return;
+    const ok = await removerBaixa(selectedStudent.id, cancelarModal.parcela.numero);
+    if (ok) {
+      setCancelarModal(null);
+      if (selectedEnrollment) {
+        const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
+        setSummary(s);
+      }
+    } else alert('Erro ao cancelar pagamento.');
+  };
+
+  const handleExport = async () => {
+    const rows = await buildExportRows(students);
+    exportToCSV(rows);
+  };
+
+  const handleExportAtraso = async () => {
+    const list = reportAtraso.length > 0 ? reportAtraso : students;
+    const rows = await buildExportRows(list);
+    const filtered = rows.filter((r) => r.status === 'Em atraso');
+    exportToCSV(filtered, 'financeiro-parcelas-em-atraso.csv');
+  };
+
+  const handleImport = async () => {
+    if (!importFile) {
+      alert('Selecione um arquivo CSV.');
+      return;
+    }
+    const text = await importFile.text();
+    const rows = parseCSVImport(text);
+    if (rows.length === 0) {
+      alert('Nenhuma linha válida no CSV.');
+      return;
+    }
+    const result = await importBaixas(rows);
+    setImportResult(result);
+    if (result.ok > 0) {
+      setStudents(await getStudents());
+      if (selectedStudent && selectedEnrollment) {
+        const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
+        setSummary(s);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isVercel || students.length === 0) return;
+    (async () => {
+      const withAtraso: StudentItem[] = [];
+      for (const s of students) {
+        const { summary: sum } = await getParcelasWithStatus(s.id);
+        const temAtraso = sum.parcelas.some((p) => p.status === 'em_atraso');
+        if (temAtraso) withAtraso.push(s);
+      }
+      setReportAtraso(withAtraso);
+    })();
+  }, [isVercel, students]);
+
+  // Redirecionar automaticamente para ClipEscola se não estiver no Vercel
+  useEffect(() => {
+    if (!isVercel) {
+      const timer = setTimeout(() => {
+        window.location.href = 'https://www.clipescola.com.br/acesso/login.xhtml';
+      }, 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [isVercel]);
+
+  if (!isVercel) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4">
+        <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-8 max-w-md text-center">
+          <div className="mb-4">
+            <div className="animate-spin inline-block w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full"></div>
+          </div>
+          <h1 className="text-xl font-bold text-gray-800 mb-2">Redirecionando para o ClipEscola...</h1>
+          <p className="text-gray-600 text-sm mb-4">
+            Você será redirecionado automaticamente para o portal de pagamentos.
+          </p>
+          <a 
+            href="https://www.clipescola.com.br/acesso/login.xhtml" 
+            className="text-blue-600 font-medium hover:underline"
+          >
+            Clique aqui se não for redirecionado
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`min-h-screen transition-colors duration-300 ${isDark ? 'dark bg-gray-900' : 'bg-gradient-to-br from-green-50 via-white to-blue-50'}`}>
+      <div className={`shadow-xl ${isDark ? 'bg-gray-800' : 'bg-gradient-to-r from-green-500 to-blue-600'} text-white`}>
+        <div className="max-w-7xl mx-auto px-4 py-6 flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold mb-1">Financeiro dos alunos</h1>
+            <p className={`text-sm ${isDark ? 'text-gray-300' : 'text-green-100'}`}>Parcelas e baixas (lançamento manual). Dados do contrato na matrícula.</p>
+          </div>
+          <button
+            onClick={toggleTheme}
+            className={`p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : 'border-white/30 hover:bg-white/10 text-white'}`}
+            title={isDark ? 'Modo claro' : 'Modo escuro'}
+          >
+            {isDark ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}
+          </button>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto px-4 py-8">
+        {/* Relatórios e ações */}
+        <div className={`rounded-xl shadow-lg p-6 mb-8 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
+          <h2 className={`text-xl font-bold mb-4 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Relatórios e exportação</h2>
+          <div className="flex flex-wrap gap-4">
+            <button
+              type="button"
+              onClick={handleExport}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700"
+            >
+              Exportar CSV (todos)
+            </button>
+            <button
+              type="button"
+              onClick={handleExportAtraso}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-600 text-white font-medium hover:bg-amber-700"
+            >
+              Exportar parcelas em atraso
+            </button>
+            {reportAtraso.length > 0 && (
+              <span className={`text-sm self-center ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                {reportAtraso.length} aluno(s) com parcela(s) em atraso
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Importar baixas */}
+        <div className={`rounded-xl shadow-lg p-6 mb-8 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
+          <h2 className={`text-xl font-bold mb-4 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Importar baixas (CSV)</h2>
+          <p className={`text-sm mb-3 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
+            Colunas esperadas: nome aluno; cpf; total parcelas; parcela paga; valor parcela; valor pago; data pagamento (dd/mm/aaaa)
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="file"
+              accept=".csv,.txt"
+              onChange={(e) => {
+                setImportFile(e.target.files?.[0] ?? null);
+                setImportResult(null);
+              }}
+              className={`text-sm ${isDark ? 'text-gray-300' : ''}`}
+            />
+            <button
+              type="button"
+              onClick={handleImport}
+              disabled={!importFile}
+              className="px-4 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50"
+            >
+              Importar
+            </button>
+          </div>
+          {importResult && (
+            <div className="mt-3 text-sm">
+              <span className="text-green-500 font-medium">{importResult.ok} baixa(s) lançada(s).</span>
+              {importResult.errors.length > 0 && (
+                <ul className="mt-1 text-red-500 list-disc list-inside">
+                  {importResult.errors.slice(0, 5).map((e, i) => (
+                    <li key={i}>{e}</li>
+                  ))}
+                  {importResult.errors.length > 5 && <li>… e mais {importResult.errors.length - 5} erro(s)</li>}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Lista de alunos */}
+        <div className={`rounded-xl shadow-lg p-6 mb-8 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+            <h2 className={`text-xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Alunos com contrato</h2>
+            {/* Resumo de inadimplência */}
+            {studentsFinanceInfo.length > 0 && (
+              <div className="flex items-center gap-4 text-sm">
+                <span className={isDark ? 'text-gray-400' : 'text-gray-600'}>
+                  Total: <span className="font-semibold">{studentsFinanceInfo.length}</span> alunos
+                </span>
+                {studentsFinanceInfo.filter(i => i.inadimplente).length > 0 && (
+                  <span className="text-red-600 font-semibold bg-red-50 px-3 py-1 rounded-full border border-red-200">
+                    {studentsFinanceInfo.filter(i => i.inadimplente).length} inadimplente(s)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          
+          {/* Filtros */}
+          <div className={`grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 p-4 rounded-lg border ${isDark ? 'bg-gray-700/50 border-gray-600' : 'bg-gray-50 border-gray-200'}`}>
+            <div>
+              <label className={`block text-sm font-medium mb-1 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Buscar aluno</label>
+              <input
+                type="text"
+                value={filterName}
+                onChange={(e) => setFilterName(e.target.value)}
+                placeholder="Digite o nome..."
+                className={`w-full rounded-lg border px-3 py-2 text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100 placeholder-gray-400' : 'border-gray-300'}`}
+              />
+            </div>
+            <div>
+              <label className={`block text-sm font-medium mb-1 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Filtrar por curso</label>
+              <select
+                value={filterCourse}
+                onChange={(e) => setFilterCourse(e.target.value)}
+                className={`w-full rounded-lg border px-3 py-2 text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+              >
+                <option value="">Todos os cursos</option>
+                {coursesWithFinance.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={filterInadimplente}
+                  onChange={(e) => setFilterInadimplente(e.target.checked)}
+                  className="w-4 h-4 text-red-600 border-gray-300 rounded focus:ring-red-500"
+                />
+                <span className="text-sm font-medium text-gray-700">Somente inadimplentes</span>
+              </label>
+            </div>
+            <div className="flex items-end">
+              {(filterName || filterCourse || filterInadimplente) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterName('');
+                    setFilterCourse('');
+                    setFilterInadimplente(false);
+                  }}
+                  className={`text-sm hover:underline ${isDark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-600 hover:text-gray-800'}`}
+                >
+                  Limpar filtros
+                </button>
+              )}
+            </div>
+          </div>
+          
+          {loading || loadingFinanceInfo ? (
+            <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>Carregando dados financeiros…</p>
+          ) : filteredStudentsInfo.length === 0 ? (
+            <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>
+              {studentsFinanceInfo.length === 0 
+                ? 'Nenhum aluno com dados de contrato (parcelas/vencimento/valor).'
+                : 'Nenhum aluno encontrado com os filtros aplicados.'}
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredStudentsInfo.map((info) => (
+                <div
+                  key={info.student.id}
+                  className={`rounded-xl border-2 p-4 transition-all hover:shadow-lg cursor-pointer ${
+                    info.inadimplente 
+                      ? (isDark ? 'border-red-700 bg-red-900/30' : 'border-red-300 bg-red-50/50') 
+                      : (isDark ? 'border-gray-600 bg-gray-700 hover:border-green-600' : 'border-gray-200 bg-white hover:border-green-300')
+                  }`}
+                  onClick={() => setSelectedStudent(info.student)}
+                >
+                  {/* Header com nome e status */}
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="flex-1 min-w-0">
+                      <h3 className={`font-bold truncate ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{info.student.name}</h3>
+                      <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                        {info.student.cpf 
+                          ? info.student.cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')
+                          : 'CPF não informado'}
+                      </p>
+                    </div>
+                    {info.inadimplente && (
+                      <span className="flex-shrink-0 px-2 py-1 text-xs font-bold text-red-700 bg-red-100 border border-red-200 rounded-full">
+                        INADIMPLENTE
+                      </span>
+                    )}
+                  </div>
+                  
+                  {/* Cursos matriculados */}
+                  <div className="mb-3">
+                    <p className={`text-xs mb-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso(s):</p>
+                    <div className="flex flex-wrap gap-1">
+                      {info.enrollments.map((e) => (
+                        <span key={e.id} className="px-2 py-0.5 text-xs font-medium text-blue-700 bg-blue-100 rounded-full border border-blue-200">
+                          {e.courseName}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  
+                  {/* Valores */}
+                  <div className="grid grid-cols-2 gap-2 mb-3 text-sm">
+                    {info.temDesconto ? (
+                      <>
+                        <div>
+                          <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Sem desconto:</p>
+                          <p className={`font-medium line-through ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>{formatCurrency(info.valorSemDesconto)}</p>
+                        </div>
+                        <div>
+                          <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Com desconto:</p>
+                          <p className="font-bold text-green-500">{formatCurrency(info.valorComDesconto)}</p>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="col-span-2">
+                        <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Valor total:</p>
+                        <p className="font-bold text-blue-500">{formatCurrency(info.valorComDesconto)}</p>
+                      </div>
+                    )}
+                  </div>
+                  
+                  {/* Parcelas */}
+                  <div className={`flex items-center justify-between pt-3 border-t ${isDark ? 'border-gray-600' : 'border-gray-200'}`}>
+                    <div className="text-sm">
+                      <span className={isDark ? 'text-gray-400' : 'text-gray-600'}>{info.totalParcelas} parcela(s)</span>
+                    </div>
+                    {info.parcelasEmAtraso > 0 ? (
+                      <span className="flex items-center gap-1 px-2 py-1 text-xs font-bold text-red-700 bg-red-100 rounded-full border border-red-200">
+                        <span className="text-red-500">⚠</span> {info.parcelasEmAtraso} em atraso
+                      </span>
+                    ) : (
+                      <span className="px-2 py-1 text-xs font-medium text-green-700 bg-green-100 rounded-full border border-green-200">
+                        Em dia
+                      </span>
+                    )}
+                  </div>
+                  
+                  {/* Botão ver parcelas */}
+                  <button
+                    type="button"
+                    className={`w-full mt-3 py-2 text-sm font-medium rounded-lg transition-colors ${isDark ? 'text-green-400 border border-green-700 hover:bg-green-900/50' : 'text-green-600 border border-green-300 hover:bg-green-50'}`}
+                  >
+                    Ver parcelas →
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Detalhe do aluno: parcelas e dar baixa */}
+        {selectedStudent && summary && selectedEnrollment && (
+          <div className={`rounded-xl shadow-lg p-6 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+              <div>
+                <h2 className={`text-xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Parcelas — {selectedStudent.name}</h2>
+                {enrollmentsWithFinance.length > 1 && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <label className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>Matrícula (curso):</label>
+                    <select
+                      value={selectedEnrollmentId ?? ''}
+                      onChange={(e) => handleChangeEnrollment(e.target.value)}
+                      className={`rounded-lg border px-3 py-1.5 text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+                    >
+                      {enrollmentsWithFinance.map((e) => {
+                        const course = courses.find(c => c.id === e.course_id);
+                        return (
+                          <option key={e.id} value={e.id}>{course?.name ?? 'Curso'}</option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+                {enrollmentsWithFinance.length === 1 && selectedCourse && (
+                  <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso: {selectedCourse.name}</p>
+                )}
+                <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                  {summary.tem_desconto ? (
+                    <>
+                      Valor cheio: <span className="line-through text-gray-400">{formatCurrency(summary.total_valor_cheio)}</span>{' '}
+                      · Com desconto: <span className="text-green-600 font-medium">{formatCurrency(summary.total_valor_curso)}</span>{' '}
+                      · Pago: {formatCurrency(summary.total_pago)}{' '}
+                      · Pendente: {formatCurrency(summary.total_pendente)}
+                    </>
+                  ) : (
+                    <>
+                      Total do curso: {formatCurrency(summary.total_valor_curso)} · Pago: {formatCurrency(summary.total_pago)} · Pendente: {formatCurrency(summary.total_pendente)}
+                    </>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedStudent(null)}
+                className="text-gray-600 hover:text-gray-800"
+              >
+                Fechar
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
+              {summary.tem_desconto && (
+                <div className="rounded-xl border-2 border-purple-200 p-4 bg-purple-50/50">
+                  <p className="text-sm text-gray-500 mb-1">Valor cheio (sem desc.)</p>
+                  <p className="text-xl font-bold text-purple-600 line-through">{formatCurrency(summary.total_valor_cheio)}</p>
+                  <p className="text-xs text-gray-400 mt-1">{summary.total_parcelas}x {formatCurrency(summary.valor_parcela_cheio)}</p>
+                </div>
+              )}
+              <div className="rounded-xl border-2 border-blue-200 p-4 bg-blue-50/50">
+                <p className="text-sm text-gray-500 mb-1">{summary.tem_desconto ? 'Valor com desconto' : 'Total do curso'}</p>
+                <p className="text-xl font-bold text-blue-600">{formatCurrency(summary.total_valor_curso)}</p>
+                <p className="text-xs text-gray-400 mt-1">{summary.total_parcelas}x {formatCurrency(summary.valor_parcela_desconto)}</p>
+              </div>
+              <div className="rounded-xl border-2 border-green-200 p-4 bg-green-50/50">
+                <p className="text-sm text-gray-500 mb-1">Total pago</p>
+                <p className="text-2xl font-bold text-green-600">{formatCurrency(summary.total_pago)}</p>
+              </div>
+              <div className="rounded-xl border-2 border-yellow-200 p-4 bg-yellow-50/50">
+                <p className="text-sm text-gray-500 mb-1">Pendente</p>
+                <p className="text-2xl font-bold text-yellow-600">{formatCurrency(summary.total_pendente)}</p>
+              </div>
+              <div className="rounded-xl border-2 border-gray-200 p-4 bg-gray-50/50">
+                <p className="text-sm text-gray-500 mb-1">Próximo vencimento</p>
+                <p className="text-xl font-bold text-gray-700">{formatDate(summary.proximo_vencimento ?? '')}</p>
+              </div>
+            </div>
+            <div className="space-y-3">
+              {summary.parcelas.map((p) => (
+                <div
+                  key={p.numero}
+                  className="border border-gray-200 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="font-bold text-gray-800">Parcela {p.numero}</span>
+                    <span className={`px-3 py-1 rounded-full text-sm font-semibold border ${statusConfig[p.status].color}`}>
+                      {statusConfig[p.status].icon} {statusConfig[p.status].label}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-sm text-gray-600">
+                    <span>Venc.: {formatDate(p.data_vencimento)}</span>
+                    {summary.tem_desconto ? (
+                      <span>
+                        Valor: <span className="line-through text-gray-400">{formatCurrency(summary.valor_parcela_cheio)}</span>{' '}
+                        <span className="text-green-600 font-medium">{formatCurrency(p.valor_parcela)}</span>
+                      </span>
+                    ) : (
+                      <span>Valor: {formatCurrency(p.valor_parcela)}</span>
+                    )}
+                    {p.data_pagamento && <span>Pago em: {formatDate(p.data_pagamento)} ({formatCurrency(p.valor_pago ?? 0)})</span>}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {p.status === 'pago' && (
+                      <button
+                        type="button"
+                        onClick={() => setCancelarModal({ parcela: p })}
+                        className="px-4 py-2 rounded-lg bg-red-100 text-red-700 font-medium hover:bg-red-200 text-sm border border-red-200"
+                      >
+                        Cancelar pagamento
+                      </button>
+                    )}
+                    {(p.status === 'pendente' || p.status === 'em_atraso') && (
+                      <button
+                        type="button"
+                        onClick={() => setBaixaModal({ parcela: p })}
+                        className="px-4 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700 text-sm"
+                      >
+                        Dar baixa
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {/* Modal cancelar pagamento */}
+        {cancelarModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Cancelar pagamento — Parcela {cancelarModal.parcela.numero}</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Tem certeza que deseja cancelar o pagamento desta parcela?<br />
+                <span className="font-medium">Valor pago: {formatCurrency(cancelarModal.parcela.valor_pago ?? 0)}</span><br />
+                <span className="font-medium">Data: {formatDate(cancelarModal.parcela.data_pagamento ?? '')}</span>
+              </p>
+              <p className="text-sm text-amber-600 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+                ⚠️ A parcela voltará ao status pendente/em atraso.
+              </p>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setCancelarModal(null)}
+                  className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium hover:bg-gray-50"
+                >
+                  Não, manter
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRemoverBaixa}
+                  className="flex-1 py-2 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700"
+                >
+                  Sim, cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Modal dar baixa */}
+        {baixaModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Dar baixa — Parcela {baixaModal.parcela.numero}</h3>
+              <p className="text-sm text-gray-600 mb-2">Vencimento: {formatDate(baixaModal.parcela.data_vencimento)} · Valor: {formatCurrency(baixaModal.parcela.valor_parcela)}</p>
+              <div className="space-y-3 mb-4">
+                <label className="block text-sm font-medium text-gray-700">
+                  Valor pago (R$)
+                  <input
+                    type="text"
+                    value={valorPago}
+                    onChange={(e) => setValorPago(e.target.value)}
+                    placeholder="0,00"
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-gray-700">
+                  Data do pagamento
+                  <input
+                    type="date"
+                    value={dataPagamento}
+                    onChange={(e) => setDataPagamento(e.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                </label>
+              </div>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setBaixaModal(null)}
+                  className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium hover:bg-gray-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDarBaixa}
+                  className="flex-1 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700"
+                >
+                  Lançar baixa
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

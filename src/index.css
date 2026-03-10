@@ -1,0 +1,460 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+
+  color-scheme: light dark;
+  color: rgba(255, 255, 255, 0.87);
+  background-color: #242424;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  font-weight: 500;
+  color: #646cff;
+  text-decoration: inherit;
+}
+a:hover {
+  color: #535bf2;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  width: 100%;
+}
+
+h1 {
+  font-size: 3.2em;
+  line-height: 1.1;
+}
+
+button {
+  border-radius: 8px;
+  border: 1px solid transparent;
+  padding: 0.6em 1.2em;
+  font-size: 1em;
+  font-weight: 500;
+  font-family: inherit;
+  background-color: #1a1a1a;
+  cursor: pointer;
+  transition: border-color 0.25s;
+}
+button:hover {
+  border-color: #646cff;
+}
+button:focus,
+button:focus-visible {
+  outline: 4px auto -webkit-focus-ring-color;
+}
+
+/* Garante que html e body ocupem 100% da altura da viewport */
+html, body, #root {
+  height: 100%;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color: #213547;
+    background-color: #ffffff;
+  }
+  a:hover {
+    color: #747bff;
+  }
+  button {
+    background-color: #f9f9f9;
+  }
+}
+
+/* =============================================
+   Ajustes automáticos para modo escuro (dark mode)
+   Quando a classe .dark está no <html>
+   
+   IMPORTANTE: Templates de documentos para impressão
+   NÃO devem usar modo escuro - ficam em modo claro
+   ============================================= */
+
+/* EXCLUSÃO: Templates de documentos - forçar modo claro */
+.dark [id*="-template"],
+.dark [id*="-template"] *,
+.dark .print-light-mode,
+.dark .print-light-mode * {
+  /* Reset - não aplicar inversões de cores */
+}
+
+/* Templates de documentos mantêm cores originais */
+#carteirinha-template,
+#carteirinha-template *,
+#contrato-template,
+#contrato-template *,
+#boletim-template,
+#boletim-template *,
+#declaracao-template,
+#declaracao-template *,
+#historico-template,
+#historico-template *,
+#atestado-template,
+#atestado-template *,
+#ficha-matricula-template,
+#ficha-matricula-template *,
+#termo-quitacao-template,
+#termo-quitacao-template *,
+#autorizacao-imagem-template,
+#autorizacao-imagem-template *,
+.print-light-mode,
+.print-light-mode * {
+  color: revert !important;
+  background-color: revert !important;
+  border-color: revert !important;
+}
+
+/* Inverter cores de texto cinza escuras para claras */
+.dark .text-gray-500:not([id*="-template"] *):not(.print-light-mode *) { color: #9ca3af !important; } /* gray-400 */
+.dark .text-gray-600:not([id*="-template"] *):not(.print-light-mode *) { color: #d1d5db !important; } /* gray-300 */
+.dark .text-gray-700:not([id*="-template"] *):not(.print-light-mode *) { color: #e5e7eb !important; } /* gray-200 */
+.dark .text-gray-800:not([id*="-template"] *):not(.print-light-mode *) { color: #f3f4f6 !important; } /* gray-100 */
+.dark .text-gray-900:not([id*="-template"] *):not(.print-light-mode *) { color: #f9fafb !important; } /* gray-50 */
+
+/* Manter cores claras no modo escuro */
+.dark .text-white { color: #ffffff !important; }
+
+/* Ajustar backgrounds de cards/containers */
+.dark .bg-white:not([id*="-template"]):not([id*="-template"] *):not(.print-light-mode):not(.print-light-mode *) { background-color: #1e293b !important; } /* slate-800 */
+.dark .bg-gray-50:not([id*="-template"]):not([id*="-template"] *):not(.print-light-mode):not(.print-light-mode *) { background-color: #1e293b !important; }
+.dark .bg-gray-100:not([id*="-template"]):not([id*="-template"] *):not(.print-light-mode):not(.print-light-mode *) { background-color: #334155 !important; } /* slate-700 */
+
+/* Ajustar bordas */
+.dark .border-gray-200:not([id*="-template"]):not([id*="-template"] *):not(.print-light-mode):not(.print-light-mode *) { border-color: #475569 !important; } /* slate-600 */
+.dark .border-gray-300:not([id*="-template"]):not([id*="-template"] *):not(.print-light-mode):not(.print-light-mode *) { border-color: #475569 !important; }
+
+/* Ajustar inputs e selects */
+.dark input, .dark select, .dark textarea {
+  background-color: #1e293b !important;
+  color: #f1f5f9 !important;
+  border-color: #475569 !important;
+}
+.dark input::placeholder, .dark textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+/* Ajustar tabelas */
+.dark table { color: #e2e8f0 !important; }
+.dark th { color: #f1f5f9 !important; background-color: #334155 !important; }
+.dark td { border-color: #475569 !important; }
+.dark tbody tr:hover { background-color: #334155 !important; }
+
+/* Ajustar badges coloridos para melhor contraste */
+.dark .bg-blue-100 { background-color: #1e40af !important; }
+.dark .text-blue-800 { color: #93c5fd !important; }
+.dark .bg-green-100 { background-color: #166534 !important; }
+.dark .text-green-800 { color: #86efac !important; }
+.dark .bg-red-100 { background-color: #991b1b !important; }
+.dark .text-red-800 { color: #fca5a5 !important; }
+.dark .bg-yellow-100 { background-color: #854d0e !important; }
+.dark .text-yellow-800 { color: #fde047 !important; }
+.dark .bg-orange-100 { background-color: #9a3412 !important; }
+.dark .text-orange-800 { color: #fdba74 !important; }
+.dark .bg-purple-100 { background-color: #6b21a8 !important; }
+.dark .text-purple-800 { color: #d8b4fe !important; }
+
+/* Ajustar divisores */
+.dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #475569 !important;
+}
+
+/* Ajustar shadows para modo escuro */
+.dark .shadow, .dark .shadow-md, .dark .shadow-lg {
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -2px rgba(0, 0, 0, 0.2) !important;
+}
+
+/* Ajustar tons de laranja para cards */
+.dark .bg-orange-50 { background-color: #431407 !important; } /* orange-950 */
+.dark .bg-orange-100 { background-color: #7c2d12 !important; } /* orange-800 */
+.dark .border-orange-100 { border-color: #9a3412 !important; }
+.dark .border-orange-200 { border-color: #c2410c !important; }
+.dark .hover\:bg-orange-100:hover { background-color: #7c2d12 !important; }
+
+/* Ajustar texto laranja para contraste */
+.dark .text-orange-600 { color: #fdba74 !important; } /* orange-300 */
+.dark .text-orange-700 { color: #fed7aa !important; } /* orange-200 */
+
+/* Ajustar tons de âmbar */
+.dark .bg-amber-50 { background-color: #451a03 !important; }
+.dark .bg-amber-100 { background-color: #78350f !important; }
+
+/* Textos cinza extras que faltavam */
+.dark .text-gray-400 { color: #d1d5db !important; }
+
+/* Links */
+.dark a { color: #60a5fa !important; }
+.dark a:hover { color: #93c5fd !important; }
+
+/* =============================================
+   BOTÕES - Garantir texto visível em todos os botões
+   ============================================= */
+
+/* Botões com classe específica de cor - garantir texto branco */
+.dark button.bg-blue-600, .dark button.bg-blue-500,
+.dark .bg-blue-600 button, .dark .bg-blue-500 button {
+  color: #ffffff !important;
+}
+.dark button.bg-red-600, .dark button.bg-red-500,
+.dark .bg-red-600 button, .dark .bg-red-500 button {
+  color: #ffffff !important;
+}
+.dark button.bg-green-600, .dark button.bg-green-500,
+.dark .bg-green-600 button, .dark .bg-green-500 button {
+  color: #ffffff !important;
+}
+.dark button.bg-orange-600, .dark button.bg-orange-500,
+.dark .bg-orange-600 button, .dark .bg-orange-500 button {
+  color: #ffffff !important;
+}
+
+/* Texto preto - converter para branco no dark mode */
+.dark .text-black { color: #f9fafb !important; }
+
+/* Mais tons de texto que precisam ser claros */
+.dark .text-slate-600 { color: #cbd5e1 !important; }
+.dark .text-slate-700 { color: #e2e8f0 !important; }
+.dark .text-slate-800 { color: #f1f5f9 !important; }
+.dark .text-slate-900 { color: #f8fafc !important; }
+
+/* Texto em cores específicas - ajustar para contraste */
+.dark .text-red-600 { color: #fca5a5 !important; }
+.dark .text-red-700 { color: #fecaca !important; }
+.dark .text-green-600 { color: #86efac !important; }
+.dark .text-green-700 { color: #bbf7d0 !important; }
+.dark .text-blue-600 { color: #93c5fd !important; }
+.dark .text-blue-700 { color: #bfdbfe !important; }
+.dark .text-yellow-600 { color: #fde047 !important; }
+.dark .text-yellow-700 { color: #fef08a !important; }
+.dark .text-purple-600 { color: #c4b5fd !important; }
+.dark .text-purple-700 { color: #ddd6fe !important; }
+.dark .text-orange-500 { color: #fdba74 !important; }
+
+/* Backgrounds slate */
+.dark .bg-slate-50 { background-color: #1e293b !important; }
+.dark .bg-slate-100 { background-color: #334155 !important; }
+
+/* Backgrounds cinza mais claros */
+.dark .bg-gray-200 { background-color: #475569 !important; }
+.dark .bg-gray-300 { background-color: #64748b !important; }
+
+/* Bordas extras */
+.dark .border-gray-100 { border-color: #475569 !important; }
+.dark .border-gray-400 { border-color: #64748b !important; }
+.dark .border-slate-200 { border-color: #475569 !important; }
+.dark .border-slate-300 { border-color: #64748b !important; }
+
+/* Hover states para backgrounds */
+.dark .hover\:bg-gray-50:hover { background-color: #334155 !important; }
+.dark .hover\:bg-gray-100:hover { background-color: #475569 !important; }
+.dark .hover\:bg-gray-200:hover { background-color: #64748b !important; }
+.dark .hover\:bg-slate-50:hover { background-color: #334155 !important; }
+.dark .hover\:bg-slate-100:hover { background-color: #475569 !important; }
+
+/* Botões genéricos - garantir visibilidade */
+.dark button:not([class*="bg-"]) {
+  background-color: #334155 !important;
+  color: #f1f5f9 !important;
+  border-color: #475569 !important;
+}
+
+/* Botões dentro de formulários/modais */
+.dark .modal button, .dark form button {
+  color: #f1f5f9 !important;
+}
+
+/* Labels de formulário */
+.dark label { color: #e2e8f0 !important; }
+
+/* Spans e divs com texto escuro implícito */
+.dark p { color: #e2e8f0; }
+
+/* Ring focus */
+.dark .ring-gray-300 { --tw-ring-color: #475569 !important; }
+.dark .focus\:ring-gray-300:focus { --tw-ring-color: #475569 !important; }
+
+/* Placeholder text */
+.dark ::placeholder { color: #94a3b8 !important; }
+
+/* Disabled states */
+.dark .disabled\:bg-gray-100:disabled { background-color: #334155 !important; }
+.dark .disabled\:text-gray-400:disabled { color: #94a3b8 !important; }
+
+/* Cards com hover */
+.dark .hover\:bg-white:hover { background-color: #1e293b !important; }
+
+/* Fundo amarelo/cream que aparece em alguns cards */
+.dark .bg-yellow-50 { background-color: #422006 !important; }
+.dark .bg-cream-50, .dark .bg-beige-50 { background-color: #1e293b !important; }
+
+/* Border colors extras */
+.dark .border-yellow-200 { border-color: #a16207 !important; }
+.dark .border-yellow-300 { border-color: #ca8a04 !important; }
+
+/* Texto dentro de cards/containers escuros */
+.dark [class*="bg-white"] span,
+.dark [class*="bg-white"] div,
+.dark [class*="bg-gray-50"] span,
+.dark [class*="bg-gray-50"] div {
+  color: inherit;
+}
+
+/* Focus visible */
+.dark .focus\:border-gray-500:focus { border-color: #64748b !important; }
+
+/* =============================================
+   FREQUÊNCIA E CARDS DE EVENTOS - Cores específicas
+   ============================================= */
+
+/* Background green-50 - converter para verde escuro com bom contraste */
+.dark .bg-green-50 { background-color: #14532d !important; }
+.dark .bg-green-50 * { color: #bbf7d0 !important; }
+.dark .bg-green-50 .text-gray-900 { color: #dcfce7 !important; }
+.dark .bg-green-50 .text-gray-500 { color: #86efac !important; }
+.dark .border-green-200 { border-color: #22c55e !important; }
+.dark .hover\:bg-green-100:hover { background-color: #166534 !important; }
+
+/* Background gray-50 para cards de eventos */
+.dark .bg-gray-50 .text-gray-900 { color: #f1f5f9 !important; }
+.dark .bg-gray-50 .text-gray-500 { color: #cbd5e1 !important; }
+
+/* Gradientes laranja/âmbar - header de seções */
+.dark .from-orange-50 { --tw-gradient-from: #431407 !important; }
+.dark .to-amber-50 { --tw-gradient-to: #451a03 !important; }
+.dark .bg-gradient-to-r.from-orange-50.to-amber-50 {
+  background: linear-gradient(to right, #431407, #451a03) !important;
+}
+.dark .from-orange-50.to-amber-50 .text-orange-800 { color: #fdba74 !important; }
+.dark .from-orange-50.to-amber-50 .text-orange-600 { color: #fed7aa !important; }
+
+/* Cards de frequência - fundo e texto */
+.dark .bg-orange-100 { background-color: #7c2d12 !important; }
+.dark .text-orange-800 { color: #fed7aa !important; }
+
+/* Blue-50 para info boxes */
+.dark .bg-blue-50 { background-color: #1e3a5f !important; }
+.dark .bg-blue-50 * { color: #bfdbfe !important; }
+.dark .border-blue-200 { border-color: #3b82f6 !important; }
+
+/* Divide colors */
+.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #334155 !important;
+}
+
+/* Badges de status */
+.dark .bg-orange-100.text-orange-600 { 
+  background-color: #7c2d12 !important; 
+  color: #fed7aa !important; 
+}
+
+/* Cards clicáveis */
+.dark .cursor-pointer.bg-gray-50:hover { background-color: #334155 !important; }
+.dark .cursor-pointer.bg-green-50:hover { background-color: #166534 !important; }
+
+/* Texto dentro de qualquer fundo claro convertido */
+.dark [class*="bg-"][class*="-50"] .font-medium,
+.dark [class*="bg-"][class*="-50"] .font-semibold,
+.dark [class*="bg-"][class*="-50"] .font-bold {
+  color: #f1f5f9 !important;
+}
+
+.dark [class*="bg-"][class*="-50"] .text-sm {
+  color: #cbd5e1 !important;
+}
+
+/* =============================================
+   LISTAS DE ALUNOS/ITENS - Textos visíveis
+   ============================================= */
+
+/* Cards/botões de lista dentro de containers brancos */
+.dark .bg-white button .text-gray-800,
+.dark .bg-white button .text-gray-900,
+.dark .bg-white .text-gray-800,
+.dark .bg-white .text-gray-900 {
+  color: #f1f5f9 !important;
+}
+
+.dark .bg-white button .text-gray-500,
+.dark .bg-white button .text-gray-600,
+.dark .bg-white .text-gray-500,
+.dark .bg-white .text-gray-600 {
+  color: #94a3b8 !important;
+}
+
+/* Botões de lista com borda */
+.dark button.border-gray-200,
+.dark button.border-gray-300 {
+  background-color: #1e293b !important;
+}
+
+.dark button.border-gray-200 .font-medium,
+.dark button.border-gray-300 .font-medium {
+  color: #f1f5f9 !important;
+}
+
+.dark button.border-gray-200 .text-xs,
+.dark button.border-gray-300 .text-xs {
+  color: #94a3b8 !important;
+}
+
+.dark button.border-gray-200 .text-orange-600,
+.dark button.border-gray-300 .text-orange-600 {
+  color: #fdba74 !important;
+}
+
+/* Background gray-200 para avatares */
+.dark .bg-gray-200 {
+  background-color: #475569 !important;
+}
+
+/* Hover em cards de lista */
+.dark .hover\:bg-gray-50:hover .text-gray-800,
+.dark .hover\:bg-gray-50:hover .text-gray-900 {
+  color: #f1f5f9 !important;
+}
+
+/* Cards selecionados com orange-50 */
+.dark .bg-orange-50 {
+  background-color: #431407 !important;
+}
+.dark .bg-orange-50 .text-gray-800,
+.dark .bg-orange-50 .text-gray-900 {
+  color: #fed7aa !important;
+}
+.dark .bg-orange-50 .text-gray-500 {
+  color: #fdba74 !important;
+}
+.dark .bg-orange-50 .text-orange-600 {
+  color: #fb923c !important;
+}
+
+/* Truncate text - garantir visibilidade */
+.dark .truncate.text-gray-800,
+.dark p.text-gray-800.truncate {
+  color: #f1f5f9 !important;
+}
+
+/* Page break para PDFs */
+.page-break {
+  page-break-before: always;
+  break-before: page;
+}
+
+@media print {
+  .page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+}

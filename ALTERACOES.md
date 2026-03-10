@@ -1,0 +1,62 @@
+# Registro de alterações – Portal Sol Alunos
+
+Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao final de cada tarefa.
+
+---
+
+## 2025-02-11 (e sessões anteriores)
+
+### Caixa / Secretaria
+- **Indicadores do caixa:** Saldo passou a incluir o saldo inicial da sessão aberta (`saldo inicial + entradas - saidas`). Label do card: "Saldo (inicial + entradas - saidas)" quando o caixa está aberto.
+- **Categorias no Novo Lançamento:** Corrigido carregamento das categorias no modal "Novo Lançamento" — o campo `type` das categorias passou a ser mantido no estado para o filtro por tipo (entrada/saida/ambos) funcionar.
+- **Bordas e estilo da seção "Seus outros cursos e turmas":** Ajustes de destaque, animação de hover removida (apenas seleção), borda e cor alinhadas às seções "Próximas Aulas" e "Suas Disciplinas". Borda unificada com valor fixo `#FEE7B6` nas três seções.
+
+### Portal do Aluno – Dashboard inicial e menu
+- **Minhas Parcelas:** Inclusão do card/link "Minhas Parcelas" no dashboard inicial (`/dashboard`) e no menu lateral do aluno; item também adicionado na tela inicial em `StudentHome` (Acesso Rápido).
+
+### Agenda – Link Gravação da Aula
+- **Campo "Link Gravação da Aula":** Adicionado para eventos online/hibridos.
+  - **Banco:** Script SQL `supabase-events-recording-link.sql` — coluna `recording_link TEXT` na tabela `events`.
+  - **Backend/tipo:** `EventItem` com `recording_link`; `getEvents`, `eventToDbRow` e `upsertEvent` no `supabaseService` tratando o campo.
+  - **Gestão (Staff):** Modal criar/editar evento com campo "Link Gravação da Aula" (quando tipo Online/Hibrido); lista e calendário exibem link de gravação quando existir.
+  - **Portal do Aluno:** Modal de detalhes do evento e lista da agenda exibem "Link Gravação da Aula" / "Acessar Gravação" quando `recording_link` estiver preenchido.
+
+### Outros
+- **Arquivo de alterações:** Criado este arquivo (`ALTERACOES.md`) para registro continuo das mudanças. Deve ser atualizado ao final de cada tarefa e citado no resumo.
+
+### Materiais do aluno – filtro por matricula (verificação)
+- **Verificado:** A regra "aluno vê apenas materiais das disciplinas em que está matriculado" já está implementada em `StudentMaterials.tsx`.
+  - Função `getAllowedDisciplinaAndCourseIds`: usa primeiro as disciplinas marcadas na matricula (`enrollment.disciplina_ids`); se vazias, usa as disciplinas da turma.
+  - Os materiais exibidos são filtrados por `allowedDisciplinaIds` e `allowedCourseIds` em `buildProgress`.
+  - Para o aluno ver só Reiki (ex.), a matricula em `student_enrollments` deve ter `disciplina_ids` com o ID da disciplina Reiki; o cadastro de matriculas deve salvar esse campo ao marcar as disciplinas.
+
+### Documentos – Certificado de Conclusão (frente e verso)
+- **Ação 1:** Tipo `CertificadoConclusaoData` em `features/documentos/types.ts` com campos para frente (nome, curso, periodo, horas, escola, assinaturas) e verso (programa do curso com tabela de conteudos/carga horaria, bloco de registro).
+- **Ação 2:** Template `CertificadoConclusaoTemplate.tsx` exportado em `templates/index.ts` — frente: borda dupla (dourada/verde), cabeçalho institucional, titulo "Certificado", texto de certificação, local/data, três assinaturas (Docente, Coordenador, Diretor); verso: "Programa do Curso" com tabela "Conteudos Ministrados" / "Carga Horaria", total de horas, bloco "Registrado sob o n" com data e assinaturas Secretaria/Coordenador.
+- **Ação 3:** "Certificado de Conclusão" incluido em `DocumentType`, `DocumentData`, `DOCUMENT_TYPE_LABELS`, `DOCUMENT_TYPE_ICONS`; em `DocumentosPage`: `DOCUMENT_ICONS` e `DOCUMENT_COLORS` com entrada `certificado_conclusao` (icone AcademicCapIcon, cor amber/yellow).
+- **Ação 4:** Integração na pagina de Documentos — `certificado_conclusao` adicionado ao array `availableDocTypes` para aparecer na lista de tipos geraveis por aluno; preview e geração de PDF já utilizam `CertificadoConclusaoTemplate` e `buildCertificadoConclusaoData`.
+- **Ação 5:** `buildCertificadoConclusaoData` no `documentService` implementado (dados do aluno, curso, turma, disciplinas do curso para carga horaria e programa, escola, datas e assinaturas).
+- **Orientação horizontal (paisagem):** Certificado de Conclusão passou a ser gerado em **horizontal** (A4 paisagem). Template com dimensões 297x210 mm (frente e verso); exportação para PDF em `DocumentosPage.tsx` usa `orientation: 'landscape'` quando o tipo é `certificado_conclusao`.
+- **Cabeçalho do Certificado:** Passou a usar exclusivamente os dados de **Configurações da Escola** (`school_settings`): logo (`logo_url`), nome da instituição (`name`) e subtitulo opcional (`login_subtitle`). Removidos textos fixos incorretos: "Serviço Publico Federal", "Ações de Extensão", "INSTITUTO FEDERAL" e "Alagoas".
+- **Nome da escola em documentos:** Removido o fallback "Instituto Sol" em todo o `documentService.ts`: quando não houver nome em Configurações da Escola, o campo `school_name` fica em branco (`''`) em todos os documentos gerados.
+- **Correção de corte lateral no Certificado:** No `DocumentosPage.tsx`, a geração PDF do `certificado_conclusao` passou a usar `margin: 0` (sem margem extra do html2pdf), evitando corte nas laterais.
+- **Reescrita completa do template `CertificadoConclusaoTemplate.tsx`:** Template recriado do zero para eliminar o espaço vazio excessivo entre o texto e as assinaturas. Frente e verso agora usam `justify-between` no container flex, distribuindo os blocos (cabeçalho, titulo, texto, data, assinaturas / titulo, tabela, registro) uniformemente na altura da folha A4 paisagem (297x210 mm). Bordas decorativas (dourada + verde) com `inset` em mm. Padding interno em mm para consistência com impressão.
+
+### Modulo Secretaria – Caixa
+- **Saldo inicial automatico:** Ao abrir o caixa, o sistema usa automaticamente o `closing_balance` da ultima sessão fechada como saldo inicial (cumulativo). Removido o campo manual de saldo inicial. Implementado `getLastClosedSessionBalance()` em `secretariaSupabase.ts` e integrado em `CashboxPage.tsx` (modal exibe o saldo anterior, botão confirma sem input).
+- **Transferencia para Cofre:** O calculo de saldo no backend (`transferCaixaToCofre`) ja soma `openingBalance + entradas - saidas` das movimentações da sessão. Vendas de produtos e consultas pagas ja criam movimentações reais em `secretaria_cash_movements` com `session_id` preenchido automaticamente via `addCashMovement()` → `getOpenSession()`.
+- **Vendas de produtos no Caixa:** `VendasPage.tsx` chama `cashService.addMovement()` ao confirmar venda, criando entrada com categoria "Venda de produtos". O `addCashMovement` no backend auto-preenche o `session_id` da sessão aberta. Movimentações aparecem na lista e somam nas entradas/saldo.
+- **Consultas pagas no Caixa:** `createAppointment` e `updateAppointmentPaymentStatus` em `secretariaSupabase.ts` criam entrada em `secretaria_cash_movements` com categoria "Consultas" quando o pagamento é marcado como "pago". O `session_id` é preenchido automaticamente.
+
+- **Historico de vendas não recarregava:** `VendasPage.tsx` agora recarrega os dados (`loadData`) ao alternar entre a tela de vendas e o historico, garantindo que vendas recentes apareçam imediatamente no historico.
+- **Estoque não atualizava na venda:** `createProductSale` em `secretariaSupabase.ts` agora chama `updateProductStock(productId, -quantidade)` para cada item vendido, decrementando o estoque automaticamente.
+
+- **Correção filtro de datas (fuso horario):** Corrigido bug em que vendas e movimentações do dia selecionado so apareciam ao escolher o dia seguinte. Causa: `new Date("YYYY-MM-DD")` cria data em UTC, que no fuso BR ficava um dia atras. Corrigido em `VendasPage.tsx` (parsing local com split), `CashboxPage.tsx` (endDate com `T23:59:59`) e `MovimentacoesFechamentosPage.tsx` (parsing com `T00:00:00` / `T23:59:59`).
+
+### Modulo Secretaria – Agenda de Pacientes
+- **Recorrencia para pacotes multi-sessão:** Ao agendar um pacote com mais de 1 sessão, é possivel ativar "Recorrencia" e escolher frequencia (semanal, quinzenal, mensal). O sistema agenda automaticamente as sessões futuras, verificando conflito de sala em cada data. Sessões com conflito são reportadas ao usuario. Implementado em `AppointmentsPage.tsx` com estados `recurrenceEnabled` e `recurrenceFrequency`.
+- **Capacidade de sala:** `checkRoomConflict` em `secretariaSupabase.ts` agora verifica quantos agendamentos sobrepostos existem e compara com `room.capacity`. Permite multiplos agendamentos simultaneos ate o limite da capacidade. Capacidade exibida no seletor de sala. Tabela `secretaria_rooms` ja possui coluna `capacity`.
+
+---
+
+*Formato: data (opcional) → modulo/area → descrição objetiva da alteração.*

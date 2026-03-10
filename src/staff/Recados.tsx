@@ -1,0 +1,508 @@
+import { useState, useEffect, useRef } from 'react';
+import { getCurrentUser } from '../lib/storage';
+import {
+  getAllRecados,
+  createRecado,
+  deleteRecado,
+  getRecadoAttachmentUrl,
+  getTargetTypeLabel,
+  type SchoolRecado,
+  type RecadoAudience,
+  type RecadoTargetType,
+} from '../features/recados/recadosService';
+import RecadoTargetSelector from '../features/recados/RecadoTargetSelector';
+import RecadoReadStatusModal from '../features/recados/RecadoReadStatusModal';
+import { MegaphoneIcon, TrashIcon, UserGroupIcon, AcademicCapIcon, PaperClipIcon, CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon, EyeIcon } from '@heroicons/react/24/outline';
+
+const AUDIENCE_LABEL: Record<RecadoAudience, string> = {
+  teacher: 'Professores',
+  student: 'Alunos',
+};
+
+export default function Recados() {
+  const [recados, setRecados] = useState<SchoolRecado[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [audience, setAudience] = useState<RecadoAudience>('teacher');
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [validUntil, setValidUntil] = useState('');
+  /** Valor exibido no campo "Válido até" (pt-BR dd/mm/aaaa). */
+  const [validUntilInput, setValidUntilInput] = useState('');
+  const [showValidUntilCalendar, setShowValidUntilCalendar] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState(() => new Date());
+  const validUntilCalendarRef = useRef<HTMLDivElement>(null);
+
+  const [attachmentUrl, setAttachmentUrl] = useState('');
+  const [attachmentName, setAttachmentName] = useState('');
+  /** Anexo enviado por upload (data URL). Quando preenchido, tem prioridade sobre URL. */
+  const [uploadedFile, setUploadedFile] = useState<{ dataUrl: string; name: string; size: number } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [openingAttachment, setOpeningAttachment] = useState<string | null>(null);
+
+  // Novo seletor de destinatários avançado
+  const [targetConfig, setTargetConfig] = useState<{ targetType: RecadoTargetType; targetIds: string[] }>({
+    targetType: 'all_teachers',
+    targetIds: []
+  });
+  
+  // Modal de status de leitura
+  const [readStatusModal, setReadStatusModal] = useState<{ recadoId: string; title: string } | null>(null);
+
+  const MAX_ATTACHMENT_MB = 30;
+  const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
+
+  useEffect(() => {
+    loadRecados();
+  }, []);
+
+  useEffect(() => {
+    if (!showValidUntilCalendar) return;
+    function handleClickOutside(event: MouseEvent) {
+      if (validUntilCalendarRef.current && !validUntilCalendarRef.current.contains(event.target as Node)) {
+        setShowValidUntilCalendar(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showValidUntilCalendar]);
+
+  async function loadRecados() {
+    setLoading(true);
+    const list = await getAllRecados();
+    setRecados(list);
+    setLoading(false);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!title.trim() || !body.trim()) {
+      alert('Preencha título e mensagem.');
+      return;
+    }
+    // Validar se tipo que precisa de seleção tem itens selecionados
+    const needsSelection = ['turma', 'curso', 'disciplina', 'user', 'teacher_disciplina', 'teacher_curso'].includes(targetConfig.targetType);
+    if (needsSelection && targetConfig.targetIds.length === 0) {
+      alert('Selecione pelo menos um destinatário.');
+      return;
+    }
+    setSending(true);
+    try {
+      const user = getCurrentUser();
+      const finalUrl = uploadedFile ? uploadedFile.dataUrl : (attachmentUrl.trim() || null);
+      const finalName = uploadedFile ? uploadedFile.name : (attachmentName.trim() || null);
+      // Determinar audience baseado no targetType
+      const isTeacherTarget = ['all_teachers', 'teacher_disciplina', 'teacher_curso'].includes(targetConfig.targetType);
+      const created = await createRecado({
+        audience: isTeacherTarget ? 'teacher' : 'student',
+        title: title.trim(),
+        body: body.trim(),
+        created_by: user?.id || null,
+        valid_until: validUntil.trim() || null,
+        attachment_url: finalUrl,
+        attachment_name: finalName,
+        target_type: targetConfig.targetType,
+        target_ids: targetConfig.targetIds,
+      });
+      if (created) {
+        setTitle('');
+        setBody('');
+        setValidUntil('');
+        setValidUntilInput('');
+        setAttachmentUrl('');
+        setAttachmentName('');
+        setUploadedFile(null);
+        setTargetConfig({ targetType: 'all_teachers', targetIds: [] });
+        setRecados((prev) => [created, ...prev]);
+        alert('Recado enviado com sucesso.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao enviar recado. Verifique o console (F12) e a tabela school_recados no Supabase.';
+      console.error('Erro ao enviar recado:', err);
+      alert(msg);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm('Excluir este recado?')) return;
+    const ok = await deleteRecado(id);
+    if (ok) setRecados((prev) => prev.filter((r) => r.id !== id));
+  }
+
+  async function handleOpenAttachment(recadoId: string) {
+    setOpeningAttachment(recadoId);
+    try {
+      const url = await getRecadoAttachmentUrl(recadoId);
+      if (url) window.open(url, '_blank');
+    } finally {
+      setOpeningAttachment(null);
+    }
+  }
+
+  function formatDate(iso: string) {
+    return new Date(iso).toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  /** Converte YYYY-MM-DD para DD/MM/YYYY (exibição pt-BR). */
+  function toPtBrDate(iso: string): string {
+    if (!iso || iso.length < 10) return '';
+    const [y, m, d] = iso.slice(0, 10).split('-');
+    return `${d}/${m}/${y}`;
+  }
+
+  /** Parse DD/MM/YYYY ou D/M/YYYY para YYYY-MM-DD. Retorna '' se inválido. */
+  function parsePtBrDate(input: string): string {
+    const t = input.trim();
+    if (!t) return '';
+    const parts = t.split('/');
+    if (parts.length !== 3) return '';
+    const d = parts[0].padStart(2, '0');
+    const m = parts[1].padStart(2, '0');
+    const y = parts[2];
+    if (y.length !== 4) return '';
+    const year = parseInt(y, 10);
+    const month = parseInt(m, 10);
+    const day = parseInt(d, 10);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+    const date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+    return `${y}-${m}-${d}`;
+  }
+
+  function formatFileSize(bytes: number) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      alert(`Arquivo muito grande. Máximo ${MAX_ATTACHMENT_MB} MB.`);
+      e.target.value = '';
+      return;
+    }
+    setUploading(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      setUploadedFile({ dataUrl: reader.result as string, name: file.name, size: file.size });
+      setUploading(false);
+    };
+    reader.onerror = () => {
+      alert('Erro ao ler o arquivo.');
+      setUploading(false);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  return (
+    <div className="p-6 max-w-4xl mx-auto">
+      <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+        <MegaphoneIcon className="w-8 h-8 text-orange-500" />
+        Recados
+      </h1>
+      <p className="text-gray-600 mt-1">
+        Envie mensagens para professores ou alunos. Eles verão os recados no portal (menu Recados).
+      </p>
+
+      <form onSubmit={handleSubmit} className="mt-8 p-6 bg-white rounded-xl shadow border border-orange-100">
+        <h2 className="text-lg font-semibold text-gray-800 mb-4">Novo recado</h2>
+        <div className="space-y-4">
+          {/* Seletor de destinatários avançado */}
+          <RecadoTargetSelector 
+            value={targetConfig}
+            onChange={setTargetConfig}
+          />
+          
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Título</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Ex: Reunião pedagógica"
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+              maxLength={500}
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Mensagem</label>
+            <textarea
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder="Digite o recado..."
+              rows={4}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+            />
+          </div>
+          <div className="relative" ref={validUntilCalendarRef}>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Válido até (opcional)</label>
+            <div className="flex gap-1">
+              <input
+                type="text"
+                value={validUntilInput}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setValidUntilInput(raw);
+                  const iso = parsePtBrDate(raw);
+                  setValidUntil(iso);
+                  if (iso) setValidUntilInput(toPtBrDate(iso));
+                }}
+                onFocus={() => {
+                  setShowValidUntilCalendar(true);
+                  if (validUntil) setCalendarMonth(new Date(validUntil.slice(0, 10)));
+                }}
+                placeholder="dd/mm/aaaa"
+                maxLength={10}
+                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setShowValidUntilCalendar((v) => !v);
+                  if (!showValidUntilCalendar && validUntil) setCalendarMonth(new Date(validUntil.slice(0, 10)));
+                }}
+                className="px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 text-gray-600 hover:bg-gray-100 focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                title="Abrir calendário"
+              >
+                <CalendarDaysIcon className="w-5 h-5" />
+              </button>
+            </div>
+            {showValidUntilCalendar && (
+              <div className="absolute left-0 top-full z-20 mt-1 p-3 bg-white border border-gray-200 rounded-xl shadow-lg">
+                <div className="flex items-center justify-between mb-2">
+                  <button
+                    type="button"
+                    onClick={() => setCalendarMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1))}
+                    className="p-1 rounded hover:bg-gray-100"
+                  >
+                    <ChevronLeftIcon className="w-5 h-5 text-gray-600" />
+                  </button>
+                  <span className="text-sm font-semibold text-gray-800">
+                    {calendarMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCalendarMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1))}
+                    className="p-1 rounded hover:bg-gray-100"
+                  >
+                    <ChevronRightIcon className="w-5 h-5 text-gray-600" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-7 gap-0.5 text-center text-xs">
+                  {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((w) => (
+                    <div key={w} className="py-1 text-gray-500 font-medium">{w}</div>
+                  ))}
+                  {(() => {
+                    const y = calendarMonth.getFullYear();
+                    const m = calendarMonth.getMonth();
+                    const first = new Date(y, m, 1);
+                    const last = new Date(y, m + 1, 0);
+                    const startPad = first.getDay();
+                    const daysInMonth = last.getDate();
+                    const cells: (number | null)[] = [];
+                    for (let i = 0; i < startPad; i++) cells.push(null);
+                    for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+                    const selectedY = validUntil ? parseInt(validUntil.slice(0, 4), 10) : null;
+                    const selectedM = validUntil ? parseInt(validUntil.slice(5, 7), 10) - 1 : null;
+                    const selectedD = validUntil ? parseInt(validUntil.slice(8, 10), 10) : null;
+                    const today = new Date();
+                    return cells.map((d, i) => {
+                      if (d === null) return <div key={`e-${i}`} />;
+                      const isSelected = selectedY === y && selectedM === m && selectedD === d;
+                      const isToday = today.getFullYear() === y && today.getMonth() === m && today.getDate() === d;
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => {
+                            const iso = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                            setValidUntil(iso);
+                            setValidUntilInput(toPtBrDate(iso));
+                            setShowValidUntilCalendar(false);
+                          }}
+                          className={`w-8 h-8 rounded text-sm ${
+                            isSelected ? 'bg-orange-500 text-white' : isToday ? 'bg-orange-100 text-orange-800' : 'hover:bg-gray-100 text-gray-800'
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValidUntil('');
+                    setValidUntilInput('');
+                    setShowValidUntilCalendar(false);
+                  }}
+                  className="mt-2 w-full py-1.5 text-xs text-gray-500 hover:text-gray-700 border-t border-gray-100"
+                >
+                  Limpar data
+                </button>
+              </div>
+            )}
+            <p className="text-xs text-gray-500 mt-1">Após esta data o recado deixa de aparecer para alunos/professores.</p>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Anexo (opcional)</label>
+            <div className="space-y-3 p-4 bg-gray-50 rounded-lg border border-gray-200">
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">Enviar arquivo</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="cursor-pointer">
+                    <span className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50">
+                      <PaperClipIcon className="w-4 h-4" />
+                      {uploading ? 'Carregando...' : 'Escolher arquivo'}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.png,.jpg,.jpeg,.gif,.webp"
+                      className="sr-only"
+                      onChange={handleFileSelect}
+                      disabled={uploading}
+                    />
+                  </label>
+                  {uploadedFile && (
+                    <span className="inline-flex items-center gap-2 text-sm text-gray-600">
+                      <span title={uploadedFile.name}>{uploadedFile.name.length > 28 ? uploadedFile.name.slice(0, 25) + '…' : uploadedFile.name}</span>
+                      <span className="text-gray-400">({formatFileSize(uploadedFile.size)})</span>
+                      <button
+                        type="button"
+                        onClick={() => setUploadedFile(null)}
+                        className="text-red-600 hover:text-red-800 text-xs font-medium"
+                      >
+                        Remover
+                      </button>
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 mt-1">Máximo {MAX_ATTACHMENT_MB} MB. PDF, Word, Excel, imagens.</p>
+              </div>
+              <div className="border-t border-gray-200 pt-3">
+                <span className="block text-xs font-medium text-gray-600 mb-2">Ou usar link</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="url"
+                    value={attachmentUrl}
+                    onChange={(e) => setAttachmentUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                    disabled={!!uploadedFile}
+                  />
+                  <input
+                    type="text"
+                    value={attachmentName}
+                    onChange={(e) => setAttachmentName(e.target.value)}
+                    placeholder="Nome do anexo (ex: documento.pdf)"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                    disabled={!!uploadedFile}
+                  />
+                </div>
+                {uploadedFile && (
+                  <p className="text-xs text-amber-600 mt-1">O link fica desativado enquanto houver arquivo enviado. Remova o arquivo para usar o link.</p>
+                )}
+              </div>
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={sending}
+            className="px-6 py-2.5 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:opacity-50 font-medium"
+          >
+            {sending ? 'Enviando...' : 'Enviar recado'}
+          </button>
+        </div>
+      </form>
+
+      <div className="mt-8">
+        <h2 className="text-lg font-semibold text-gray-800 mb-4">Recados enviados</h2>
+        {loading ? (
+          <div className="flex justify-center py-8">
+            <div className="animate-spin w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full" />
+          </div>
+        ) : recados.length === 0 ? (
+          <p className="text-gray-500 py-6">Nenhum recado ainda.</p>
+        ) : (
+          <ul className="space-y-4">
+            {recados.map((r) => (
+              <li
+                key={r.id}
+                className="p-4 bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <span className="inline-block px-2 py-0.5 text-xs font-medium rounded bg-orange-100 text-orange-800">
+                      {getTargetTypeLabel(r.target_type)}
+                    </span>
+                    {r.target_ids && r.target_ids.length > 0 && (
+                      <span className="text-xs text-gray-500">
+                        ({r.target_ids.length} {r.target_ids.length === 1 ? 'selecionado' : 'selecionados'})
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-semibold text-gray-800">{r.title}</h3>
+                  <p className="text-gray-600 text-sm mt-1 whitespace-pre-wrap">{r.body}</p>
+                  {r.valid_until && (
+                    <p className="text-amber-600 text-xs mt-1">Válido até: {new Date(r.valid_until).toLocaleDateString('pt-BR')}</p>
+                  )}
+                  {r.attachment_name && (
+                    <p className="text-gray-600 text-sm mt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAttachment(r.id)}
+                        disabled={openingAttachment === r.id}
+                        className="inline-flex items-center gap-1 text-orange-600 hover:underline disabled:opacity-50"
+                      >
+                        <PaperClipIcon className="w-4 h-4" />
+                        {openingAttachment === r.id ? 'Abrindo...' : (r.attachment_name || 'Anexo')}
+                      </button>
+                    </p>
+                  )}
+                  <p className="text-gray-400 text-xs mt-2">{formatDate(r.created_at)}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setReadStatusModal({ recadoId: r.id, title: r.title })}
+                    className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                    title="Ver quem leu"
+                  >
+                    <EyeIcon className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(r.id)}
+                    className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                    title="Excluir"
+                  >
+                    <TrashIcon className="w-5 h-5" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* Modal de status de leitura */}
+      <RecadoReadStatusModal
+        recadoId={readStatusModal?.recadoId || ''}
+        recadoTitle={readStatusModal?.title || ''}
+        isOpen={!!readStatusModal}
+        onClose={() => setReadStatusModal(null)}
+      />    </div>
+  );
+}

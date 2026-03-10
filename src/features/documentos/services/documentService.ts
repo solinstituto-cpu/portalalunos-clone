@@ -1,0 +1,1856 @@
+// =============================================
+// SERVIÇO DE DOCUMENTOS
+// =============================================
+
+import { supabase } from '../../../lib/supabase';
+import { getStudent, getProvaGradeForStudentDisciplina } from '../../../lib/supabaseService';
+import { calculateStudentGrade } from '../../exercicios/services/practicalGradeService';
+import type {
+  DocumentType,
+  SchoolSettings,
+  EventTypeConfig,
+  StudentExtraData,
+  GeneratedDocument,
+  CarteirinhaData,
+  BoletimData,
+  HistoricoData,
+  DeclaracaoData,
+  AtestadoFrequenciaData,
+  ContratoData,
+  ContractTemplate,
+  FichaMatriculaData,
+  TermoQuitacaoData,
+  AutorizacaoImagemData,
+  DeclaracaoConclusaoData,
+  CertificadoConclusaoData,
+  ListaChamadaData,
+  PlanoEstudosData,
+  GradeHorariosData,
+  FichaCadastralData,
+  GradeCursoData,
+  DiarioClasseData,
+} from '../types';
+
+const CONTRACT_TEMPLATES_KEY = 'contract_templates';
+
+// Interfaces auxiliares para Supabase
+interface SupabaseUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  photo_url?: string;
+  course_id?: string;
+  turma_id?: string;
+  created_at: string;
+}
+
+interface SupabaseCourse {
+  id: string;
+  name: string;
+  duration_months?: number;
+}
+
+interface SupabaseTurma {
+  id: string;
+  name: string;
+  shift?: string;
+  disciplina_id?: string;
+  disciplina_ids?: string[];
+}
+
+interface SupabaseDisciplina {
+  id: string;
+  name: string;
+  course_id: string;
+  description?: string;
+  hours?: number;
+  semester?: number;
+}
+
+interface SupabaseGrade {
+  id: string;
+  student_id: string;
+  disciplina_id: string;
+  score?: number;
+}
+
+interface SupabaseAttendance {
+  id: string;
+  user_id: string;
+  disciplina_id?: string;
+  status: string;
+}
+
+interface SupabaseTeacher {
+  id: string;
+  name: string;
+  specialties?: string[];
+}
+
+// =============================================
+// CONFIGURAÇÕES DA ESCOLA
+// =============================================
+
+const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
+  { value: 'presencial', label: 'Presencial', hasLink: false, hasRoom: true },
+  { value: 'online', label: 'Online', hasLink: true, hasRoom: false },
+  { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
+];
+
+function normalizeEventType(t: EventTypeConfig): EventTypeConfig {
+  const hasRoom = t.hasRoom !== undefined ? t.hasRoom : (t.value !== 'online');
+  return { ...t, hasRoom };
+}
+
+function parseEventTypes(raw: unknown): EventTypeConfig[] {
+  if (Array.isArray(raw)) return (raw as EventTypeConfig[]).map(normalizeEventType);
+  if (typeof raw === 'string') {
+    try {
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? (arr as EventTypeConfig[]).map(normalizeEventType) : DEFAULT_EVENT_TYPES;
+    } catch { return DEFAULT_EVENT_TYPES; }
+  }
+  return DEFAULT_EVENT_TYPES;
+}
+
+export async function getSchoolSettings(): Promise<SchoolSettings | null> {
+  const { data, error } = await supabase
+    .from('school_settings')
+    .select('*')
+    .single();
+  
+  if (error) {
+    console.error('Erro ao buscar configurações da escola:', error);
+    return null;
+  }
+  if (!data) return null;
+  const normalized: SchoolSettings = { ...data } as SchoolSettings;
+  normalized.event_types = parseEventTypes(data.event_types);
+  if (normalized.agenda_start_hour == null) normalized.agenda_start_hour = 7;
+  if (normalized.agenda_end_hour == null) normalized.agenda_end_hour = 22;
+  if (normalized.period_label == null) normalized.period_label = 'Semestre';
+  if (normalized.period_count == null) normalized.period_count = 2;
+  if (normalized.contract_templates == null || typeof normalized.contract_templates !== 'object') {
+    normalized.contract_templates = {};
+  }
+  if (normalized.carteirinha_validity_months == null || normalized.carteirinha_validity_months < 1) {
+    normalized.carteirinha_validity_months = 12;
+  }
+  // Critérios de aprovação - defaults caso não configurados
+  if (normalized.min_average_approval == null) normalized.min_average_approval = 7.0;
+  if (normalized.min_frequency_approval == null) normalized.min_frequency_approval = 75;
+  if (normalized.recovery_min_average == null) normalized.recovery_min_average = 4.0;
+  if (normalized.recovery_max_average == null) normalized.recovery_max_average = 6.9;
+  // Turnos e status de turmas
+  if (typeof data.turma_shifts === 'string') {
+    try {
+      normalized.turma_shifts = JSON.parse(data.turma_shifts);
+    } catch {
+      normalized.turma_shifts = undefined;
+    }
+  }
+  if (typeof data.turma_statuses === 'string') {
+    try {
+      normalized.turma_statuses = JSON.parse(data.turma_statuses);
+    } catch {
+      normalized.turma_statuses = undefined;
+    }
+  }
+  return normalized;
+}
+
+export async function updateSchoolSettings(settings: Partial<SchoolSettings>): Promise<boolean> {
+  const { error } = await supabase
+    .from('school_settings')
+    .update(settings)
+    .eq('id', settings.id);
+  
+  if (error) {
+    console.error('Erro ao atualizar configurações:', error);
+    return false;
+  }
+  return true;
+}
+
+// =============================================
+// DADOS EXTRAS DO ALUNO
+// =============================================
+
+export async function getStudentExtraData(userId: string): Promise<StudentExtraData | null> {
+  const { data, error } = await supabase
+    .from('student_extra_data')
+    .select('*')
+    .eq('user_id', userId)
+    .single();
+  
+  if (error && error.code !== 'PGRST116') {
+    console.error('Erro ao buscar dados extras:', error);
+  }
+  return data || null;
+}
+
+export async function upsertStudentExtraData(data: Partial<StudentExtraData> & { user_id: string }): Promise<StudentExtraData | null> {
+  const { data: result, error } = await supabase
+    .from('student_extra_data')
+    .upsert(data, { onConflict: 'user_id' })
+    .select()
+    .single();
+  
+  if (error) {
+    console.error('Erro ao salvar dados extras:', error);
+    return null;
+  }
+  return result;
+}
+
+// =============================================
+// HISTÓRICO DE DOCUMENTOS
+// =============================================
+
+export async function saveGeneratedDocument(doc: Omit<GeneratedDocument, 'id' | 'generated_at'>): Promise<boolean> {
+  const { error } = await supabase
+    .from('generated_documents')
+    .insert(doc);
+  
+  if (error) {
+    console.error('Erro ao salvar documento:', error);
+    return false;
+  }
+  return true;
+}
+
+export async function getGeneratedDocuments(studentId?: string): Promise<GeneratedDocument[]> {
+  let query = supabase
+    .from('generated_documents')
+    .select('*')
+    .order('generated_at', { ascending: false });
+  
+  if (studentId) {
+    query = query.eq('student_id', studentId);
+  }
+  
+  const { data, error } = await query;
+  
+  if (error) {
+    console.error('Erro ao buscar documentos:', error);
+    return [];
+  }
+  return data || [];
+}
+
+// =============================================
+// BUSCAR ALUNOS PARA SELEÇÃO
+// =============================================
+
+export interface EnrollmentOption {
+  course_id: string;
+  course_name: string;
+  turma_id: string;
+  turma_name: string;
+}
+
+export interface StudentForDocument {
+  id: string;
+  name: string;
+  email: string;
+  photo_url?: string;
+  course_id?: string;
+  course_name?: string;
+  turma_id?: string;
+  turma_name?: string;
+  matricula?: string;
+  /** Matrículas do aluno (múltiplos cursos/turmas); usado para escolher qual curso imprimir no documento */
+  enrollments?: EnrollmentOption[];
+}
+
+export async function getStudentsForDocuments(): Promise<StudentForDocument[]> {
+  // Fonte única: tabela students
+  const { data: students, error: studentsError } = await supabase
+    .from('students')
+    .select('*')
+    .order('name');
+  if (studentsError) {
+    console.error('Erro ao buscar alunos (students):', studentsError);
+    return [];
+  }
+  const studentIds = (students || []).map((s: { id: string; user_id?: string }) => s.user_id || s.id);
+  const { data: users } = studentIds.length > 0
+    ? await supabase.from('users').select('id, photo_url').in('id', studentIds)
+    : { data: [] };
+  const userPhoto: Record<string, string> = {};
+  (users || []).forEach((u: { id: string; photo_url?: string }) => { if (u.photo_url) userPhoto[u.id] = u.photo_url; });
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: extraData } = await supabase.from('student_extra_data').select('*');
+  const coursesList = (courses as SupabaseCourse[] | null) || [];
+  const turmasList = (turmas as SupabaseTurma[] | null) || [];
+
+  return (students || []).map((s: SupabaseUser & { course_ids?: string[]; turma_ids?: string[]; user_id?: string }) => {
+    const uid = s.user_id || s.id;
+    const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
+    const tids = Array.isArray(s.turma_ids) ? s.turma_ids : [];
+    const fromArrays: EnrollmentOption[] = cids.slice(0, tids.length).map((course_id, i) => ({
+      course_id,
+      course_name: coursesList.find((c: SupabaseCourse) => c.id === course_id)?.name || '-',
+      turma_id: tids[i] || '',
+      turma_name: turmasList.find((t: SupabaseTurma) => t.id === tids[i])?.name || '-'
+    }));
+    const course = coursesList.find((c: SupabaseCourse) => c.id === s.course_id);
+    const turma = turmasList.find((t: SupabaseTurma) => t.id === s.turma_id);
+    const hasFirst = s.course_id && s.turma_id && fromArrays.some((e) => e.course_id === s.course_id && e.turma_id === s.turma_id);
+    const enrollments: EnrollmentOption[] = hasFirst || !s.course_id
+      ? fromArrays
+      : [{ course_id: s.course_id!, course_name: course?.name || '-', turma_id: s.turma_id!, turma_name: turma?.name || '-' }, ...fromArrays];
+    const extra = (extraData as StudentExtraData[] | null)?.find((e: StudentExtraData) => e.user_id === uid);
+    return {
+      id: uid,
+      name: s.name,
+      email: s.email,
+      photo_url: userPhoto[uid],
+      course_id: s.course_id,
+      course_name: course?.name,
+      turma_id: s.turma_id,
+      turma_name: turma?.name,
+      matricula: extra?.matricula || generateMatricula(uid, (s as { created_at?: string }).created_at || ''),
+      enrollments: enrollments.length > 0 ? enrollments : undefined
+    };
+  });
+}
+
+// Gerar matrícula automática
+function generateMatricula(id: string, createdAt: string): string {
+  const year = new Date(createdAt).getFullYear();
+  const idPart = id.slice(-6).toUpperCase();
+  return `${year}${idPart}`;
+}
+
+// =============================================
+// MONTAR DADOS PARA CADA TIPO DE DOCUMENTO
+// =============================================
+
+export type DocumentContext = { course_id?: string; turma_id?: string } | null;
+
+export async function buildCarteirinhaData(studentId: string, context?: DocumentContext): Promise<CarteirinhaData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const school = await getSchoolSettings();
+  
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+  
+  const now = new Date();
+  const validityMonths = school?.carteirinha_validity_months ?? 12;
+  const validity = new Date(now);
+  validity.setMonth(validity.getMonth() + validityMonths);
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_photo: user.photo_url || undefined,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    school_name: school?.name || '',
+    school_logo: school?.logo_url || undefined,
+    issue_date: now.toLocaleDateString('pt-BR'),
+    validity_date: validity.toLocaleDateString('pt-BR')
+  };
+}
+
+export async function buildBoletimData(studentId: string, period?: string, context?: DocumentContext): Promise<BoletimData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
+  const { data: teachers } = await supabase.from('teachers').select('*');
+  
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+  
+  // Buscar notas do aluno
+  const { data: grades } = await supabase
+    .from('grades')
+    .select('*')
+    .eq('student_id', studentId);
+  
+  // Buscar frequência do aluno - busca por student_id ou user_id para compatibilidade
+  // Também busca na tabela students pelo user_id para obter o student_id correto
+  const { data: studentRecord } = await supabase
+    .from('students')
+    .select('id')
+    .eq('user_id', studentId)
+    .maybeSingle();
+  
+  const studentIdForAttendance = studentRecord?.id || studentId;
+  
+  const { data: attendance } = await supabase
+    .from('attendance')
+    .select('*')
+    .or(`student_id.eq.${studentIdForAttendance},user_id.eq.${studentId}`);
+  
+  const school = await getSchoolSettings();
+  const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
+    (d: SupabaseDisciplina) => d.course_id === courseId
+  ) || [];
+  const disciplinas = await Promise.all(courseDisciplinas.map(async (disc: SupabaseDisciplina) => {
+    const discGrades = (grades as SupabaseGrade[] | null)?.filter((g: SupabaseGrade) => g.disciplina_id === disc.id) || [];
+    const discAttendance = (attendance as SupabaseAttendance[] | null)?.filter((a: SupabaseAttendance) => a.disciplina_id === disc.id) || [];
+    
+    // Usar calculateStudentGrade que já integra prova, prática e bônus de exercícios
+    const gradeSummary = await calculateStudentGrade(studentId, disc.id);
+    
+    // Se tiver resumo de notas (com bônus e tudo), usar. Senão, fallback para notas manuais
+    let average = 0;
+    let notaProva = 0;
+    let notaPratica = 0;
+    let bonus = 0;
+    
+    if (gradeSummary) {
+      average = gradeSummary.media_final;
+      notaProva = gradeSummary.nota_prova;
+      notaPratica = gradeSummary.nota_pratica;
+      bonus = gradeSummary.total_bonus;
+    } else {
+      // Fallback: usar notas manuais caso não tenha prova/exercícios
+      const provaGrade = await getProvaGradeForStudentDisciplina(studentId, disc.id);
+      const manualAverage = discGrades.length > 0
+        ? discGrades.reduce((sum: number, g: SupabaseGrade) => sum + (g.score || 0), 0) / discGrades.length
+        : 0;
+      average = provaGrade ?? manualAverage;
+      notaProva = provaGrade ?? 0;
+    }
+
+    const totalClasses = discAttendance.length;
+    const presentClasses = discAttendance.filter((a: SupabaseAttendance) => a.status === 'presente' || a.status === 'atrasado').length;
+    const frequency = totalClasses > 0 ? (presentClasses / totalClasses) * 100 : 100;
+
+    // Usar critérios configurados na escola
+    const minAvgApproval = school?.min_average_approval ?? 7.0;
+    const minFreqApproval = school?.min_frequency_approval ?? 75;
+    const recoveryMinAvg = school?.recovery_min_average ?? 4.0;
+    const recoveryMaxAvg = school?.recovery_max_average ?? 6.9;
+
+    let status: 'aprovado' | 'reprovado' | 'recuperacao' | 'cursando' = 'cursando';
+    if (average >= minAvgApproval && frequency >= minFreqApproval) status = 'aprovado';
+    else if (average < recoveryMinAvg || frequency < minFreqApproval) status = 'reprovado';
+    else if (average >= recoveryMinAvg && average <= recoveryMaxAvg) status = 'recuperacao';
+
+    const teacher = (teachers as SupabaseTeacher[] | null)?.find((t: SupabaseTeacher) => t.specialties?.includes(disc.id));
+
+    return {
+      id: disc.id,
+      name: disc.name,
+      teacher_name: teacher?.name,
+      n1: discGrades[0]?.score,
+      n2: discGrades[1]?.score,
+      n3: discGrades[2]?.score,
+      n4: discGrades[3]?.score,
+      nota_prova: Math.round(notaProva * 10) / 10,
+      nota_pratica: Math.round(notaPratica * 10) / 10,
+      bonus: Math.round(bonus * 10) / 10,
+      average: Math.round(average * 10) / 10,
+      frequency: Math.round(frequency),
+      workload: disc.hours || 60,
+      status
+    };
+  }));
+
+  // Calcular totais
+  const general_average = disciplinas.length > 0
+    ? disciplinas.reduce((sum: number, d: { average: number }) => sum + d.average, 0) / disciplinas.length
+    : 0;
+  
+  const general_frequency = disciplinas.length > 0
+    ? disciplinas.reduce((sum: number, d: { frequency: number }) => sum + d.frequency, 0) / disciplinas.length
+    : 0;
+  
+  const total_workload = disciplinas.reduce((sum: number, d: { workload: number }) => sum + d.workload, 0);
+
+  const now = new Date();
+  const currentPeriod = period || `${now.getFullYear()}.${now.getMonth() < 6 ? 1 : 2}`;
+  const issueLocation = school?.city && school?.state ? `${school.city} - ${school.state}` : undefined;
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    period: currentPeriod,
+    disciplinas,
+    general_average: Math.round(general_average * 10) / 10,
+    general_frequency: Math.round(general_frequency),
+    total_workload,
+    school_name: school?.name || '',
+    school_logo: school?.logo_url || undefined,
+    school_city: school?.city,
+    school_state: school?.state,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
+    min_average_approval: school?.min_average_approval ?? 7.0,
+    min_frequency_approval: school?.min_frequency_approval ?? 75,
+    recovery_min_average: school?.recovery_min_average ?? 4.0,
+    recovery_max_average: school?.recovery_max_average ?? 6.9,
+    issue_date: now.toLocaleDateString('pt-BR'),
+    issue_location: issueLocation
+  };
+}
+
+export async function buildHistoricoData(studentId: string, context?: DocumentContext): Promise<HistoricoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
+  const courseId = context?.course_id ?? user.course_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  
+  // Buscar notas e frequência
+  const { data: grades } = await supabase.from('grades').select('*').eq('student_id', studentId);
+  // Buscar student_id da tabela students pelo user_id
+  const { data: studentRecordHist } = await supabase
+    .from('students')
+    .select('id')
+    .eq('user_id', studentId)
+    .maybeSingle();
+  
+  const studentIdForAttendanceHist = studentRecordHist?.id || studentId;
+  
+  const { data: attendance } = await supabase
+    .from('attendance')
+    .select('*')
+    .or(`student_id.eq.${studentIdForAttendanceHist},user_id.eq.${studentId}`);
+  
+  const school = await getSchoolSettings();
+  const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
+    (d: SupabaseDisciplina) => d.course_id === courseId
+  ) || [];
+  const disciplinas = await Promise.all(courseDisciplinas.map(async (disc: SupabaseDisciplina) => {
+    const discGrades = (grades as SupabaseGrade[] | null)?.filter((g: SupabaseGrade) => g.disciplina_id === disc.id) || [];
+    const discAttendance = (attendance as SupabaseAttendance[] | null)?.filter((a: SupabaseAttendance) => a.disciplina_id === disc.id) || [];
+    
+    // Usar calculateStudentGrade que já integra prova, prática e bônus de exercícios
+    const gradeSummary = await calculateStudentGrade(studentId, disc.id);
+    
+    // Se tiver resumo de notas (com bônus e tudo), usar. Senão, fallback para notas manuais
+    let grade = 0;
+    let notaProva = 0;
+    let notaPratica = 0;
+    let bonus = 0;
+    
+    if (gradeSummary) {
+      grade = gradeSummary.media_final;
+      notaProva = gradeSummary.nota_prova;
+      notaPratica = gradeSummary.nota_pratica;
+      bonus = gradeSummary.total_bonus;
+    } else {
+      // Fallback: usar notas manuais caso não tenha prova/exercícios
+      const provaGrade = await getProvaGradeForStudentDisciplina(studentId, disc.id);
+      const manualGrade = discGrades.length > 0
+        ? discGrades.reduce((sum: number, g: SupabaseGrade) => sum + (g.score || 0), 0) / discGrades.length
+        : 0;
+      grade = provaGrade ?? manualGrade;
+      notaProva = provaGrade ?? 0;
+    }
+
+    const totalClasses = discAttendance.length;
+    const presentClasses = discAttendance.filter((a: SupabaseAttendance) => a.status === 'presente' || a.status === 'atrasado').length;
+    const frequency = totalClasses > 0 ? (presentClasses / totalClasses) * 100 : 100;
+
+    // Usar critérios configurados na escola
+    const minAvgApproval = school?.min_average_approval ?? 7.0;
+    const minFreqApproval = school?.min_frequency_approval ?? 75;
+    const recoveryMinAvg = school?.recovery_min_average ?? 4.0;
+
+    let status: 'aprovado' | 'reprovado' | 'cursando' = 'cursando';
+    if (grade >= minAvgApproval && frequency >= minFreqApproval) status = 'aprovado';
+    else if (grade < recoveryMinAvg || frequency < minFreqApproval) status = 'reprovado';
+
+    const now = new Date();
+
+    return {
+      name: disc.name,
+      workload: disc.hours || 60,
+      grade: Math.round(grade * 10) / 10,
+      nota_prova: Math.round(notaProva * 10) / 10,
+      nota_pratica: Math.round(notaPratica * 10) / 10,
+      bonus: Math.round(bonus * 10) / 10,
+      frequency: Math.round(frequency),
+      status,
+      period: `${now.getFullYear()}.${disc.semester || 1}`
+    };
+  }));
+
+  const total_workload = disciplinas.reduce((sum: number, d: { workload: number }) => sum + d.workload, 0);
+  const average_grade = disciplinas.length > 0
+    ? disciplinas.reduce((sum: number, d: { grade: number }) => sum + d.grade, 0) / disciplinas.length
+    : 0;
+  
+  const issueLocation = school?.city && school?.state ? `${school.city} - ${school.state}` : undefined;
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    student_birth_date: extraData?.birth_date || user.birth_date,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    course_duration: course?.duration_months ? `${course.duration_months} meses` : undefined,
+    disciplinas,
+    total_workload,
+    average_grade: Math.round(average_grade * 10) / 10,
+    school_name: school?.name || '',
+    school_address: school?.address ? `${school.address}, ${school.city} - ${school.state}` : undefined,
+    school_cnpj: school?.cnpj,
+    school_logo: school?.logo_url,
+    director_name: school?.director_name,
+    director_signature_url: school?.director_signature_url,
+    min_average_approval: school?.min_average_approval ?? 7.0,
+    min_frequency_approval: school?.min_frequency_approval ?? 75,
+    recovery_min_average: school?.recovery_min_average ?? 4.0,
+    recovery_max_average: school?.recovery_max_average ?? 6.9,
+    issue_date: new Date().toLocaleDateString('pt-BR'),
+    issue_location: issueLocation
+  };
+}
+
+export async function buildDeclaracaoData(studentId: string, context?: DocumentContext): Promise<DeclaracaoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  
+  // Buscar curso e turma
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+  const school = await getSchoolSettings();
+  const now = new Date();
+  const issueLocation = school?.city && school?.state ? `${school.city} - ${school.state}` : undefined;
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    shift: turma?.shift === 'manha' ? 'Manhã' : turma?.shift === 'tarde' ? 'Tarde' : turma?.shift === 'noite' ? 'Noite' : undefined,
+    period: `${now.getFullYear()}.${now.getMonth() < 6 ? 1 : 2}`,
+    school_name: school?.name || '',
+    school_cnpj: school?.cnpj,
+    school_address: school?.address ? `${school.address}, ${school.city} - ${school.state}` : undefined,
+    school_logo: school?.logo_url,
+    director_name: school?.director_name,
+    director_signature_url: school?.director_signature_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+    issue_location: issueLocation
+  };
+}
+
+export async function buildAtestadoData(studentId: string, context?: DocumentContext): Promise<AtestadoFrequenciaData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+  
+  // Buscar student_id da tabela students pelo user_id
+  const { data: studentRecordAtestado } = await supabase
+    .from('students')
+    .select('id')
+    .eq('user_id', studentId)
+    .maybeSingle();
+  
+  const studentIdForAttendanceAtestado = studentRecordAtestado?.id || studentId;
+  
+  // Buscar frequência - filtrar por turma se disponível para maior precisão
+  let attendanceQuery = supabase
+    .from('attendance')
+    .select('*')
+    .or(`student_id.eq.${studentIdForAttendanceAtestado},user_id.eq.${studentId}`);
+  
+  if (turmaId) {
+    attendanceQuery = attendanceQuery.eq('turma_id', turmaId);
+  }
+  
+  const { data: attendance } = await attendanceQuery;
+  
+  // Buscar configurações da escola
+  const school = await getSchoolSettings();
+  
+  const totalClasses = attendance?.length || 0;
+  const attendedClasses = (attendance as SupabaseAttendance[] | null)?.filter((a: SupabaseAttendance) => a.status === 'presente' || a.status === 'atrasado').length || 0;
+  const frequency = totalClasses > 0 ? (attendedClasses / totalClasses) * 100 : 100;
+  
+  const now = new Date();
+  const issueLocation = school?.city && school?.state ? `${school.city} - ${school.state}` : undefined;
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    period: `${now.getFullYear()}.${now.getMonth() < 6 ? 1 : 2}`,
+    frequency_percentage: Math.round(frequency),
+    total_classes: totalClasses,
+    attended_classes: attendedClasses,
+    school_name: school?.name || '',
+    school_cnpj: school?.cnpj,
+    school_logo: school?.logo_url,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+    issue_location: issueLocation
+  };
+}
+
+// =============================================
+// FUNÇÃO PRINCIPAL PARA GERAR DOCUMENTO
+// =============================================
+
+// =============================================
+// MODELOS DE CONTRATO (cláusulas por modalidade) — Supabase (school_settings) + fallback localStorage
+// =============================================
+
+export async function getContractTemplates(): Promise<Record<string, ContractTemplate>> {
+  try {
+    const settings = await getSchoolSettings();
+    const fromDb = settings?.contract_templates as Record<string, ContractTemplate> | undefined;
+    if (fromDb && typeof fromDb === 'object' && Object.keys(fromDb).length > 0) {
+      return fromDb;
+    }
+  } catch (_) {}
+  try {
+    const raw = localStorage.getItem(CONTRACT_TEMPLATES_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, ContractTemplate>;
+  } catch {
+    return {};
+  }
+}
+
+export function getContractTemplateSync(all: Record<string, ContractTemplate>, modalidade: string): ContractTemplate | null {
+  const t = all[modalidade];
+  if (!t || !t.clauses) return null;
+  return { modality: modalidade, clauses: t.clauses };
+}
+
+/** Sincrono: lê apenas do localStorage. Prefira carregar com getContractTemplates() e usar o objeto em estado. */
+export function getContractTemplate(modalidade: string): ContractTemplate | null {
+  try {
+    const raw = localStorage.getItem(CONTRACT_TEMPLATES_KEY);
+    if (!raw) return null;
+    const all = JSON.parse(raw) as Record<string, ContractTemplate>;
+    const t = all[modalidade];
+    if (!t || !t.clauses) return null;
+    return { modality: modalidade, clauses: t.clauses };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveContractTemplate(modalidade: string, template: ContractTemplate): Promise<void> {
+  const all = await getContractTemplates();
+  all[modalidade] = { ...template, modality: modalidade };
+  try {
+    localStorage.setItem(CONTRACT_TEMPLATES_KEY, JSON.stringify(all));
+  } catch (_) {}
+  try {
+    const settings = await getSchoolSettings();
+    if (settings?.id) {
+      await supabase
+        .from('school_settings')
+        .update({ contract_templates: all, updated_at: new Date().toISOString() })
+        .eq('id', settings.id);
+    }
+  } catch (e) {
+    console.warn('Erro ao salvar modelos de contrato no Supabase:', e);
+  }
+}
+
+export async function removeContractTemplate(modalidade: string): Promise<void> {
+  const all = await getContractTemplates();
+  delete all[modalidade];
+  try {
+    localStorage.setItem(CONTRACT_TEMPLATES_KEY, JSON.stringify(all));
+  } catch (_) {}
+  try {
+    const settings = await getSchoolSettings();
+    if (settings?.id) {
+      await supabase
+        .from('school_settings')
+        .update({ contract_templates: all, updated_at: new Date().toISOString() })
+        .eq('id', settings.id);
+    }
+  } catch (e) {
+    console.warn('Erro ao remover modalidade no Supabase:', e);
+  }
+}
+
+// Modalidades padrão (podem ser editadas na página de modelos)
+export const DEFAULT_MODALIDADES = ['Pós-Graduação', 'Extensão', 'Curso Livre'];
+
+// =============================================
+// DADOS DO CONTRATO
+// =============================================
+
+export async function buildContratoData(studentId: string, modalidade: string, context?: DocumentContext): Promise<ContratoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const student = await getStudent(studentId);
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: disciplinas } = await supabase.from('disciplinas').select('*');
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+
+  // Buscar dados financeiros da matrícula (student_enrollments) se context for fornecido
+  let enrollment: {
+    num_parcelas?: number;
+    data_vencimento?: string;
+    valor_sem_desconto?: number;
+    valor_com_desconto?: number;
+    vendido_por?: string;
+  } | null = null;
+  
+  if (courseId && turmaId) {
+    const { data: enrollmentData } = await supabase
+      .from('student_enrollments')
+      .select('num_parcelas, data_vencimento, valor_sem_desconto, valor_com_desconto, vendido_por')
+      .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+      .eq('course_id', courseId)
+      .eq('turma_id', turmaId)
+      .maybeSingle();
+    
+    if (enrollmentData) {
+      enrollment = enrollmentData;
+    }
+  }
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  // Buscar disciplinas vinculadas ao CURSO do aluno (não da turma)
+  const courseDisciplinas = (disciplinas as SupabaseDisciplina[] | null)?.filter((d: SupabaseDisciplina) => d.course_id === courseId) || [];
+  const disciplinaNames = courseDisciplinas.map((d: { name: string }) => d.name).join(', ');
+  const cargaHoraria = courseDisciplinas.reduce((s: number, d: { hours?: number }) => s + (d.hours || 0), 0);
+
+  const now = new Date();
+  
+  // Usar dados da matrícula (enrollment) se existir, senão fallback para student
+  const financeData = {
+    num_parcelas: enrollment?.num_parcelas ?? student?.num_parcelas ?? undefined,
+    data_vencimento: enrollment?.data_vencimento ?? student?.data_vencimento ?? undefined,
+    valor_sem_desconto: enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
+    valor_com_desconto: enrollment?.valor_com_desconto ?? student?.valor_com_desconto ?? undefined,
+    vendido_por: enrollment?.vendido_por ?? student?.vendido_por ?? undefined,
+  };
+  
+  const dataVencimento = financeData.data_vencimento
+    ? (typeof financeData.data_vencimento === 'string' ? financeData.data_vencimento.slice(0, 10) : '')
+    : '';
+  const formatDate = (d: string) => {
+    if (!d) return '';
+    const [y, m, day] = d.split('-');
+    return `${day}/${m}/${y}`;
+  };
+
+  const fullAddress = school?.address
+    ? [school.address, school?.city, school?.state].filter(Boolean).join(' - ')
+    : '';
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_email: user.email,
+    student_phone: user.phone || extraData?.guardian_phone,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    student_address: extraData?.address || user.address,
+    student_zip_code: extraData?.zip_code || user.zip_code,
+    student_birth_date: extraData?.birth_date || user.birth_date,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    guardian_name: extraData?.guardian_name,
+    guardian_cpf: extraData?.guardian_cpf,
+    guardian_phone: extraData?.guardian_phone,
+    course_name: course?.name || 'Não informado',
+    course_duration: course?.duration_months ? `${course.duration_months} meses` : undefined,
+    turma_name: turma?.name || 'Não informado',
+    shift: turma?.shift === 'manha' ? 'Manhã' : turma?.shift === 'tarde' ? 'Tarde' : turma?.shift === 'noite' ? 'Noite' : undefined,
+    modalidade: modalidade || 'Pós-Graduação',
+    disciplina_names: disciplinaNames || undefined,
+    carga_horaria: cargaHoraria ? `${cargaHoraria} horas` : undefined,
+    num_parcelas: financeData.num_parcelas,
+    valor_sem_desconto: financeData.valor_sem_desconto,
+    valor_com_desconto: financeData.valor_com_desconto,
+    valor_total_curso: (() => {
+      const n = financeData.num_parcelas;
+      const v = financeData.valor_com_desconto ?? financeData.valor_sem_desconto;
+      if (n != null && n > 0 && v != null) return v * n;
+      return (student as { valor_total_curso?: number })?.valor_total_curso ?? financeData.valor_sem_desconto ?? undefined;
+    })(),
+    valor_total_curso_sem_desconto: (() => {
+      const n = financeData.num_parcelas;
+      const v = financeData.valor_sem_desconto;
+      if (n != null && n > 0 && v != null) return v * n;
+      return undefined;
+    })(),
+    data_vencimento: dataVencimento || undefined,
+    vendido_por: financeData.vendido_por,
+    school_name: school?.name || '',
+    school_cnpj: school?.cnpj,
+    school_address: fullAddress || undefined,
+    school_phone: school?.phone,
+    school_logo: school?.logo_url,
+    contract_date: now.toLocaleDateString('pt-BR'),
+    start_date: dataVencimento ? formatDate(dataVencimento) : undefined,
+    issue_date: now.toLocaleDateString('pt-BR')
+  };
+}
+
+export async function buildFichaMatriculaData(studentId: string, context?: DocumentContext): Promise<FichaMatriculaData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const student = await getStudent(studentId);
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: disciplinas } = await supabase.from('disciplinas').select('*');
+  
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+
+  // Buscar dados da matrícula (enrollment)
+  let enrollment: {
+    num_parcelas?: number;
+    data_vencimento?: string;
+    valor_sem_desconto?: number;
+    valor_com_desconto?: number;
+    vendido_por?: string;
+    created_at?: string;
+  } | null = null;
+  
+  if (courseId && turmaId) {
+    const { data: enrollmentData } = await supabase
+      .from('student_enrollments')
+      .select('num_parcelas, data_vencimento, valor_sem_desconto, valor_com_desconto, vendido_por, created_at')
+      .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+      .eq('course_id', courseId)
+      .eq('turma_id', turmaId)
+      .maybeSingle();
+    
+    if (enrollmentData) enrollment = enrollmentData;
+  }
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+  
+  // Buscar disciplinas vinculadas à TURMA do aluno
+  const turmaDisciplinaIds = turma?.disciplina_ids?.length
+    ? turma.disciplina_ids
+    : (turma?.disciplina_id ? [turma.disciplina_id] : []);
+  const disciplinasList = (disciplinas as SupabaseDisciplina[] | null)?.filter((d: { id: string }) => turmaDisciplinaIds.includes(d.id)) || [];
+  const disciplinaNames = disciplinasList.map((d: { name: string }) => d.name).join(', ');
+
+  const now = new Date();
+  const financeData = {
+    num_parcelas: enrollment?.num_parcelas ?? student?.num_parcelas ?? undefined,
+    data_vencimento: enrollment?.data_vencimento ?? student?.data_vencimento ?? undefined,
+    valor_sem_desconto: enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
+    valor_com_desconto: enrollment?.valor_com_desconto ?? student?.valor_com_desconto ?? undefined,
+    vendido_por: enrollment?.vendido_por ?? student?.vendido_por ?? undefined,
+  };
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_email: user.email,
+    student_phone: user.phone || extraData?.guardian_phone,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    student_address: extraData?.address || user.address,
+    student_zip_code: extraData?.zip_code || user.zip_code,
+    student_birth_date: extraData?.birth_date || user.birth_date,
+    photo_url: user.photo_url,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    guardian_name: extraData?.guardian_name,
+    guardian_cpf: extraData?.guardian_cpf,
+    guardian_phone: extraData?.guardian_phone,
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    shift: turma?.shift === 'manha' ? 'Manhã' : turma?.shift === 'tarde' ? 'Tarde' : turma?.shift === 'noite' ? 'Noite' : undefined,
+    modalidade: 'Pós-Graduação',
+    disciplina_names: disciplinaNames || undefined,
+    num_parcelas: financeData.num_parcelas,
+    valor_sem_desconto: financeData.valor_sem_desconto,
+    valor_com_desconto: financeData.valor_com_desconto,
+    valor_total_curso: financeData.num_parcelas && financeData.valor_com_desconto 
+      ? financeData.valor_com_desconto * financeData.num_parcelas 
+      : undefined,
+    data_vencimento: financeData.data_vencimento,
+    vendido_por: financeData.vendido_por,
+    enrollment_date: enrollment?.created_at ? new Date(enrollment.created_at).toLocaleDateString('pt-BR') : undefined,
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+export async function buildTermoQuitacaoData(studentId: string, context?: DocumentContext): Promise<TermoQuitacaoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const student = await getStudent(studentId);
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+
+  // Buscar dados da matrícula e pagamentos
+  let enrollment: { id?: string; num_parcelas?: number; valor_com_desconto?: number } | null = null;
+  
+  if (courseId && turmaId) {
+    const { data: enrollmentData } = await supabase
+      .from('student_enrollments')
+      .select('id, num_parcelas, valor_com_desconto')
+      .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+      .eq('course_id', courseId)
+      .eq('turma_id', turmaId)
+      .maybeSingle();
+    
+    if (enrollmentData) enrollment = enrollmentData;
+  }
+
+  // Buscar pagamentos realizados
+  const { data: payments } = await supabase
+    .from('student_finance_payments')
+    .select('*')
+    .eq('student_id', studentId)
+    .eq('status', 'paga')
+    .order('payment_date', { ascending: false });
+
+  const valorTotalPago = (payments || []).reduce((acc: number, p: { amount?: number }) => acc + (p.amount || 0), 0);
+  const ultimoPagamento = payments?.[0];
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  const now = new Date();
+  const fullAddress = school?.address
+    ? [school.address, school?.city, school?.state].filter(Boolean).join(' - ')
+    : '';
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    num_parcelas: enrollment?.num_parcelas ?? student?.num_parcelas ?? undefined,
+    valor_total_pago: valorTotalPago > 0 ? valorTotalPago : undefined,
+    data_ultima_parcela: ultimoPagamento?.payment_date 
+      ? new Date(ultimoPagamento.payment_date).toLocaleDateString('pt-BR') 
+      : undefined,
+    school_name: school?.name || '',
+    school_cnpj: school?.cnpj,
+    school_address: fullAddress || undefined,
+    school_logo: school?.logo_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+export async function buildAutorizacaoImagemData(studentId: string, context?: DocumentContext): Promise<AutorizacaoImagemData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  
+  const courseId = context?.course_id ?? user.course_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+
+  const now = new Date();
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    student_birth_date: extraData?.birth_date || user.birth_date,
+    guardian_name: extraData?.guardian_name,
+    guardian_cpf: extraData?.guardian_cpf,
+    course_name: course?.name || 'Não informado',
+    school_name: school?.name || '',
+    school_cnpj: school?.cnpj,
+    school_logo: school?.logo_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+// =============================================
+// DECLARAÇÃO DE CONCLUSÃO DE CURSO
+// =============================================
+
+export async function buildDeclaracaoConclusaoData(studentId: string, context?: DocumentContext): Promise<DeclaracaoConclusaoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
+  const { data: grades } = await supabase.from('grades').select('*').eq('student_id', studentId);
+
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  // Calcular carga horária total do curso
+  const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
+    (d: SupabaseDisciplina) => d.course_id === courseId
+  ) || [];
+  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+
+  // Calcular média geral
+  const studentGrades = (grades || []).filter((g: SupabaseGrade) => 
+    courseDisciplinas.some((d: SupabaseDisciplina) => d.id === g.disciplina_id)
+  );
+  const averageGrade = studentGrades.length > 0
+    ? studentGrades.reduce((sum: number, g: SupabaseGrade) => sum + (g.score || 0), 0) / studentGrades.length
+    : 0;
+
+  const now = new Date();
+  const fullAddress = school?.address
+    ? [school.address, school?.city, school?.state].filter(Boolean).join(' - ')
+    : '';
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    student_rg: extraData?.rg || user.rg,
+    student_birth_date: extraData?.birth_date || user.birth_date,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    course_duration: course?.duration_months ? `${course.duration_months} meses` : undefined,
+    start_date: user.created_at ? new Date(user.created_at).toLocaleDateString('pt-BR') : undefined,
+    end_date: now.toLocaleDateString('pt-BR'),
+    total_workload: totalWorkload || 400,
+    average_grade: Math.round(averageGrade * 10) / 10,
+    school_name: school?.name || '',
+    school_cnpj: school?.cnpj,
+    school_address: fullAddress || undefined,
+    school_logo: school?.logo_url,
+    director_name: school?.director_name,
+    director_signature_url: school?.director_signature_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+    issue_location: school?.city || 'São Paulo',
+  };
+}
+
+// =============================================
+// CERTIFICADO DE CONCLUSÃO (FRENTE E VERSO)
+// =============================================
+
+export async function buildCertificadoConclusaoData(studentId: string, context?: DocumentContext): Promise<CertificadoConclusaoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const school = await getSchoolSettings();
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
+
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
+    (d: SupabaseDisciplina) => d.course_id === courseId
+  ) || [];
+  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+  const program_contents = courseDisciplinas.map((d: SupabaseDisciplina) => ({
+    content: d.name,
+    workload: d.hours || 0,
+  }));
+
+  const now = new Date();
+  const startDate = user.created_at ? new Date(user.created_at) : null;
+
+  return {
+    student_name: user.name,
+    course_name: course?.name || 'Não informado',
+    period_start: startDate ? startDate.toLocaleDateString('pt-BR') : undefined,
+    period_end: now.toLocaleDateString('pt-BR'),
+    period_month: now.toLocaleDateString('pt-BR', { month: 'long' }),
+    period_year: String(now.getFullYear()),
+    total_hours: totalWorkload || 0,
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    school_subtitle: school?.login_subtitle || undefined,
+    campus_location: undefined,
+    issue_city: school?.city || 'São Paulo',
+    issue_date: now.toLocaleDateString('pt-BR'),
+    instructor_name: undefined,
+    instructor_signature_url: undefined,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
+    director_name: school?.director_name,
+    director_signature_url: school?.director_signature_url,
+    program_contents: program_contents.length > 0 ? program_contents : undefined,
+    registration_city: school?.city,
+    registration_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+// =============================================
+// LISTA DE CHAMADA / REGISTRO DE PRESENÇA
+// =============================================
+
+export async function buildListaChamadaData(turmaId: string, disciplinaId?: string): Promise<ListaChamadaData | null> {
+  const { data: turma } = await supabase
+    .from('turmas')
+    .select('*')
+    .eq('id', turmaId)
+    .single();
+  if (!turma) return null;
+
+  const school = await getSchoolSettings();
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: disciplinas } = await supabase.from('disciplinas').select('*');
+  const { data: teachers } = await supabase.from('teachers').select('*');
+  
+  // Buscar alunos da turma
+  const { data: students } = await supabase
+    .from('students')
+    .select('*')
+    .contains('turma_ids', [turmaId])
+    .order('name');
+  
+  // Se não encontrar com turma_ids, tentar com turma_id singular
+  let studentList = students || [];
+  if (studentList.length === 0) {
+    const { data: studentsLegacy } = await supabase
+      .from('students')
+      .select('*')
+      .eq('turma_id', turmaId)
+      .order('name');
+    studentList = studentsLegacy || [];
+  }
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === turma.course_id);
+  const disciplina = disciplinaId ? (disciplinas as SupabaseDisciplina[] | null)?.find((d: SupabaseDisciplina) => d.id === disciplinaId) : null;
+  const professor = (teachers as SupabaseTeacher[] | null)?.[0];
+
+  const now = new Date();
+
+  return {
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    course_name: course?.name || 'Não informado',
+    turma_name: turma.name || 'Não informado',
+    disciplina_name: disciplina?.name || 'Geral',
+    professor_name: professor?.name || 'Professor',
+    date: now.toLocaleDateString('pt-BR'),
+    time_start: '08:00',
+    time_end: '12:00',
+    room_name: undefined,
+    lesson_subject: undefined,
+    students: studentList.map((s: SupabaseUser) => ({
+      id: s.id,
+      name: s.name,
+      matricula: undefined,
+    })),
+    total_students: studentList.length,
+  };
+}
+
+// =============================================
+// PLANO DE ESTUDOS DO ALUNO
+// =============================================
+
+export async function buildPlanoEstudosData(studentId: string, context?: DocumentContext): Promise<PlanoEstudosData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
+  const { data: grades } = await supabase.from('grades').select('*').eq('student_id', studentId);
+
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  // Buscar frequência
+  const { data: studentRecord } = await supabase
+    .from('students')
+    .select('id')
+    .eq('user_id', studentId)
+    .maybeSingle();
+  const studentIdForAttendance = studentRecord?.id || studentId;
+  const { data: attendance } = await supabase
+    .from('attendance')
+    .select('*')
+    .or(`student_id.eq.${studentIdForAttendance},user_id.eq.${studentId}`);
+
+  const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
+    (d: SupabaseDisciplina) => d.course_id === courseId
+  ) || [];
+
+  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+  let completedWorkload = 0;
+
+  const disciplinas = courseDisciplinas.map((disc: SupabaseDisciplina) => {
+    const discGrades = (grades || []).filter((g: SupabaseGrade) => g.disciplina_id === disc.id);
+    const discAttendance = (attendance as SupabaseAttendance[] | null)?.filter((a: SupabaseAttendance) => a.disciplina_id === disc.id) || [];
+    
+    const average = discGrades.length > 0
+      ? discGrades.reduce((sum: number, g: SupabaseGrade) => sum + (g.score || 0), 0) / discGrades.length
+      : undefined;
+    
+    const totalClasses = discAttendance.length;
+    const presentClasses = discAttendance.filter((a: SupabaseAttendance) => a.status === 'presente' || a.status === 'atrasado').length;
+    const frequency = totalClasses > 0 ? Math.round((presentClasses / totalClasses) * 100) : undefined;
+
+    // Determinar status
+    let status: 'concluida' | 'em_andamento' | 'pendente' = 'pendente';
+    if (average !== undefined && average >= 7) {
+      status = 'concluida';
+      completedWorkload += disc.hours || 0;
+    } else if (discGrades.length > 0 || discAttendance.length > 0) {
+      status = 'em_andamento';
+    }
+
+    return {
+      id: disc.id,
+      name: disc.name,
+      workload: disc.hours || 60,
+      grade: average,
+      frequency,
+      status,
+    };
+  });
+
+  const now = new Date();
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    total_workload: totalWorkload || 400,
+    completed_workload: completedWorkload,
+    disciplinas,
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+    observations: undefined,
+  };
+}
+
+// =============================================
+// GRADE DE HORÁRIOS / ESCALA DE AULAS
+// =============================================
+
+export async function buildGradeHorariosData(turmaId: string): Promise<GradeHorariosData | null> {
+  const { data: turma } = await supabase
+    .from('turmas')
+    .select('*')
+    .eq('id', turmaId)
+    .single();
+  if (!turma) return null;
+
+  const school = await getSchoolSettings();
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: disciplinas } = await supabase.from('disciplinas').select('*');
+  const { data: teachers } = await supabase.from('teachers').select('*');
+  const { data: planningLessons } = await supabase
+    .from('planning_lessons')
+    .select('*')
+    .eq('turma_id', turmaId);
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === turma.course_id);
+
+  // Mapear aulas da grade
+  const schedule = (planningLessons || []).map((lesson: { id: string; disciplina_id?: string; day_of_week?: string; time_start?: string; time_end?: string; room_id?: string }) => {
+    const disc = (disciplinas as SupabaseDisciplina[] | null)?.find((d: SupabaseDisciplina) => d.id === lesson.disciplina_id);
+    const teacher = (teachers as SupabaseTeacher[] | null)?.[0];
+    return {
+      day_of_week: lesson.day_of_week || 'Segunda',
+      time_start: lesson.time_start || '08:00',
+      time_end: lesson.time_end || '10:00',
+      disciplina_name: disc?.name || 'Disciplina',
+      professor_name: teacher?.name || 'Professor',
+      room_name: undefined,
+      color: course?.color,
+    };
+  });
+
+  const now = new Date();
+  const endOfYear = new Date(now.getFullYear(), 11, 31);
+
+  return {
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    course_name: course?.name || 'Não informado',
+    turma_name: turma.name || 'Não informado',
+    turno: turma.shift || 'Manhã',
+    period_start: now.toLocaleDateString('pt-BR'),
+    period_end: endOfYear.toLocaleDateString('pt-BR'),
+    schedule,
+    observations: undefined,
+  };
+}
+
+// =============================================
+// FICHA CADASTRAL DO ALUNO
+// =============================================
+
+export async function buildFichaCadastralData(studentId: string, context?: DocumentContext): Promise<FichaCadastralData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  const now = new Date();
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    photo_url: user.photo_url,
+    birth_date: extraData?.birth_date || user.birth_date,
+    gender: extraData?.gender,
+    nationality: extraData?.nationality || 'Brasileira',
+    birth_place: extraData?.birth_place,
+    marital_status: extraData?.marital_status,
+    profession: extraData?.profession,
+    cpf: extraData?.cpf || user.cpf,
+    rg: extraData?.rg || user.rg,
+    rg_issuer: extraData?.rg_issuer,
+    email: user.email,
+    phone: extraData?.phone || user.phone,
+    mobile: extraData?.mobile,
+    emergency_contact: extraData?.emergency_contact,
+    emergency_phone: extraData?.emergency_phone,
+    address: extraData?.address,
+    address_number: extraData?.address_number,
+    address_complement: extraData?.address_complement,
+    neighborhood: extraData?.neighborhood,
+    city: extraData?.city,
+    state: extraData?.state,
+    zip_code: extraData?.zip_code,
+    course_name: course?.name || 'Não informado',
+    turma_name: turma?.name || 'Não informado',
+    turno: turma?.shift,
+    enrollment_date: user.created_at ? new Date(user.created_at).toLocaleDateString('pt-BR') : undefined,
+    status: user.status === 'active' ? 'Ativo' : 'Inativo',
+    escolaridade: extraData?.escolaridade,
+    health_info: extraData?.health_info,
+    observations: extraData?.observations,
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+// =============================================
+// GRADE DO CURSO
+// =============================================
+
+export async function buildGradeCursoData(courseId: string): Promise<GradeCursoData | null> {
+  const { data: course } = await supabase
+    .from('courses')
+    .select('*')
+    .eq('id', courseId)
+    .single();
+  if (!course) return null;
+
+  const school = await getSchoolSettings();
+  const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
+  const { data: teachers } = await supabase.from('teachers').select('*');
+
+  const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
+    (d: SupabaseDisciplina) => d.course_id === courseId
+  ) || [];
+
+  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+
+  const disciplinas = courseDisciplinas.map((disc: SupabaseDisciplina) => {
+    const teacher = (teachers as SupabaseTeacher[] | null)?.find((t: SupabaseTeacher) => t.specialties?.includes(disc.id));
+    return {
+      id: disc.id,
+      name: disc.name,
+      workload: disc.hours || 60,
+      description: disc.description || undefined,
+      professor_name: teacher?.name,
+    };
+  });
+
+  const now = new Date();
+
+  return {
+    course_id: course.id,
+    course_name: course.name,
+    course_description: course.description,
+    total_workload: totalWorkload || 400,
+    total_disciplinas: courseDisciplinas.length,
+    duration: course.duration_months ? `${course.duration_months} meses` : undefined,
+    modality: undefined,
+    disciplinas,
+    requirements: undefined,
+    observations: undefined,
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+// =============================================
+// DIÁRIO DE CLASSE
+// =============================================
+
+export async function buildDiarioClasseData(turmaId: string): Promise<DiarioClasseData | null> {
+  const { data: turma } = await supabase
+    .from('turmas')
+    .select('*')
+    .eq('id', turmaId)
+    .single();
+  if (!turma) return null;
+
+  const school = await getSchoolSettings();
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
+  const { data: teachers } = await supabase.from('teachers').select('*');
+  
+  // Buscar eventos/aulas da agenda para esta turma
+  const { data: events } = await supabase
+    .from('events')
+    .select('*')
+    .eq('turma_id', turmaId)
+    .order('start_time', { ascending: true });
+
+  // Buscar alunos da turma
+  const { data: students } = await supabase
+    .from('students')
+    .select('*')
+    .contains('turma_ids', [turmaId]);
+  
+  // Se não encontrar com turma_ids, tentar com turma_id singular
+  let studentList = students || [];
+  if (studentList.length === 0) {
+    const { data: studentsLegacy } = await supabase
+      .from('students')
+      .select('*')
+      .eq('turma_id', turmaId)
+      .order('name');
+    studentList = studentsLegacy || [];
+  }
+
+  // Buscar dados extras dos alunos para matricula/phone
+  const studentIds = studentList.map((s: SupabaseUser) => s.user_id || s.id);
+  const { data: extraDataList } = studentIds.length > 0
+    ? await supabase.from('student_extra_data').select('*').in('user_id', studentIds)
+    : { data: [] };
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === turma.course_id);
+
+  // Obter IDs das disciplinas da turma
+  const turmaDisciplinaIds: string[] = Array.isArray(turma.disciplina_ids) 
+    ? turma.disciplina_ids 
+    : (turma.disciplina_id ? [turma.disciplina_id] : []);
+
+  // Agrupar eventos por disciplina
+  const disciplinasMap = new Map<string, {
+    id: string;
+    name: string;
+    teacher_name?: string;
+    workload?: number;
+    aulas: {
+      id: string;
+      date: string;
+      time_start: string;
+      time_end: string;
+      title?: string;
+      description?: string;
+      modality: string;
+      location?: string;
+      online_link?: string;
+      status: string;
+    }[];
+  }>();
+
+  // Inicializar disciplinas da turma
+  for (const discId of turmaDisciplinaIds) {
+    const disc = (allDisciplinas as SupabaseDisciplina[] | null)?.find((d: SupabaseDisciplina) => d.id === discId);
+    if (disc) {
+      const teacher = (teachers as SupabaseTeacher[] | null)?.find((t: SupabaseTeacher) => t.specialties?.includes(disc.id));
+      disciplinasMap.set(disc.id, {
+        id: disc.id,
+        name: disc.name,
+        teacher_name: teacher?.name,
+        workload: disc.hours,
+        aulas: []
+      });
+    }
+  }
+
+  // Adicionar aulas aos respectivos disciplinas
+  let totalAulas = 0;
+  for (const event of (events || [])) {
+    const discId = event.disciplina_id;
+    if (discId && disciplinasMap.has(discId)) {
+      const disc = disciplinasMap.get(discId)!;
+      disc.aulas.push({
+        id: event.id,
+        date: event.start_time?.split('T')[0] || '',
+        time_start: event.start_time?.split('T')[1]?.slice(0, 5) || '00:00',
+        time_end: event.end_time?.split('T')[1]?.slice(0, 5) || '00:00',
+        title: event.title,
+        description: event.description,
+        modality: event.type || 'presencial',
+        location: event.location,
+        online_link: event.meet_link,
+        status: event.status || 'agendado',
+      });
+      totalAulas++;
+    } else if (!discId) {
+      // Evento sem disciplina específica - criar categoria "Geral"
+      if (!disciplinasMap.has('_geral')) {
+        disciplinasMap.set('_geral', {
+          id: '_geral',
+          name: 'Eventos Gerais',
+          aulas: []
+        });
+      }
+      disciplinasMap.get('_geral')!.aulas.push({
+        id: event.id,
+        date: event.start_time?.split('T')[0] || '',
+        time_start: event.start_time?.split('T')[1]?.slice(0, 5) || '00:00',
+        time_end: event.end_time?.split('T')[1]?.slice(0, 5) || '00:00',
+        title: event.title,
+        description: event.description,
+        modality: event.type || 'presencial',
+        location: event.location,
+        online_link: event.meet_link,
+        status: event.status || 'agendado',
+      });
+      totalAulas++;
+    }
+  }
+
+  // Converter map para array e ordenar aulas por data (mais antiga primeiro)
+  const disciplinas = Array.from(disciplinasMap.values())
+    .filter(d => d.aulas.length > 0 || turmaDisciplinaIds.includes(d.id))
+    .map(d => ({
+      ...d,
+      aulas: d.aulas.sort((a, b) => {
+        const dateA = new Date(`${a.date}T${a.time_start}`);
+        const dateB = new Date(`${b.date}T${b.time_start}`);
+        return dateA.getTime() - dateB.getTime();
+      })
+    }));
+
+  // Montar lista de alunos
+  const studentsFormatted = studentList.map((s: SupabaseUser) => {
+    const extra = (extraDataList as StudentExtraData[] | null)?.find((e: StudentExtraData) => e.user_id === (s.user_id || s.id));
+    return {
+      id: s.id,
+      name: s.name,
+      matricula: extra?.matricula || generateMatricula(s.id, s.created_at || ''),
+      email: s.email,
+      phone: extra?.phone || (s as { phone?: string }).phone,
+      status: s.status === 'active' ? 'Ativo' : (s.status || '-'),
+    };
+  }).sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name));
+
+  const now = new Date();
+  const fullAddress = school?.address
+    ? [school.address, school?.city, school?.state].filter(Boolean).join(' - ')
+    : '';
+
+  // Determinar turno label
+  const shiftLabels: Record<string, string> = {
+    manha: 'Manhã',
+    tarde: 'Tarde',
+    noite: 'Noite',
+  };
+
+  return {
+    turma_id: turma.id,
+    turma_name: turma.name,
+    course_name: course?.name || 'Não informado',
+    year: turma.year || now.getFullYear(),
+    semester: turma.semester ? `${turma.semester}º Semestre` : '1º Semestre',
+    shift: shiftLabels[turma.shift] || turma.shift || 'Não informado',
+    start_date: turma.start_date ? new Date(turma.start_date).toLocaleDateString('pt-BR') : undefined,
+    end_date: turma.end_date ? new Date(turma.end_date).toLocaleDateString('pt-BR') : undefined,
+    disciplinas,
+    total_aulas: totalAulas,
+    students: studentsFormatted,
+    total_students: studentsFormatted.length,
+    school_name: school?.name || '',
+    school_logo: school?.logo_url,
+    school_address: fullAddress || undefined,
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+export async function buildDocumentData(
+  type: DocumentType, 
+  studentId: string,
+  options?: { modalidade?: string },
+  context?: DocumentContext
+): Promise<CarteirinhaData | BoletimData | HistoricoData | DeclaracaoData | AtestadoFrequenciaData | ContratoData | FichaMatriculaData | TermoQuitacaoData | AutorizacaoImagemData | DeclaracaoConclusaoData | CertificadoConclusaoData | PlanoEstudosData | FichaCadastralData | null> {
+  switch (type) {
+    case 'carteirinha':
+      return await buildCarteirinhaData(studentId, context);
+    case 'boletim':
+      return await buildBoletimData(studentId, undefined, context);
+    case 'historico':
+      return await buildHistoricoData(studentId, context);
+    case 'declaracao':
+      return await buildDeclaracaoData(studentId, context);
+    case 'atestado':
+      return await buildAtestadoData(studentId, context);
+    case 'contrato':
+      return await buildContratoData(studentId, options?.modalidade || 'Pós-Graduação', context);
+    case 'ficha_matricula':
+      return await buildFichaMatriculaData(studentId, context);
+    case 'termo_quitacao':
+      return await buildTermoQuitacaoData(studentId, context);
+    case 'autorizacao_imagem':
+      return await buildAutorizacaoImagemData(studentId, context);
+    case 'declaracao_conclusao':
+      return await buildDeclaracaoConclusaoData(studentId, context);
+    case 'certificado_conclusao':
+      return await buildCertificadoConclusaoData(studentId, context);
+    case 'plano_estudos':
+      return await buildPlanoEstudosData(studentId, context);
+    case 'ficha_cadastral':
+      return await buildFichaCadastralData(studentId, context);
+    default:
+      console.error('Tipo de documento não suportado:', type);
+      return null;
+  }
+}
+

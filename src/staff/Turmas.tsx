@@ -1,0 +1,867 @@
+import { useState, useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import html2pdf from 'html2pdf.js';
+import { 
+  getTurmas, getCourses, getDisciplinas, getStudents, getAllStudentUsers, upsertTurma, deleteTurma,
+  getEnrollmentsByTurma, getEnrollmentStatuses,
+  type TurmaItem, type CourseItem, type DisciplinaItem, type StudentUserItem, type StudentItem,
+  type StudentEnrollment, type EnrollmentStatus
+} from '../lib/supabaseService';
+import { getSchoolSettings, buildDiarioClasseData } from '../features/documentos/services/documentService';
+import { DiarioClasseTemplate } from '../features/documentos/templates';
+import { currentUserHasPermission } from '../lib/storage';
+import ConfirmActionModal from '../components/ConfirmActionModal';
+import EnrollmentStatusBadge from '../components/EnrollmentStatusBadge';
+import ChangeEnrollmentStatusModal from '../components/ChangeEnrollmentStatusModal';
+import EnrollmentStatusSettings from '../components/EnrollmentStatusSettings';
+
+type EnrollableStudent = { 
+  id: string; 
+  name: string; 
+  source: 'user' | 'student';
+  enrollmentId?: string;
+  statusId?: string | null;
+};
+
+export default function Turmas() {
+  const [turmas, setTurmas] = useState<TurmaItem[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
+  const [studentUsers, setStudentUsers] = useState<StudentUserItem[]>([]);
+  const [studentsFromTable, setStudentsFromTable] = useState<StudentItem[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [editingTurma, setEditingTurma] = useState<TurmaItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [enrollmentsByTurma, setEnrollmentsByTurma] = useState<Record<string, StudentEnrollment[]>>({});
+  const [showAlunosModal, setShowAlunosModal] = useState(false);
+  const [selectedTurmaForAlunos, setSelectedTurmaForAlunos] = useState<TurmaItem | null>(null);
+  const [periodLabel, setPeriodLabel] = useState('Semestre');
+  const [periodCount, setPeriodCount] = useState(2);
+  const [turmaShifts, setTurmaShifts] = useState<Array<{ value: string; label: string }>>([
+    { value: 'manha', label: 'Manhã' },
+    { value: 'tarde', label: 'Tarde' },
+    { value: 'noite', label: 'Noite' },
+  ]);
+  const [turmaStatuses, setTurmaStatuses] = useState<Array<{ value: string; label: string }>>([
+    { value: 'ativa', label: 'Ativa' },
+    { value: 'inativa', label: 'Inativa' },
+    { value: 'concluida', label: 'Concluída' },
+  ]);
+
+  const [filterText, setFilterText] = useState('');
+  const [filterStartDate, setFilterStartDate] = useState('');
+  const [filterEndDate, setFilterEndDate] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState<{ turmaId: string; turmaName: string; enrolled: number } | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  
+  // Status de matrícula
+  const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
+  const [statusFilterId, setStatusFilterId] = useState<string>('');
+  const [showStatusSettings, setShowStatusSettings] = useState(false);
+  const [changeStatusModal, setChangeStatusModal] = useState<{
+    enrollmentId: string;
+    studentName: string;
+    currentStatusId: string | null;
+    turmaId: string;
+  } | null>(null);
+  const [generatingDiarioId, setGeneratingDiarioId] = useState<string | null>(null);
+  const [formData, setFormData] = useState({
+    name: '',
+    courseId: '',
+    disciplinaIds: [] as string[],
+    year: new Date().getFullYear().toString(),
+    semester: '1',
+    shift: 'manha',
+    maxStudents: '40',
+    status: 'ativa',
+    startDate: '',
+    endDate: ''
+  });
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+
+  const loadData = async () => {
+    setLoading(true);
+    const [turmasData, coursesData, disciplinasData, usersData, studentsData, schoolSettings, statusesData] = await Promise.all([
+      getTurmas(),
+      getCourses(),
+      getDisciplinas(),
+      getAllStudentUsers(),
+      getStudents(),
+      getSchoolSettings(),
+      getEnrollmentStatuses()
+    ]);
+    setTurmas(turmasData);
+    setCourses(coursesData);
+    setDisciplinas(disciplinasData);
+    setStudentUsers(usersData);
+    setStudentsFromTable(studentsData);
+    setEnrollmentStatuses(statusesData);
+    if (schoolSettings) {
+      setPeriodLabel(schoolSettings.period_label ?? 'Semestre');
+      setPeriodCount(Math.max(2, schoolSettings.period_count ?? 2));
+      if (Array.isArray(schoolSettings.turma_shifts) && schoolSettings.turma_shifts.length > 0) {
+        setTurmaShifts(schoolSettings.turma_shifts);
+      }
+      if (Array.isArray(schoolSettings.turma_statuses) && schoolSettings.turma_statuses.length > 0) {
+        setTurmaStatuses(schoolSettings.turma_statuses);
+      }
+    }
+    const byTurma: Record<string, StudentEnrollment[]> = {};
+    await Promise.all(
+      turmasData.map(async (t) => {
+        const list = await getEnrollmentsByTurma(t.id);
+        byTurma[t.id] = list;
+      })
+    );
+    setEnrollmentsByTurma(byTurma);
+    setLoading(false);
+  };
+
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!formData.name.trim() || !formData.courseId) {
+      alert('Nome e curso são obrigatórios!');
+      return;
+    }
+
+    const turma: Partial<TurmaItem> = {
+      id: editingTurma?.id,
+      name: formData.name.trim(),
+      course_id: formData.courseId || undefined,
+      disciplina_id: formData.disciplinaIds.length > 0 ? formData.disciplinaIds[0] : undefined, // Primeira para compatibilidade
+      disciplina_ids: formData.disciplinaIds.length > 0 ? formData.disciplinaIds : undefined,
+      year: parseInt(formData.year),
+      semester: parseInt(formData.semester),
+      shift: formData.shift,
+      max_students: parseInt(formData.maxStudents),
+      student_ids: editingTurma?.student_ids || [],
+      status: formData.status,
+      start_date: formData.startDate || null,
+      end_date: formData.endDate || null
+    };
+
+    await upsertTurma(turma);
+    await loadData();
+    resetForm();
+  };
+
+  const resetForm = () => {
+    setFormData({
+      name: '',
+      courseId: '',
+      disciplinaIds: [],
+      year: new Date().getFullYear().toString(),
+      semester: '1',
+      shift: 'manha',
+      maxStudents: '40',
+      status: 'ativa',
+      startDate: '',
+      endDate: ''
+    });
+    setEditingTurma(null);
+    setShowForm(false);
+  };
+
+  const handleEdit = (turma: TurmaItem) => {
+    setFormData({
+      name: turma.name,
+      courseId: turma.course_id || '',
+      disciplinaIds: turma.disciplina_ids && turma.disciplina_ids.length > 0 
+        ? turma.disciplina_ids 
+        : (turma.disciplina_id ? [turma.disciplina_id] : []),
+      year: turma.year?.toString() || new Date().getFullYear().toString(),
+      semester: turma.semester?.toString() || '1',
+      shift: turma.shift || 'manha',
+      maxStudents: turma.max_students?.toString() || '40',
+      status: turma.status,
+      startDate: turma.start_date ? turma.start_date.slice(0, 10) : '',
+      endDate: turma.end_date ? turma.end_date.slice(0, 10) : ''
+    });
+    setEditingTurma(turma);
+    setShowForm(true);
+  };
+
+  const canDeleteClasses = currentUserHasPermission('delete_classes');
+
+  const handleDeleteClick = (turma: TurmaItem) => {
+    const enrolled = getEnrolledStudents(turma).length;
+    setDeleteConfirm({ turmaId: turma.id, turmaName: turma.name, enrolled });
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteConfirm) return;
+    setDeleteLoading(true);
+    try {
+      const ok = await deleteTurma(deleteConfirm.turmaId);
+      if (ok) {
+        await loadData();
+        setDeleteConfirm(null);
+      } else {
+        alert('Erro ao excluir a turma. Tente novamente.');
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao excluir a turma. Tente novamente.');
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
+  const handleGenerateDiarioClassePdf = async (turmaId: string, turmaName: string, includeStudentList: boolean = true) => {
+    setGeneratingDiarioId(turmaId);
+    try {
+      const data = await buildDiarioClasseData(turmaId);
+      if (!data) {
+        alert('Erro ao carregar dados do diário de classe.');
+        return;
+      }
+
+      const container = document.createElement('div');
+      container.style.position = 'absolute';
+      container.style.left = '-9999px';
+      container.style.top = '0';
+      document.body.appendChild(container);
+
+      const root = createRoot(container);
+      root.render(<DiarioClasseTemplate data={data} includeStudentList={includeStudentList} />);
+
+      await new Promise(resolve => setTimeout(resolve, 500));
+
+      const element = container.querySelector('[id="diario-classe-template"]');
+      if (element) {
+        const options = {
+          margin: 0,
+          filename: `diario_classe_${turmaName.replace(/\s+/g, '_')}.pdf`,
+          image: { type: 'jpeg', quality: 0.98 },
+          html2canvas: { scale: 2, useCORS: true },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+          pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+        };
+
+        await html2pdf().set(options).from(element).save();
+      } else {
+        alert('Erro ao renderizar o template do diário de classe.');
+      }
+
+      root.unmount();
+      document.body.removeChild(container);
+    } catch (error) {
+      console.error('Erro ao gerar PDF:', error);
+      alert('Erro ao gerar o PDF do diário de classe.');
+    } finally {
+      setGeneratingDiarioId(null);
+    }
+  };
+
+  const getCourseNameById = (courseId?: string) => {
+    if (!courseId) return '-';
+    return courses.find(c => c.id === courseId)?.name || '-';
+  };
+
+  const getDisciplinaNameById = (disciplinaId?: string) => {
+    if (!disciplinaId) return '-';
+    return disciplinas.find(d => d.id === disciplinaId)?.name || '-';
+  };
+
+  /** Nomes das disciplinas da turma (uma ou várias), para exibição e busca */
+  const getDisciplinaNamesForTurma = (turma: TurmaItem): string => {
+    const ids = (turma.disciplina_ids && turma.disciplina_ids.length > 0)
+      ? turma.disciplina_ids
+      : (turma.disciplina_id ? [turma.disciplina_id] : []);
+    if (ids.length === 0) return '-';
+    return ids.map(id => getDisciplinaNameById(id)).filter(n => n !== '-').join(', ') || '-';
+  };
+
+  // Alunos matriculados = students com turma_id ou turma_ids contendo esta turma + turma.student_ids (definido antes de filteredByText/filteredTurmas)
+  const getEnrolledStudents = (turma: TurmaItem): EnrollableStudent[] => {
+    const merged: EnrollableStudent[] = [];
+    const seen = new Set<string>();
+    const enrollments = enrollmentsByTurma[turma.id] || [];
+
+    const add = (id: string, name: string, source: 'user' | 'student', enrollmentId?: string, statusId?: string | null) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      merged.push({ id, name, source, enrollmentId, statusId });
+    };
+
+    // Primeiro, processar enrollments (têm status)
+    enrollments.forEach((e) => {
+      if (e.user_id) {
+        const u = studentUsers.find((x) => x.id === e.user_id);
+        if (u) add(u.id, u.name, 'user', e.id, e.status_id);
+      }
+      if (e.student_id) {
+        const s = studentsFromTable.find((x) => x.id === e.student_id);
+        if (s) add(s.id, s.name, 'student', e.id, e.status_id);
+      }
+    });
+
+    // Depois, alunos vinculados diretamente (sem enrollment formal)
+    studentUsers.filter((u) => u.turma_id === turma.id).forEach((u) => add(u.id, u.name, 'user'));
+    studentsFromTable
+      .filter((s) => s.turma_id === turma.id || turma.student_ids?.includes(s.id))
+      .forEach((s) => add(s.id, s.name, 'student'));
+
+    return merged;
+  };
+
+  const filteredByText = filterText.trim()
+    ? turmas.filter((t) => {
+        const k = filterText.toLowerCase().trim();
+        const name = (t.name || '').toLowerCase();
+        const course = getCourseNameById(t.course_id).toLowerCase();
+        const disciplinasStr = getDisciplinaNamesForTurma(t).toLowerCase();
+        const status = (t.status || '').toLowerCase();
+        const enrolled = `${getEnrolledStudents(t).length}/${t.max_students || 40}`;
+        return name.includes(k) || course.includes(k) || disciplinasStr.includes(k) || status.includes(k) || enrolled.includes(k);
+      })
+    : turmas;
+
+  const filteredTurmas = filteredByText.filter((t) => {
+    if (filterStartDate && t.start_date && t.start_date < filterStartDate) return false;
+    if (filterEndDate && t.end_date && t.end_date > filterEndDate) return false;
+    return true;
+  });
+
+  const exportTurmasCSV = () => {
+    const BOM = '\uFEFF';
+    const headers = ['Turma', 'Data início', 'Data término', 'Curso', 'Disciplinas', 'Nome do aluno'];
+    const rows: string[] = [];
+    filteredTurmas.forEach((t) => {
+      const alunos = getEnrolledStudents(t);
+      const dataInicio = t.start_date ? new Date(t.start_date + 'T12:00:00').toLocaleDateString('pt-BR') : '';
+      const dataTermino = t.end_date ? new Date(t.end_date + 'T12:00:00').toLocaleDateString('pt-BR') : '';
+      const curso = getCourseNameById(t.course_id);
+      const disciplinasStr = getDisciplinaNamesForTurma(t);
+      if (alunos.length === 0) {
+        rows.push([t.name, dataInicio, dataTermino, curso, disciplinasStr, '(nenhum aluno matriculado)'].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'));
+      } else {
+        alunos.forEach((aluno) => {
+          rows.push([t.name, dataInicio, dataTermino, curso, disciplinasStr, aluno.name].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'));
+        });
+      }
+    });
+    const csv = BOM + [headers.join(';'), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `relatorio_turmas_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-500"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h1 className="text-2xl font-bold text-gray-800">Gestão de Turmas</h1>
+        <button
+          onClick={() => setShowForm(true)}
+          className="px-4 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg hover:from-orange-600 hover:to-amber-600 transition-all"
+        >
+          + Nova Turma
+        </button>
+      </div>
+
+      {/* Statistics */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-lg shadow-sm text-center">
+          <div className="text-2xl font-bold text-green-600">{turmas.filter(t => t.status === 'ativa').length}</div>
+          <div className="text-sm text-gray-500">Ativas</div>
+        </div>
+        <div className="bg-white p-4 rounded-lg shadow-sm text-center">
+          <div className="text-2xl font-bold text-blue-600">{turmas.filter(t => t.status === 'concluida').length}</div>
+          <div className="text-sm text-gray-500">Concluídas</div>
+        </div>
+        <div className="bg-white p-4 rounded-lg shadow-sm text-center">
+          <div className="text-2xl font-bold text-purple-600">{turmas.reduce((acc, t) => acc + getEnrolledStudents(t).length, 0)}</div>
+          <div className="text-sm text-gray-500">Alunos Matriculados</div>
+        </div>
+        <div className="bg-white p-4 rounded-lg shadow-sm text-center">
+          <div className="text-2xl font-bold text-orange-600">{turmas.length}</div>
+          <div className="text-sm text-gray-500">Total</div>
+        </div>
+      </div>
+
+      {/* Form Modal */}
+      {showForm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl p-6 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-xl font-bold mb-4 text-gray-800">
+              {editingTurma ? 'Editar Turma' : 'Nova Turma'}
+            </h2>
+            
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Nome *</label>
+                <input
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Curso *</label>
+                <select
+                  value={formData.courseId}
+                  onChange={(e) => setFormData({ ...formData, courseId: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  required
+                >
+                  <option value="">Selecione um curso</option>
+                  {courses.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Disciplinas {formData.courseId && (
+                    <span className="text-xs text-gray-500 font-normal">
+                      (do curso – pode selecionar mais de uma)
+                    </span>
+                  )}
+                </label>
+                {!formData.courseId ? (
+                  <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
+                    <p className="text-sm text-yellow-800">
+                      ⚠️ Selecione um curso primeiro para ver as disciplinas disponíveis
+                    </p>
+                  </div>
+                ) : (
+                  <div className="border border-gray-300 rounded-lg p-3 bg-gray-50 max-h-48 overflow-y-auto">
+                    {disciplinas.filter(d => !formData.courseId || d.course_id === formData.courseId).length === 0 ? (
+                      <p className="text-sm text-gray-500">Nenhuma disciplina encontrada para este curso</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {disciplinas.filter(d => !formData.courseId || d.course_id === formData.courseId).map(d => (
+                          <label key={d.id} className="flex items-center space-x-2 cursor-pointer hover:bg-gray-100 p-2 rounded">
+                            <input
+                              type="checkbox"
+                              checked={formData.disciplinaIds.includes(d.id)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setFormData({ ...formData, disciplinaIds: [...formData.disciplinaIds, d.id] });
+                                } else {
+                                  setFormData({ ...formData, disciplinaIds: formData.disciplinaIds.filter(id => id !== d.id) });
+                                }
+                              }}
+                              className="w-4 h-4 text-orange-600 border-gray-300 rounded focus:ring-orange-500"
+                            />
+                            <span className="text-sm text-gray-700">{d.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Ano</label>
+                  <input
+                    type="number"
+                    value={formData.year}
+                    onChange={(e) => setFormData({ ...formData, year: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{periodLabel}</label>
+                  <select
+                    value={formData.semester}
+                    onChange={(e) => setFormData({ ...formData, semester: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    {Array.from({ length: periodCount }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={String(n)}>{n}º {periodLabel}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Turno</label>
+                  <select
+                    value={formData.shift}
+                    onChange={(e) => setFormData({ ...formData, shift: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  >
+                    {turmaShifts.map((s) => (
+                      <option key={s.value} value={s.value}>{s.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Máx. Alunos</label>
+                  <input
+                    type="number"
+                    value={formData.maxStudents}
+                    onChange={(e) => setFormData({ ...formData, maxStudents: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Data de início</label>
+                <input
+                  type="date"
+                  value={formData.startDate}
+                  onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Data de término</label>
+                <input
+                  type="date"
+                  value={formData.endDate}
+                  onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+                <select
+                  value={formData.status}
+                  onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                >
+                  {turmaStatuses.map((s) => (
+                    <option key={s.value} value={s.value}>{s.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex gap-3 pt-4">
+                <button type="submit" className="flex-1 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg hover:from-orange-600 hover:to-amber-600">
+                  {editingTurma ? 'Atualizar' : 'Criar'}
+                </button>
+                <button type="button" onClick={resetForm} className="flex-1 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600">
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Filtro */}
+      {turmas.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
+          <label className="block text-sm font-medium text-gray-700 mb-2">Filtrar por qualquer coluna</label>
+          <input
+            type="text"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="Digite turma, curso, disciplina, alunos ou status..."
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 mb-3"
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Data de início (a partir de)</label>
+              <input
+                type="date"
+                value={filterStartDate}
+                onChange={(e) => setFilterStartDate(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Data de término (até)</label>
+              <input
+                type="date"
+                value={filterEndDate}
+                onChange={(e) => setFilterEndDate(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 text-sm"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={exportTurmasCSV}
+                className="px-4 py-2 bg-green-100 text-green-800 rounded-lg hover:bg-green-200 text-sm font-medium"
+              >
+                📥 Exportar relatório (CSV)
+              </button>
+              {(filterText.trim() || filterStartDate || filterEndDate) && (
+                <span className="text-xs text-gray-500 whitespace-nowrap">{filteredTurmas.length} de {turmas.length} resultado(s)</span>
+              )}
+            </div>
+          </div>
+          {(filterText.trim() || filterStartDate || filterEndDate) && (
+            <p className="text-xs text-gray-500 mt-2">O exportador usa os dados filtrados acima. Sem filtros, exporta todas as turmas.</p>
+          )}
+        </div>
+      )}
+
+      {/* List */}
+      <div className="bg-white rounded-xl shadow-lg overflow-hidden">
+        {turmas.length === 0 ? (
+          <div className="p-8 text-center text-gray-500">
+            <div className="text-4xl mb-4">📚</div>
+            <p>Nenhuma turma cadastrada ainda.</p>
+          </div>
+        ) : (
+          <div className="max-h-[60vh] overflow-y-auto overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-gradient-to-r from-orange-500 to-amber-500 text-white sticky top-0 z-10">
+                <tr>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Turma</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Curso</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Disciplinas</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Alunos</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Status</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-200">
+                {filteredTurmas.map((turma) => (
+                  <tr key={turma.id} className="hover:bg-orange-50">
+                    <td className="px-6 py-4">
+                      <div className="font-medium text-gray-900">{turma.name}</div>
+                      <div className="text-sm text-gray-500">{turma.year} - {turma.semester}º {periodLabel} - {turma.shift}</div>
+                      {(turma.start_date || turma.end_date) && (
+                        <div className="text-xs text-gray-400 mt-0.5">
+                          {turma.start_date && <>Início: {new Date(turma.start_date + 'T12:00:00').toLocaleDateString('pt-BR')}</>}
+                          {turma.start_date && turma.end_date && ' • '}
+                          {turma.end_date && <>Término: {new Date(turma.end_date + 'T12:00:00').toLocaleDateString('pt-BR')}</>}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-6 py-4 text-sm text-gray-700">{getCourseNameById(turma.course_id)}</td>
+                    <td className="px-6 py-4 text-sm text-gray-700 max-w-[200px]" title={getDisciplinaNamesForTurma(turma)}>{getDisciplinaNamesForTurma(turma)}</td>
+                    <td className="px-6 py-4 text-sm text-gray-700">{getEnrolledStudents(turma).length}/{turma.max_students || 40}</td>
+                    <td className="px-6 py-4">
+                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                        turma.status === 'ativa' ? 'bg-green-100 text-green-800' :
+                        turma.status === 'concluida' ? 'bg-blue-100 text-blue-800' :
+                        'bg-red-100 text-red-800'
+                      }`}>
+                        {turma.status}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="flex gap-2 flex-wrap">
+                        <button
+                          onClick={() => { setSelectedTurmaForAlunos(turma); setShowAlunosModal(true); }}
+                          className="px-3 py-1 text-sm bg-green-100 text-green-700 rounded hover:bg-green-200"
+                        >
+                          Ver alunos
+                        </button>
+                        <button
+                          onClick={() => handleGenerateDiarioClassePdf(turma.id, turma.name)}
+                          disabled={generatingDiarioId === turma.id}
+                          className="px-3 py-1 text-sm bg-purple-100 text-purple-700 rounded hover:bg-purple-200 disabled:opacity-50"
+                        >
+                          {generatingDiarioId === turma.id ? 'Gerando...' : '📓 Diário'}
+                        </button>
+                        <button
+                          onClick={() => handleEdit(turma)}
+                          className="px-3 py-1 text-sm bg-blue-100 text-blue-700 rounded hover:bg-blue-200"
+                        >
+                          Editar
+                        </button>
+                        {canDeleteClasses && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteClick(turma)}
+                            className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200"
+                          >
+                            Excluir
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Modal: listagem de alunos da turma */}
+      {showAlunosModal && selectedTurmaForAlunos && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-2xl w-full max-h-[85vh] flex flex-col">
+            <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-semibold text-gray-800 dark:text-white">
+                  Alunos da turma: {selectedTurmaForAlunos.name}
+                </h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {getEnrolledStudents(selectedTurmaForAlunos).length} aluno(s) matriculado(s)
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStatusSettings(true)}
+                  className="px-3 py-1.5 text-sm bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600"
+                  title="Configurar status"
+                >
+                  ⚙️ Status
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowAlunosModal(false); setSelectedTurmaForAlunos(null); setStatusFilterId(''); }}
+                  className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-400"
+                  aria-label="Fechar"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            
+            {/* Filtro por status */}
+            <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm text-gray-600 dark:text-gray-400">Filtrar:</span>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilterId('')}
+                  className={`px-3 py-1 text-sm rounded-full transition-all ${
+                    statusFilterId === '' 
+                      ? 'bg-gray-800 text-white dark:bg-white dark:text-gray-800' 
+                      : 'bg-white dark:bg-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-500 border border-gray-300 dark:border-gray-500'
+                  }`}
+                >
+                  Todos
+                </button>
+                {enrollmentStatuses.map(status => (
+                  <button
+                    key={status.id}
+                    type="button"
+                    onClick={() => setStatusFilterId(status.id)}
+                    className={`px-3 py-1 text-sm rounded-full transition-all border-2 ${
+                      statusFilterId === status.id 
+                        ? 'ring-2 ring-offset-1 ring-blue-500' 
+                        : ''
+                    }`}
+                    style={{
+                      backgroundColor: statusFilterId === status.id ? status.color : status.color + '30',
+                      borderColor: status.color,
+                      color: statusFilterId === status.id ? '#fff' : status.color
+                    }}
+                  >
+                    {status.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1">
+              {(() => {
+                const allStudents = getEnrolledStudents(selectedTurmaForAlunos);
+                const filteredStudents = statusFilterId 
+                  ? allStudents.filter(s => s.statusId === statusFilterId)
+                  : allStudents;
+                
+                if (allStudents.length === 0) {
+                  return <p className="text-gray-500 text-center py-6">Nenhum aluno matriculado nesta turma.</p>;
+                }
+                
+                if (filteredStudents.length === 0) {
+                  return <p className="text-gray-500 text-center py-6">Nenhum aluno com este status.</p>;
+                }
+
+                return (
+                  <ul className="space-y-2">
+                    {filteredStudents.map((s) => (
+                      <li key={s.id} className="flex items-center justify-between py-2 px-3 rounded-lg bg-gray-50 dark:bg-gray-700">
+                        <div className="flex items-center gap-3">
+                          <span className="w-8 h-8 rounded-full bg-orange-100 text-orange-700 flex items-center justify-center text-sm font-medium">
+                            {s.name.charAt(0).toUpperCase()}
+                          </span>
+                          <span className="font-medium text-gray-800 dark:text-white">{s.name}</span>
+                          <EnrollmentStatusBadge statusId={s.statusId} size="sm" />
+                        </div>
+                        {s.enrollmentId && (
+                          <button
+                            type="button"
+                            onClick={() => setChangeStatusModal({
+                              enrollmentId: s.enrollmentId!,
+                              studentName: s.name,
+                              currentStatusId: s.statusId || null,
+                              turmaId: selectedTurmaForAlunos.id
+                            })}
+                            className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50"
+                          >
+                            Alterar Status
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Alterar Status */}
+      <ChangeEnrollmentStatusModal
+        isOpen={!!changeStatusModal}
+        onClose={() => setChangeStatusModal(null)}
+        onSuccess={() => loadData()}
+        enrollmentId={changeStatusModal?.enrollmentId || ''}
+        studentName={changeStatusModal?.studentName || ''}
+        currentStatusId={changeStatusModal?.currentStatusId}
+        currentTurmaId={changeStatusModal?.turmaId || ''}
+      />
+
+      {/* Modal: Configurar Status */}
+      <EnrollmentStatusSettings
+        isOpen={showStatusSettings}
+        onClose={() => { setShowStatusSettings(false); loadData(); }}
+      />
+
+      {turmas.length > 0 && filteredTurmas.length === 0 && (
+        <p className="text-center text-gray-500 py-4">Nenhum resultado com os filtros aplicados.</p>
+      )}
+
+      <ConfirmActionModal
+        open={!!deleteConfirm}
+        onClose={() => setDeleteConfirm(null)}
+        title="Excluir turma"
+        message={
+          deleteConfirm ? (
+            <p>
+              {deleteConfirm.enrolled > 0 ? (
+                <>A turma &quot;{deleteConfirm.turmaName}&quot; possui {deleteConfirm.enrolled} aluno(s) matriculado(s). Tem certeza que deseja excluir?</>
+              ) : (
+                <>Tem certeza que deseja excluir a turma &quot;{deleteConfirm.turmaName}&quot;?</>
+              )}
+            </p>
+          ) : null
+        }
+        confirmLabel="Excluir"
+        onConfirm={handleDeleteConfirm}
+        loading={deleteLoading}
+      />
+    </div>
+  );
+}

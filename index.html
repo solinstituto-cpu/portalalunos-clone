@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sistema de Gestão de Cursos - DRM</title>
+    <meta name="description" content="Portal do aluno, gestão acadêmica, secretaria, planejamento de aulas e mais. Sistema completo para instituições de ensino." />
+    <meta property="og:title" content="Sistema de Gestão de Cursos - DRM" />
+    <meta property="og:description" content="Portal do aluno, gestão acadêmica, secretaria, planejamento de aulas e mais. Sistema completo para instituições de ensino." />
+    <meta property="og:type" content="website" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Sol Instituto (HostGator): usa este Supabase; define título e meta para o domínio deles -->
+    <script>
+      (function () {
+        var h = window.location.hostname;
+        if (h === 'solinstituto.com.br' || h === 'www.solinstituto.com.br') {
+          window.__SUPABASE_URL__ = 'https://jfbduyvqrrtxymbjocdf.supabase.co';
+          window.__SUPABASE_ANON_KEY__ = 'sb_publishable_SS3GMlLldIjUvyBykDrxUw_7vfj90pb';
+          document.title = 'Sol Instituto Terapêutico - Escola de Cursos';
+          var ogTitle = document.querySelector('meta[property="og:title"]');
+          if (ogTitle) ogTitle.setAttribute('content', 'Sol Instituto Terapêutico - Escola de Cursos');
+          var icon = document.querySelector('link[rel="icon"]');
+          if (icon) icon.href = './logo-sol.png';
+        }
+      })();
+    </script>
+    <script src="./config.js"></script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

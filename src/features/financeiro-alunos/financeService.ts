@@ -1,0 +1,530 @@
+/**
+ * Serviço do gestor financeiro para alunos (parcelas e baixas).
+ * Usado apenas quando isVercelPortal() === true.
+ */
+import {
+  getStudent,
+  getStudents,
+  getCourses,
+  getFinancePaymentsForStudent,
+  insertFinancePayment,
+  deleteFinancePayment,
+  updateStudentFinanceCourseId,
+  getEnrollmentsFromTable,
+  getEnrollmentById,
+  type StudentItem,
+  type CourseItem,
+  type StudentFinancePaymentRow,
+  type StudentEnrollment,
+} from '../../lib/supabaseService';
+
+export type ParcelaStatus = 'pago' | 'pendente' | 'em_atraso';
+
+export interface ParcelaItem {
+  numero: number;
+  data_vencimento: string; // YYYY-MM-DD
+  valor_parcela: number;
+  valor_pago: number | null;
+  data_pagamento: string | null;
+  status: ParcelaStatus;
+}
+
+export interface ParcelasSummary {
+  total_parcelas: number;
+  /** Total do curso com base no valor que será pago (com desconto se houver) */
+  total_valor_curso: number;
+  /** Total do curso sem desconto (valor cheio) */
+  total_valor_cheio: number;
+  /** Valor por parcela sem desconto */
+  valor_parcela_cheio: number;
+  /** Valor por parcela com desconto (ou igual ao cheio se não houver) */
+  valor_parcela_desconto: number;
+  /** Indica se há desconto aplicado */
+  tem_desconto: boolean;
+  total_pago: number;
+  total_pendente: number;
+  proximo_vencimento: string | null;
+  parcelas: ParcelaItem[];
+}
+
+const HOJE = (): string => new Date().toISOString().slice(0, 10);
+
+/** Adiciona N meses a uma data YYYY-MM-DD (evitando edge cases de dia do mês). */
+function addMonths(dateStr: string, months: number): string {
+  const d = new Date(dateStr + 'T12:00:00');
+  d.setMonth(d.getMonth() + months);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Gera a lista de parcelas a partir dos dados do contrato do aluno.
+ * Valor sem/com desconto no cadastro são VALOR POR PARCELA (ex.: 12 x 490), não total — não divide por num_parcelas.
+ */
+export function computeParcelasFromStudent(student: StudentItem): ParcelaItem[] {
+  const n = student.num_parcelas ?? 0;
+  const valorParcela = Number(student.valor_com_desconto ?? student.valor_sem_desconto ?? 0);
+  const primeiraData = student.data_vencimento?.slice(0, 10);
+  if (n <= 0 || !primeiraData) return [];
+
+  const parcelas: ParcelaItem[] = [];
+  const hoje = HOJE();
+
+  for (let i = 1; i <= n; i++) {
+    const dataVenc = addMonths(primeiraData, i - 1);
+    parcelas.push({
+      numero: i,
+      data_vencimento: dataVenc,
+      valor_parcela: Math.round(valorParcela * 100) / 100,
+      valor_pago: null,
+      data_pagamento: null,
+      status: dataVenc < hoje ? 'em_atraso' : 'pendente',
+    });
+  }
+  return parcelas;
+}
+
+/**
+ * Gera a lista de parcelas a partir dos dados do contrato de um enrollment (matrícula).
+ * Valor sem/com desconto são VALOR POR PARCELA (ex.: 12 x 490), não total.
+ */
+export function computeParcelasFromEnrollment(enrollment: StudentEnrollment): ParcelaItem[] {
+  const n = enrollment.num_parcelas ?? 0;
+  const valorParcela = Number(enrollment.valor_com_desconto ?? enrollment.valor_sem_desconto ?? 0);
+  const primeiraData = enrollment.data_vencimento?.slice(0, 10);
+  if (n <= 0 || !primeiraData) return [];
+
+  const parcelas: ParcelaItem[] = [];
+  const hoje = HOJE();
+
+  for (let i = 1; i <= n; i++) {
+    const dataVenc = addMonths(primeiraData, i - 1);
+    parcelas.push({
+      numero: i,
+      data_vencimento: dataVenc,
+      valor_parcela: Math.round(valorParcela * 100) / 100,
+      valor_pago: null,
+      data_pagamento: null,
+      status: dataVenc < hoje ? 'em_atraso' : 'pendente',
+    });
+  }
+  return parcelas;
+}
+
+/** Busca aluno, pagamentos e monta lista de parcelas com status. */
+export async function getParcelasWithStatus(studentId: string): Promise<{ summary: ParcelasSummary; student: StudentItem | null }> {
+  const student = await getStudent(studentId);
+  if (!student) return { summary: { total_parcelas: 0, total_valor_curso: 0, total_valor_cheio: 0, valor_parcela_cheio: 0, valor_parcela_desconto: 0, tem_desconto: false, total_pago: 0, total_pendente: 0, proximo_vencimento: null, parcelas: [] }, student: null };
+
+  const parcelasBase = computeParcelasFromStudent(student);
+  const payments = await getFinancePaymentsForStudent(studentId);
+  const mapPag = new Map(payments.map((p) => [p.parcela_numero, p]));
+
+  const parcelas: ParcelaItem[] = parcelasBase.map((p) => {
+    const pag = mapPag.get(p.numero);
+    if (pag) {
+      return {
+        ...p,
+        valor_pago: Number(pag.valor_pago),
+        data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
+        status: 'pago' as ParcelaStatus,
+      };
+    }
+    const hoje = HOJE();
+    const status: ParcelaStatus = p.data_vencimento < hoje ? 'em_atraso' : 'pendente';
+    return { ...p, status };
+  });
+
+  const valorSemDesconto = Number(student.valor_sem_desconto ?? 0);
+  const valorComDesconto = Number(student.valor_com_desconto ?? 0);
+  // Valor efetivo: usa com desconto se existir, senão sem desconto
+  const valorParcela = valorComDesconto > 0 ? valorComDesconto : valorSemDesconto;
+  // Valor cheio: sempre o sem desconto (se existir), senão usa o com desconto
+  const valorParcelaCheio = valorSemDesconto > 0 ? valorSemDesconto : valorComDesconto;
+  
+  const total_valor_curso = valorParcela * parcelas.length;
+  const total_valor_cheio = valorParcelaCheio * parcelas.length;
+  const tem_desconto = valorSemDesconto > 0 && valorComDesconto > 0 && valorComDesconto < valorSemDesconto;
+  
+  const total_pago = parcelas.filter((p) => p.status === 'pago').reduce((s, p) => s + (p.valor_pago ?? 0), 0);
+  const total_pendente = total_valor_curso - total_pago;
+  const proximo = parcelas.find((p) => p.status !== 'pago')?.data_vencimento ?? null;
+
+  return {
+    student,
+    summary: {
+      total_parcelas: parcelas.length,
+      total_valor_curso,
+      total_valor_cheio,
+      valor_parcela_cheio: valorParcelaCheio,
+      valor_parcela_desconto: valorParcela,
+      tem_desconto,
+      total_pago,
+      total_pendente,
+      proximo_vencimento: proximo,
+      parcelas,
+    },
+  };
+}
+
+/** Lança baixa em uma parcela. */
+export async function darBaixa(
+  studentId: string,
+  parcelaNumero: number,
+  valorPago: number,
+  dataPagamento: string,
+  valorParcela: number
+): Promise<boolean> {
+  const student = await getStudent(studentId);
+  if (!student) return false;
+  const primeiraData = student.data_vencimento?.slice(0, 10);
+  if (!primeiraData) return false;
+  const dataVenc = addMonths(primeiraData, parcelaNumero - 1);
+  const res = await insertFinancePayment({
+    student_id: studentId,
+    parcela_numero: parcelaNumero,
+    valor_parcela: valorParcela,
+    valor_pago: valorPago,
+    data_vencimento: dataVenc,
+    data_pagamento: dataPagamento.slice(0, 10),
+  });
+  return res != null;
+}
+
+/** Remove a baixa (pagamento) de uma parcela, voltando-a ao status pendente. */
+export async function removerBaixa(
+  studentId: string,
+  parcelaNumero: number
+): Promise<boolean> {
+  return deleteFinancePayment(studentId, parcelaNumero);
+}
+
+/** Lista alunos que tenham dados de contrato (para gestão). */
+export async function getStudentsWithContract(): Promise<StudentItem[]> {
+  const all = await getStudents();
+  return all.filter(
+    (s) =>
+      (s.num_parcelas != null && s.num_parcelas > 0) &&
+      (s.data_vencimento != null && String(s.data_vencimento).trim() !== '') &&
+      ((s.valor_com_desconto != null && s.valor_com_desconto > 0) || (s.valor_sem_desconto != null && s.valor_sem_desconto > 0))
+  );
+}
+
+// ===================== ENROLLMENT-BASED FINANCING =====================
+
+export interface EnrollmentWithContract extends StudentEnrollment {
+  student_name?: string;
+  course_name?: string;
+}
+
+/** Lista todas as matrículas que tenham dados de contrato. */
+export async function getEnrollmentsWithContract(): Promise<EnrollmentWithContract[]> {
+  const students = await getStudents();
+  const courses = await getCourses();
+  const allEnrollments: EnrollmentWithContract[] = [];
+  
+  for (const student of students) {
+    const enrollments = await getEnrollmentsFromTable(student.id);
+    for (const e of enrollments) {
+      if (
+        (e.num_parcelas != null && e.num_parcelas > 0) &&
+        (e.data_vencimento != null && String(e.data_vencimento).trim() !== '') &&
+        ((e.valor_com_desconto != null && e.valor_com_desconto > 0) || (e.valor_sem_desconto != null && e.valor_sem_desconto > 0))
+      ) {
+        const course = courses.find(c => c.id === e.course_id);
+        allEnrollments.push({
+          ...e,
+          student_name: student.name,
+          course_name: course?.name
+        });
+      }
+    }
+  }
+  return allEnrollments;
+}
+
+/** Busca parcelas com status para um enrollment específico. */
+export async function getParcelasWithStatusByEnrollment(
+  enrollmentId: string, 
+  studentId: string
+): Promise<{ summary: ParcelasSummary; enrollment: StudentEnrollment | null }> {
+  const enrollment = await getEnrollmentById(enrollmentId);
+  if (!enrollment) {
+    return { 
+      summary: { total_parcelas: 0, total_valor_curso: 0, total_valor_cheio: 0, valor_parcela_cheio: 0, valor_parcela_desconto: 0, tem_desconto: false, total_pago: 0, total_pendente: 0, proximo_vencimento: null, parcelas: [] }, 
+      enrollment: null 
+    };
+  }
+
+  const parcelasBase = computeParcelasFromEnrollment(enrollment);
+  // Buscar pagamentos filtrando por enrollment_id se disponível, senão por student_id e assumir por número
+  const payments = await getFinancePaymentsForStudent(studentId);
+  // Filtrar pagamentos que pertencem a este enrollment (pelo enrollment_id se existir)
+  const relevantPayments = payments.filter(p => 
+    (p as any).enrollment_id === enrollmentId || 
+    // fallback: se enrollment_id não estiver definido nos pagamentos, usa os do student
+    !(p as any).enrollment_id
+  );
+  const mapPag = new Map(relevantPayments.map((p) => [p.parcela_numero, p]));
+
+  const parcelas: ParcelaItem[] = parcelasBase.map((p) => {
+    const pag = mapPag.get(p.numero);
+    if (pag) {
+      return {
+        ...p,
+        valor_pago: Number(pag.valor_pago),
+        data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
+        status: 'pago' as ParcelaStatus,
+      };
+    }
+    const hoje = HOJE();
+    const status: ParcelaStatus = p.data_vencimento < hoje ? 'em_atraso' : 'pendente';
+    return { ...p, status };
+  });
+
+  const valorSemDesconto = Number(enrollment.valor_sem_desconto ?? 0);
+  const valorComDesconto = Number(enrollment.valor_com_desconto ?? 0);
+  const valorParcela = valorComDesconto > 0 ? valorComDesconto : valorSemDesconto;
+  const valorParcelaCheio = valorSemDesconto > 0 ? valorSemDesconto : valorComDesconto;
+  
+  const total_valor_curso = valorParcela * parcelas.length;
+  const total_valor_cheio = valorParcelaCheio * parcelas.length;
+  const tem_desconto = valorSemDesconto > 0 && valorComDesconto > 0 && valorComDesconto < valorSemDesconto;
+  
+  const total_pago = parcelas.filter((p) => p.status === 'pago').reduce((s, p) => s + (p.valor_pago ?? 0), 0);
+  const total_pendente = total_valor_curso - total_pago;
+  const proximo = parcelas.find((p) => p.status !== 'pago')?.data_vencimento ?? null;
+
+  return {
+    enrollment,
+    summary: {
+      total_parcelas: parcelas.length,
+      total_valor_curso,
+      total_valor_cheio,
+      valor_parcela_cheio: valorParcelaCheio,
+      valor_parcela_desconto: valorParcela,
+      tem_desconto,
+      total_pago,
+      total_pendente,
+      proximo_vencimento: proximo,
+      parcelas,
+    },
+  };
+}
+
+/** Lança baixa em uma parcela de um enrollment específico. */
+export async function darBaixaEnrollment(
+  enrollmentId: string,
+  studentId: string,
+  parcelaNumero: number,
+  valorPago: number,
+  dataPagamento: string,
+  valorParcela: number
+): Promise<boolean> {
+  const enrollment = await getEnrollmentById(enrollmentId);
+  if (!enrollment) return false;
+  const primeiraData = enrollment.data_vencimento?.slice(0, 10);
+  if (!primeiraData) return false;
+  const dataVenc = addMonths(primeiraData, parcelaNumero - 1);
+  const res = await insertFinancePayment({
+    student_id: studentId,
+    parcela_numero: parcelaNumero,
+    valor_parcela: valorParcela,
+    valor_pago: valorPago,
+    data_vencimento: dataVenc,
+    data_pagamento: dataPagamento.slice(0, 10),
+    enrollment_id: enrollmentId,
+  } as any); // enrollment_id pode ainda não estar no tipo
+  return res != null;
+}
+
+/** Atualiza o curso ao qual a informação financeira pertence. */
+export async function setFinanceCourseForStudent(studentId: string, courseId: string | null): Promise<boolean> {
+  return updateStudentFinanceCourseId(studentId, courseId);
+}
+
+/** Retorna cursos do aluno (para dropdown). Se um só curso, retorna esse; senão course_ids ou course_id. */
+export function getCoursesForStudent(student: StudentItem, allCourses: CourseItem[]): CourseItem[] {
+  const ids = Array.isArray(student.course_ids) && student.course_ids.length > 0
+    ? student.course_ids
+    : student.course_id
+      ? [student.course_id]
+      : [];
+  if (ids.length === 0) return [];
+  return ids.map((id) => allCourses.find((c) => c.id === id)).filter(Boolean) as CourseItem[];
+}
+
+/** Curso “efetivo” do financeiro: finance_course_id se definido, senão primeiro curso do aluno. */
+export function getEffectiveFinanceCourseId(student: StudentItem): string | null {
+  if (student.finance_course_id) return student.finance_course_id;
+  const ids = Array.isArray(student.course_ids) && student.course_ids.length > 0
+    ? student.course_ids
+    : student.course_id
+      ? [student.course_id]
+      : [];
+  return ids[0] ?? null;
+}
+
+// --- Exportação CSV
+
+export interface ExportRow {
+  nome_aluno: string;
+  cpf: string;
+  total_parcelas: number;
+  parcela: number;
+  valor_parcela: number;
+  valor_pago: number;
+  data_vencimento: string;
+  data_pagamento: string;
+  status: string;
+}
+
+export async function buildExportRows(students?: StudentItem[]): Promise<ExportRow[]> {
+  const list = students ?? (await getStudentsWithContract());
+  const rows: ExportRow[] = [];
+  for (const s of list) {
+    const { summary } = await getParcelasWithStatus(s.id);
+    const nome = s.name ?? '';
+    const cpf = (s.cpf ?? '').replace(/\D/g, '');
+    for (const p of summary.parcelas) {
+      rows.push({
+        nome_aluno: nome,
+        cpf,
+        total_parcelas: summary.total_parcelas,
+        parcela: p.numero,
+        valor_parcela: p.valor_parcela,
+        valor_pago: p.valor_pago ?? 0,
+        data_vencimento: p.data_vencimento,
+        data_pagamento: p.data_pagamento ?? '',
+        status: p.status === 'pago' ? 'Pago' : p.status === 'em_atraso' ? 'Em atraso' : 'Pendente',
+      });
+    }
+  }
+  return rows;
+}
+
+export function exportToCSV(rows: ExportRow[], filename = 'financeiro-alunos.csv'): void {
+  const header = 'Nome;CPF;Total parcelas;Parcela;Valor parcela;Valor pago;Data venc.;Data pag.;Status';
+  const body = rows
+    .map(
+      (r) =>
+        `${escapeCSV(r.nome_aluno)};${escapeCSV(r.cpf)};${r.total_parcelas};${r.parcela};${r.valor_parcela.toFixed(2)};${r.valor_pago.toFixed(2)};${r.data_vencimento};${r.data_pagamento};${r.status}`
+    )
+    .join('\n');
+  const blob = new Blob(['\uFEFF' + header + '\n' + body], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function escapeCSV(val: string): string {
+  const s = String(val ?? '');
+  if (/[;\n"]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+// --- Importação CSV
+
+export interface ImportRow {
+  nome_aluno: string;
+  cpf: string;
+  total_parcelas: number;
+  parcela_paga: number;
+  valor_parcela: number;
+  valor_pago: number;
+  data_pagamento: string;
+}
+
+export function parseCSVImport(text: string): ImportRow[] {
+  const lines = text.trim().split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length < 2) return [];
+  const header = lines[0].toLowerCase();
+  const sep = header.includes(';') ? ';' : ',';
+  const cols = lines[0].split(sep).map((c) => c.trim().toLowerCase().replace(/\s+/g, '_'));
+  const rows: ImportRow[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cells = parseCSVLine(lines[i], sep);
+    const row: Record<string, string> = {};
+    cols.forEach((c, j) => (row[c] = cells[j] ?? ''));
+    const cpf = (row.cpf ?? '').replace(/\D/g, '');
+    const total_parcelas = parseInt(row.total_parcelas ?? '0', 10) || 0;
+    const parcela_paga = parseInt(row.parcela_paga ?? row.parcela ?? '0', 10) || 0;
+    const valor_parcela = parseFloat(String(row.valor_parcela ?? '0').replace(',', '.')) || 0;
+    const valor_pago = parseFloat(String(row.valor_pago ?? '0').replace(',', '.')) || 0;
+    let data_pagamento = (row.data_pagamento ?? '').trim();
+    if (data_pagamento && /^\d{2}\/\d{2}\/\d{4}$/.test(data_pagamento)) {
+      const [d, m, y] = data_pagamento.split('/');
+      data_pagamento = `${y}-${m}-${d}`;
+    }
+    if (row.nome_aluno || cpf || parcela_paga) {
+      rows.push({
+        nome_aluno: (row.nome_aluno ?? '').trim(),
+        cpf,
+        total_parcelas,
+        parcela_paga,
+        valor_parcela,
+        valor_pago,
+        data_pagamento,
+      });
+    }
+  }
+  return rows;
+}
+
+function parseCSVLine(line: string, sep: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      inQuotes = !inQuotes;
+    } else if (inQuotes) {
+      cur += c === '"' && line[i + 1] === '"' ? (i++, '"') : c;
+    } else if (c === sep) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += c;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/** Importa baixas: identifica aluno por CPF (ou nome), insere em student_finance_payments. Retorna { ok, errors }. */
+export async function importBaixas(rows: ImportRow[]): Promise<{ ok: number; errors: string[] }> {
+  const students = await getStudents();
+  const errors: string[] = [];
+  let ok = 0;
+  for (const row of rows) {
+    const aluno = students.find(
+      (s) =>
+        (row.cpf && (s.cpf ?? '').replace(/\D/g, '') === row.cpf) ||
+        (row.nome_aluno && (s.name ?? '').toLowerCase().includes(row.nome_aluno.toLowerCase()))
+    );
+    if (!aluno) {
+      errors.push(`Aluno não encontrado: ${row.nome_aluno || row.cpf}`);
+      continue;
+    }
+    const primeiraData = aluno.data_vencimento?.slice(0, 10);
+    if (!primeiraData) {
+      errors.push(`Aluno ${aluno.name} sem data de vencimento`);
+      continue;
+    }
+    const dataVenc = addMonths(primeiraData, row.parcela_paga - 1);
+    const dataPag = row.data_pagamento?.slice(0, 10) || HOJE();
+    const res = await insertFinancePayment({
+      student_id: aluno.id,
+      parcela_numero: row.parcela_paga,
+      valor_parcela: row.valor_parcela,
+      valor_pago: row.valor_pago,
+      data_vencimento: dataVenc,
+      data_pagamento: dataPag,
+    });
+    if (res) ok++;
+    else errors.push(`Falha ao lançar parcela ${row.parcela_paga} para ${aluno.name}`);
+  }
+  return { ok, errors };
+}

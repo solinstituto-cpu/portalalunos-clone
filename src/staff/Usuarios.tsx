@@ -1,0 +1,1702 @@
+import { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { 
+  getDefaultPermissions, type SystemUserItem, type UserRole, type UserPermission,
+  sanitizeUserForStorage, safeSetItem
+} from '../lib/storage';
+import { supabase } from '../lib/supabase';
+import { getCourses, getTurmas, getDisciplinas, getStudent, upsertStudent, deleteStudent, 
+  getStudentEnrollments, upsertTurma, upsertTeacher, getEnrollmentsFromTable, upsertStudentEnrollment,
+  uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses,
+  type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus } from '../lib/supabaseService';
+import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
+
+// Mapeamento de roles: Frontend (português) <-> Supabase (inglês)
+const ROLE_TO_SUPABASE: Record<string, string> = {
+  'admin': 'admin',
+  'coordenador': 'coordinator',
+  'funcionario': 'staff',
+  'secretaria': 'secretary',
+  'professor': 'teacher',
+  'aluno': 'student'
+};
+
+const ROLE_FROM_SUPABASE: Record<string, UserRole> = {
+  'admin': 'admin',
+  'coordinator': 'coordenador',
+  'staff': 'funcionario',
+  'secretary': 'secretaria',
+  'teacher': 'professor',
+  'student': 'aluno'
+};
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Administrador',
+  coordenador: 'Coordenador',
+  funcionario: 'Funcionário',
+  secretaria: 'Secretária',
+  professor: 'Professor',
+  aluno: 'Aluno'
+};
+
+const PERMISSION_LABELS: Record<UserPermission, string> = {
+  users_manage: 'Gerenciar Usuários',
+  courses_manage: 'Gerenciar Cursos',
+  students_manage: 'Gerenciar Alunos',
+  teachers_manage: 'Gerenciar Professores',
+  schedule_manage: 'Gerenciar Agenda',
+  materials_manage: 'Gerenciar Materiais',
+  exams_manage: 'Gerenciar Provas',
+  exams_view: 'Visualizar Provas',
+  rooms_manage: 'Gerenciar Salas',
+  reports_view: 'Ver Relatórios',
+  financial_manage: 'Gerenciar Financeiro',
+  students_view: 'Visualizar Alunos',
+  schedule_view: 'Visualizar Agenda',
+  materials_view: 'Visualizar Materiais',
+  courses_view: 'Visualizar Cursos',
+  sales_refund: 'Estornar Vendas',
+  delete_professionals: 'Excluir Profissionais',
+  delete_patients: 'Excluir Pacientes',
+  delete_appointments: 'Excluir Consultas',
+  delete_movements: 'Excluir Movimentações',
+  delete_categories: 'Excluir Categorias',
+  delete_students: 'Excluir Alunos',
+  delete_courses: 'Excluir Cursos',
+  delete_disciplines: 'Excluir Disciplinas',
+  delete_classes: 'Excluir Turmas',
+  delete_rooms: 'Excluir Salas',
+  delete_materials: 'Excluir Materiais',
+  delete_exams: 'Excluir Provas',
+  student_preview: 'Visualizar como Aluno',
+  secretaria_manage: 'Gerenciar Secretaria',
+  holidays_manage: 'Gerenciar Férias e Feriados',
+  delete_holidays: 'Excluir Férias e Feriados',
+  products_edit: 'Editar Produtos',
+  products_delete: 'Excluir Produtos',
+  professionals_edit: 'Editar Profissionais',
+  professionals_delete: 'Excluir Profissionais',
+  config_escola: 'Configurações da Escola'
+};
+
+export default function Usuarios() {
+  const [users, setUsers] = useState<SystemUserItem[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [editingUser, setEditingUser] = useState<SystemUserItem | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [roleFilter, setRoleFilter] = useState<UserRole | ''>('');
+  const [activeTab, setActiveTab] = useState<UserRole | 'todos'>('todos');
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [turmas, setTurmas] = useState<TurmaItem[]>([]);
+  const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
+  const [enrollments, setEnrollments] = useState<Array<{ 
+    id?: string;
+    courseId: string; 
+    turmaId: string; 
+    disciplinaIds: string[];
+    statusId?: string; // Status da matrícula
+    // Campos financeiros por matrícula
+    numParcelas: number | '';
+    dataVencimento: string;
+    valorSemDesconto: number | '';
+    valorComDesconto: number | '';
+    vendidoPor: string;
+  }>>([]);
+  const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
+
+  // Form state
+  const [formData, setFormData] = useState<{
+    username: string;
+    email: string;
+    password: string;
+    name: string;
+    role: UserRole;
+    permissions: UserPermission[];
+    phone: string;
+    cpf: string;
+    rg: string;
+    address: string;
+    city: string;
+    state: string;
+    zipCode: string;
+    department: string;
+    isActive: boolean;
+    courseId: string; // Curso principal (compatibilidade)
+    courseIds: string[]; // Múltiplos cursos
+    turmaId: string;
+    enrolledDisciplinas: string[];
+    materialsAccess: boolean;
+    materialsBlockMessage: string;
+    photoUrl: string; // Foto do perfil (base64 ou URL)
+    birthDate: string; // Data de nascimento (aluno) — usada pelo Notificador de aniversário
+  }>({
+    username: '',
+    email: '',
+    password: '',
+    name: '',
+    role: 'funcionario',
+    permissions: [],
+    phone: '',
+    cpf: '',
+    rg: '',
+    address: '',
+    city: '',
+    state: '',
+    zipCode: '',
+    department: '',
+    isActive: true,
+    courseId: '',
+    courseIds: [],
+    turmaId: '',
+    enrolledDisciplinas: [],
+    materialsAccess: true,
+    materialsBlockMessage: '',
+    photoUrl: '',
+    birthDate: ''
+  });
+
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string>('');
+
+  useEffect(() => {
+    loadData();
+    loadAuxData();
+  }, []);
+
+  const loadAuxData = async () => {
+    try {
+      const [coursesData, turmasData, disciplinasData, statusesData] = await Promise.all([
+        getCourses(),
+        getTurmas(),
+        getDisciplinas(),
+        getEnrollmentStatuses()
+      ]);
+      setCourses(coursesData);
+      setTurmas(turmasData);
+      setDisciplinas(disciplinasData);
+      setEnrollmentStatuses(statusesData);
+    } catch (error) {
+      console.error('Erro ao carregar dados auxiliares:', error);
+    }
+  };
+
+  // Abrir formulário quando vier de Alunos (Novo Aluno ou Editar)
+  useEffect(() => {
+    const state = location.state as { openNewFormWithRole?: UserRole; editUserId?: string } | null;
+    if (!state) return;
+    if (state.openNewFormWithRole) {
+      resetForm();
+      setFormData(prev => ({ ...prev, role: state.openNewFormWithRole! }));
+      setShowForm(true);
+      setActiveTab(state.openNewFormWithRole);
+      setRoleFilter(state.openNewFormWithRole);
+      navigate(location.pathname, { replace: true, state: {} });
+    } else if (state.editUserId) {
+      const user = users.find((u: SystemUserItem) => u.id === state.editUserId!);
+      if (user) {
+        setFormData({
+          username: user.username,
+          email: user.email,
+          password: '',
+          name: user.name,
+          role: user.role,
+          permissions: [...user.permissions],
+          phone: user.phone || '',
+          cpf: user.cpf || '',
+          rg: user.rg || '',
+          address: user.address || '',
+          city: user.city || '',
+          state: user.state || '',
+          zipCode: user.zipCode || '',
+          department: user.department || '',
+          isActive: user.isActive,
+          courseId: user.courseId || '',
+          courseIds: user.courseIds || (user.courseId ? [user.courseId] : []),
+          turmaId: user.turmaId || '',
+          enrolledDisciplinas: user.enrolledDisciplinas || [],
+          materialsAccess: user.materialsAccess !== false,
+          materialsBlockMessage: user.materialsBlockMessage || '',
+          photoUrl: user.photoUrl || '',
+          birthDate: user.birthDate ?? ''
+        });
+        setEditingUser(user);
+        setShowForm(true);
+        setActiveTab(user.role);
+        setRoleFilter(user.role);
+        
+        // Carregar enrollments com dados financeiros se for aluno
+        if (user.role === 'aluno') {
+          getEnrollmentsFromTable(user.id).then(studentEnrollments => {
+            setEnrollments(studentEnrollments.map(e => ({
+              id: e.id,
+              courseId: e.course_id,
+              turmaId: e.turma_id || '',
+              disciplinaIds: e.disciplina_ids || [],
+              statusId: e.status_id || undefined,
+              numParcelas: e.num_parcelas ?? '',
+              dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
+              valorSemDesconto: e.valor_sem_desconto ?? '',
+              valorComDesconto: e.valor_com_desconto ?? '',
+              vendidoPor: e.vendido_por ?? ''
+            })));
+          });
+          getStudent(user.id).then(student => {
+            if (student) {
+              const bd = student.birth_date ? String(student.birth_date).slice(0, 10) : '';
+              setFormData(prev => ({ ...prev, birthDate: bd }));
+            }
+          });
+        }
+      }
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [location.state]);
+
+  const loadData = async () => {
+    try {
+      // Carregar usuários do Supabase
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .order('name', { ascending: true });
+      
+      if (error) {
+        console.error('Erro ao carregar usuários:', error);
+        return;
+      }
+      
+      // Mapear para o formato esperado (convertendo role do Supabase para português)
+      const mappedUsers: SystemUserItem[] = (data || []).map((u: any) => {
+        const role = ROLE_FROM_SUPABASE[u.role] || 'aluno';
+        const rawPerm = u.permissions;
+        const savedPermissions = rawPerm != null
+          ? (Array.isArray(rawPerm) ? rawPerm : (typeof rawPerm === 'string' ? (() => { try { return JSON.parse(rawPerm); } catch { return []; } })() : []))
+          : [];
+        return {
+        id: u.id,
+        username: u.email?.split('@')[0] || '',
+        email: u.email || '',
+        password: u.password || '',
+        name: u.name || '',
+        role,
+        permissions: (savedPermissions && savedPermissions.length > 0) ? savedPermissions : getDefaultPermissions(role),
+        isActive: u.status === 'active',
+        phone: u.phone || '',
+        cpf: u.cpf || '',
+        rg: u.rg || '',
+        address: u.address || '',
+        city: u.city || '',
+        state: u.state || '',
+        zipCode: u.zip_code || '',
+        courseId: u.course_id || '',
+        courseIds: u.course_id ? [u.course_id] : [],
+        turmaId: u.turma_id || '',
+        enrolledDisciplinas: u.enrolled_disciplinas || [],
+        materialsAccess: u.materials_access ?? true,
+        materialsBlockMessage: u.materials_block_message || '',
+        lastLogin: u.last_login ? new Date(u.last_login).getTime() : undefined,
+        createdAt: u.created_at ? new Date(u.created_at).getTime() : Date.now(),
+        photoUrl: u.photo_url || '',
+        birthDate: u.birth_date ? String(u.birth_date).slice(0, 10) : ''
+      };
+      });
+
+      // Garantir ordenação alfabética por nome no frontend
+      mappedUsers.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' }));
+      
+      console.log('✅ Usuários carregados do Supabase:', mappedUsers.length);
+      setUsers(mappedUsers);
+    } catch (err) {
+      console.error('Erro ao carregar usuários:', err);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formData.email.trim() || !formData.name.trim()) {
+      alert('Email e nome são obrigatórios!');
+      return;
+    }
+
+    // CPF é obrigatório
+    const cpfClean = formData.cpf.replace(/\D/g, '');
+    if (!cpfClean || cpfClean.length !== 11) {
+      alert('CPF é obrigatório e deve ter 11 dígitos!');
+      return;
+    }
+
+    if (!editingUser && !formData.password.trim()) {
+      alert('Senha é obrigatória para novos usuários!');
+      return;
+    }
+
+    // Verificar se CPF já existe no Supabase (apenas para novos usuários ou se mudou o CPF)
+    if (!editingUser || editingUser.cpf !== formData.cpf.trim()) {
+      const { data: existingCpf } = await supabase
+        .from('users')
+        .select('id')
+        .eq('cpf', formData.cpf.trim())
+        .maybeSingle();
+      if (existingCpf) {
+        alert('Já existe um usuário com este CPF!');
+        return;
+      }
+    }
+
+    // Verificar se email já existe no Supabase (apenas para novos usuários ou se mudou o email)
+    if (!editingUser || editingUser.email !== formData.email.trim()) {
+      const { data: existingUser } = await supabase
+        .from('users')
+        .select('id')
+        .eq('email', formData.email.trim())
+        .neq('id', editingUser?.id || '')
+        .maybeSingle();
+      
+      if (existingUser) {
+        alert('Este email já está cadastrado no sistema!');
+        return;
+      }
+    }
+
+    try {
+      // Converter role do frontend para Supabase
+      const supabaseRole = ROLE_TO_SUPABASE[formData.role] || 'staff';
+      
+      // Se há arquivo de foto pendente, fazer upload para Supabase Storage
+      let photoUrl = formData.photoUrl.trim();
+      if (pendingPhotoFile) {
+        try {
+          const userId = editingUser?.id || `temp-${Date.now()}`;
+          photoUrl = await uploadProfilePhoto(pendingPhotoFile, userId);
+        } catch (uploadError: any) {
+          alert(uploadError.message || 'Erro ao fazer upload da foto.');
+          return;
+        }
+      }
+      
+      if (editingUser) {
+        // ATUALIZAR usuário diretamente no Supabase (não enviar 'permissions' se a coluna não existir na tabela)
+        const updates: Record<string, unknown> = {
+          email: formData.email.trim(),
+          name: formData.name.trim(),
+          role: supabaseRole,
+          phone: formData.phone.trim() || null,
+          cpf: formData.cpf.trim() || null,
+          rg: formData.rg.trim() || null,
+          address: formData.address.trim() || null,
+          city: formData.city.trim() || null,
+          state: formData.state.trim() || null,
+          zip_code: formData.zipCode.trim() || null,
+          status: formData.isActive ? 'active' : 'inactive',
+          photo_url: photoUrl || null,
+          birth_date: formData.birthDate?.trim() || null,
+        };
+        
+        // Atualizar senha apenas se fornecida
+        if (formData.password.trim()) {
+          updates.password = formData.password.trim();
+        }
+        
+        // Para alunos: course_id, turma_id e enrolled_disciplinas vêm da primeira matrícula (tudo em users)
+        if (formData.role === 'aluno') {
+          const firstEnrollment = enrollments.find(e => e.courseId && e.turmaId);
+          updates.course_id = firstEnrollment?.courseId ?? null;
+          updates.turma_id = firstEnrollment?.turmaId ?? null;
+          updates.materials_access = formData.materialsAccess;
+          updates.materials_block_message = formData.materialsBlockMessage || null;
+          updates.enrolled_disciplinas = (firstEnrollment?.disciplinaIds?.length ? firstEnrollment.disciplinaIds : formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : []) as string[];
+        } else {
+          updates.course_id = null;
+          updates.turma_id = null;
+          updates.enrolled_disciplinas = [];
+        }
+        
+        const { error } = await supabase.from('users').update(updates).eq('id', editingUser.id);
+        
+        if (error) {
+          console.error('Erro ao atualizar usuário:', error);
+          alert('❌ Erro ao atualizar usuário no banco de dados.');
+          return;
+        }
+        
+        // Sincronizar tabela students (fonte única: course_ids, turma_ids, enrollments_extra)
+        if (formData.role === 'aluno') {
+          const valid = enrollments.filter(e => e.courseId && e.turmaId);
+          const courseIds = valid.map(e => e.courseId);
+          const turmaIds = valid.map(e => e.turmaId);
+          const enrollmentsExtra = enrollments.map(e => ({ disciplina_ids: e.disciplinaIds || [] }));
+          const firstEnrollment = valid[0];
+          await upsertStudent({
+            id: editingUser.id,
+            user_id: editingUser.id,
+            name: formData.name.trim(),
+            email: formData.email.trim(),
+            phone: formData.phone.trim() || undefined,
+            course_id: firstEnrollment?.courseId ?? null,
+            turma_id: firstEnrollment?.turmaId ?? null,
+            course_ids: courseIds.length > 0 ? courseIds : null,
+            turma_ids: turmaIds.length > 0 ? turmaIds : null,
+            enrollments_extra: enrollmentsExtra,
+            birth_date: formData.birthDate?.trim() || undefined,
+            status: formData.isActive ? 'ativo' : 'inativo',
+            materials_access: formData.materialsAccess,
+            materials_block_message: formData.materialsBlockMessage || undefined,
+            photo_url: photoUrl || undefined,
+          });
+          
+          // Salvar dados financeiros de cada enrollment na tabela student_enrollments
+          for (const enrollment of valid) {
+            await upsertStudentEnrollment({
+              id: enrollment.id,
+              student_id: editingUser.id,
+              course_id: enrollment.courseId,
+              turma_id: enrollment.turmaId || null,
+              disciplina_ids: enrollment.disciplinaIds || [],
+              status_id: enrollment.statusId || null,
+              num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
+              data_vencimento: enrollment.dataVencimento || null,
+              valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
+              valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
+              vendido_por: enrollment.vendidoPor || null,
+            });
+          }
+          
+          const turmasList = await getTurmas();
+          const newTurmaIds = valid.map(e => e.turmaId);
+          for (const t of turmasList) {
+            const ids = t.student_ids ?? [];
+            const hasUser = ids.includes(editingUser.id);
+            const shouldHave = newTurmaIds.includes(t.id);
+            if (shouldHave && !hasUser) {
+              await upsertTurma({ ...t, student_ids: [...ids, editingUser.id] });
+            } else if (!shouldHave && hasUser) {
+              await upsertTurma({ ...t, student_ids: ids.filter(id => id !== editingUser.id) });
+            }
+          }
+        }
+        
+        console.log('✅ Usuário atualizado no Supabase');
+        alert('✅ Usuário atualizado com sucesso!');
+        setShowForm(false);
+        setEditingUser(null);
+        loadData();
+        
+        // Forçar atualização se for o próprio usuário logado
+        const currentUserId = JSON.parse(localStorage.getItem('currentUser') || '{}')?.id;
+        if (currentUserId === editingUser.id) {
+          // Re-buscar dados atualizados
+          const { data: updatedUser } = await supabase.from('users').select('*').eq('id', editingUser.id).single();
+          if (updatedUser) {
+            const rawP = (updatedUser as { permissions?: unknown }).permissions;
+            const perms = rawP != null ? (Array.isArray(rawP) ? rawP : (typeof rawP === 'string' ? (() => { try { return JSON.parse(rawP); } catch { return []; } })() : [])) : getDefaultPermissions(ROLE_FROM_SUPABASE[updatedUser.role] || 'aluno');
+            const normalizedUser = {
+              ...updatedUser,
+              courseId: updatedUser.course_id,
+              courseIds: updatedUser.course_id ? [updatedUser.course_id] : [],
+              turmaId: updatedUser.turma_id,
+              role: ROLE_FROM_SUPABASE[updatedUser.role] || 'aluno',
+              permissions: perms,
+              photoUrl: (updatedUser as { photo_url?: string }).photo_url || undefined
+            };
+            const sanitized = sanitizeUserForStorage(normalizedUser as unknown as Record<string, unknown>);
+            safeSetItem('currentUser', JSON.stringify(sanitized));
+            safeSetItem('role', normalizedUser.role);
+            window.dispatchEvent(new Event('currentUserUpdated'));
+          }
+        }
+      } else {
+        // CRIAR novo usuário diretamente no Supabase (não enviar 'permissions' se a coluna não existir)
+        const newUser: Record<string, unknown> = {
+          email: formData.email.trim(),
+          name: formData.name.trim(),
+          password: formData.password.trim(),
+          role: supabaseRole,
+          status: formData.isActive ? 'active' : 'inactive',
+          phone: formData.phone.trim() || null,
+          cpf: formData.cpf.trim() || null,
+          rg: formData.rg.trim() || null,
+          address: formData.address.trim() || null,
+          city: formData.city.trim() || null,
+          state: formData.state.trim() || null,
+          zip_code: formData.zipCode.trim() || null,
+          photo_url: photoUrl || null,
+          birth_date: formData.birthDate?.trim() || null,
+        };
+        
+        // Para alunos: course_id, turma_id e enrolled_disciplinas vêm da primeira matrícula (tudo em users)
+        if (formData.role === 'aluno') {
+          const firstEnrollment = enrollments.find(e => e.courseId && e.turmaId);
+          newUser.course_id = firstEnrollment?.courseId ?? null;
+          newUser.turma_id = firstEnrollment?.turmaId ?? null;
+          newUser.materials_access = formData.materialsAccess;
+          newUser.materials_block_message = formData.materialsBlockMessage || null;
+          newUser.enrolled_disciplinas = (firstEnrollment?.disciplinaIds?.length ? firstEnrollment.disciplinaIds : formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : []) as string[];
+        }
+        
+        const { data: createdUser, error } = await supabase.from('users').insert(newUser).select().single();
+        
+        if (error) {
+          console.error('Erro ao criar usuário:', error);
+          alert('❌ Erro ao criar usuário no banco de dados: ' + error.message);
+          return;
+        }
+        
+        // Sincronizar tabela students (fonte única: course_ids, turma_ids, enrollments_extra)
+        if (formData.role === 'aluno' && createdUser) {
+          const uid = (createdUser as { id: string }).id;
+          const valid = enrollments.filter(e => e.courseId && e.turmaId);
+          const courseIds = valid.map(e => e.courseId);
+          const turmaIds = valid.map(e => e.turmaId);
+          const enrollmentsExtra = enrollments.map(e => ({ disciplina_ids: e.disciplinaIds || [] }));
+          const firstEnrollment = valid[0];
+          await upsertStudent({
+            id: uid,
+            user_id: uid,
+            name: formData.name.trim(),
+            email: formData.email.trim(),
+            phone: formData.phone.trim() || undefined,
+            course_id: firstEnrollment?.courseId ?? null,
+            turma_id: firstEnrollment?.turmaId ?? null,
+            course_ids: courseIds.length > 0 ? courseIds : null,
+            turma_ids: turmaIds.length > 0 ? turmaIds : null,
+            enrollments_extra: enrollmentsExtra,
+            birth_date: formData.birthDate?.trim() || undefined,
+            status: formData.isActive ? 'ativo' : 'inativo',
+            materials_access: formData.materialsAccess,
+            materials_block_message: formData.materialsBlockMessage || undefined,
+            photo_url: photoUrl || undefined,
+          });
+          
+          // Salvar dados financeiros de cada enrollment na tabela student_enrollments
+          for (const enrollment of valid) {
+            await upsertStudentEnrollment({
+              id: enrollment.id,
+              student_id: uid,
+              course_id: enrollment.courseId,
+              turma_id: enrollment.turmaId || null,
+              disciplina_ids: enrollment.disciplinaIds || [],
+              status_id: enrollment.statusId || null,
+              num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
+              data_vencimento: enrollment.dataVencimento || null,
+              valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
+              valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
+              vendido_por: enrollment.vendidoPor || null,
+            });
+          }
+          
+          if (valid.length > 0) {
+            const turmasList = await getTurmas();
+            for (const enrollment of valid) {
+              const turma = turmasList.find((t) => t.id === enrollment.turmaId);
+              if (turma) {
+                const ids = turma.student_ids ?? [];
+                if (!ids.includes(uid)) {
+                  await upsertTurma({ ...turma, student_ids: [...ids, uid] });
+                }
+              }
+            }
+          }
+        }
+        
+        // Sincronizar tabela teachers (professor aparece na aba Professores)
+        const createdRole = (createdUser as { role?: string })?.role;
+        const isProfessor = formData.role === 'professor' || createdRole === 'teacher';
+        if (isProfessor && createdUser) {
+          const uid = (createdUser as { id: string }).id;
+          const teacherResult = await upsertTeacher({
+            id: uid,
+            user_id: uid,
+            name: formData.name.trim(),
+            email: formData.email.trim(),
+            phone: formData.phone.trim() || undefined,
+            status: formData.isActive ? 'ativo' : 'inativo',
+          });
+          if (teacherResult.error) {
+            console.error('Erro ao registrar professor na tabela teachers:', teacherResult.error);
+            alert('⚠️ Usuário criado, mas não foi possível registrar na aba Professores.\n\nErro: ' + teacherResult.error.message);
+          }
+        }
+        
+        console.log('✅ Novo usuário criado no Supabase');
+        alert(`✅ Usuário "${formData.name.trim()}" criado com sucesso!`);
+      }
+      
+      loadData();
+      resetForm();
+      
+    } catch (error) {
+      console.error('Erro ao salvar usuário:', error);
+      alert('❌ Erro ao salvar usuário. Verifique os dados e tente novamente.');
+    }
+  };
+
+  const resetForm = () => {
+    setEnrollments([]);
+    setFormData({
+      username: '',
+      email: '',
+      password: '',
+      name: '',
+      role: 'funcionario',
+      permissions: [],
+      phone: '',
+      cpf: '',
+      rg: '',
+      address: '',
+      city: '',
+      state: '',
+      zipCode: '',
+      department: '',
+      isActive: true,
+      courseId: '',
+      courseIds: [],
+      turmaId: '',
+      enrolledDisciplinas: [],
+      materialsAccess: true,
+      materialsBlockMessage: '',
+      photoUrl: '',
+      birthDate: ''
+    });
+    setEditingUser(null);
+    setShowForm(false);
+    setPendingPhotoFile(null);
+    setPhotoPreview('');
+  };
+
+  const handleEdit = async (user: SystemUserItem) => {
+    setFormData({
+      username: user.username,
+      email: user.email,
+      password: '',
+      name: user.name,
+      role: user.role,
+      permissions: [...user.permissions],
+      phone: user.phone || '',
+      cpf: user.cpf || '',
+      rg: user.rg || '',
+      address: user.address || '',
+      city: user.city || '',
+      state: user.state || '',
+      zipCode: user.zipCode || '',
+      department: user.department || '',
+      isActive: user.isActive,
+      courseId: user.courseId || '',
+      courseIds: user.courseIds || (user.courseId ? [user.courseId] : []),
+      turmaId: user.turmaId || '',
+      enrolledDisciplinas: user.enrolledDisciplinas || [],
+      materialsAccess: user.materialsAccess !== false,
+      materialsBlockMessage: user.materialsBlockMessage || '',
+      photoUrl: user.photoUrl || '',
+      birthDate: user.birthDate ?? ''
+    });
+    setEditingUser(user);
+
+    if (user.role === 'aluno') {
+      const [studentEnrollments, student] = await Promise.all([getEnrollmentsFromTable(user.id), getStudent(user.id)]);
+      setEnrollments(studentEnrollments.map(e => ({
+        id: e.id,
+        courseId: e.course_id,
+        turmaId: e.turma_id || '',
+        disciplinaIds: e.disciplina_ids || [],
+        statusId: e.status_id || undefined,
+        numParcelas: e.num_parcelas ?? '',
+        dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
+        valorSemDesconto: e.valor_sem_desconto ?? '',
+        valorComDesconto: e.valor_com_desconto ?? '',
+        vendidoPor: e.vendido_por ?? ''
+      })));
+      setFormData(prev => ({
+        ...prev,
+        birthDate: student?.birth_date ? String(student.birth_date).slice(0, 10) : (prev.birthDate ?? '')
+      }));
+    } else {
+      setEnrollments([]);
+    }
+    setShowForm(true);
+  };
+
+  const handleDelete = async (id: string) => {
+    const user = users.find(u => u.id === id);
+    if (!user) return;
+
+    if (user.role === 'admin' && users.filter(u => u.role === 'admin' && u.isActive).length === 1) {
+      alert('Não é possível excluir o último administrador ativo do sistema!');
+      return;
+    }
+
+    if (confirm(`Tem certeza que deseja excluir o usuário "${user.name}"?`)) {
+      if (user.role === 'aluno') {
+        await deleteStudent(id);
+      }
+      const { error } = await supabase.from('users').delete().eq('id', id);
+      if (error) {
+        console.error('Erro ao excluir usuário:', error);
+        alert('❌ Erro ao excluir usuário');
+        return;
+      }
+      loadData();
+    }
+  };
+
+  const toggleUserStatus = async (user: SystemUserItem) => {
+    if (user.role === 'admin' && user.isActive && users.filter(u => u.role === 'admin' && u.isActive).length === 1) {
+      alert('Não é possível desativar o último administrador ativo do sistema!');
+      return;
+    }
+
+    try {
+      const newStatus = user.isActive ? 'inactive' : 'active';
+      const { error } = await supabase
+        .from('users')
+        .update({ status: newStatus })
+        .eq('id', user.id);
+      
+      if (error) {
+        console.error('Erro ao atualizar status:', error);
+        alert('Erro ao atualizar status do usuário');
+        return;
+      }
+      
+      loadData();
+    } catch (err) {
+      console.error('Erro ao atualizar status:', err);
+      alert('Erro ao atualizar status do usuário');
+    }
+  };
+
+  // Atualizar permissões quando o role muda
+  const handleRoleChange = (newRole: UserRole) => {
+    setFormData({
+      ...formData,
+      role: newRole,
+      permissions: getDefaultPermissions(newRole)
+    });
+    // Limpar enrollments se não for mais aluno
+    if (newRole !== 'aluno') {
+      setEnrollments([]);
+    }
+  };
+
+  // Filtrar usuários (por aba e busca)
+  const filteredUsers = users.filter(user => {
+    const matchesSearch = user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         user.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         user.email.toLowerCase().includes(searchTerm.toLowerCase());
+    const roleForFilter = activeTab === 'todos' ? roleFilter : activeTab;
+    const matchesRole = !roleForFilter || user.role === roleForFilter;
+    return matchesSearch && matchesRole;
+  });
+
+  const handleTabChange = (tab: UserRole | 'todos') => {
+    setActiveTab(tab);
+    setRoleFilter(tab === 'todos' ? '' : tab);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Gerenciar Usuários</h1>
+          <p className="text-gray-600">Controle de acesso e permissões do sistema — cadastre aqui alunos, professores e funcionários</p>
+        </div>
+        <div className="flex gap-3">
+          <button
+            onClick={() => { resetForm(); setShowForm(true); }}
+            className="bg-gradient-to-r from-orange-500 to-orange-600 text-white px-6 py-2 rounded-lg hover:from-orange-600 hover:to-orange-700 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105"
+          >
+            + Novo Usuário
+          </button>
+        </div>
+      </div>
+
+      {/* Abas por perfil */}
+      <div className="border-b border-gray-200">
+        <nav className="flex gap-1 flex-wrap">
+          {(['todos', 'aluno', 'professor', 'funcionario', 'secretaria', 'coordenador', 'admin'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => handleTabChange(tab === 'todos' ? 'todos' : tab)}
+              className={`px-4 py-2 rounded-t-lg text-sm font-medium transition-colors ${
+                activeTab === tab
+                  ? 'bg-orange-500 text-white'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              {tab === 'todos' ? 'Todos' : ROLE_LABELS[tab]}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {/* Busca */}
+      <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+        <label className="block text-sm font-medium text-gray-700 mb-1">Buscar usuários</label>
+        <input
+          type="text"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          placeholder="Nome, username ou email..."
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+        />
+      </div>
+
+      {/* Form Modal */}
+      {showForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-50">
+          <div className="bg-white rounded-lg p-6 w-full max-w-4xl max-h-[90vh] overflow-y-auto">
+            <h2 className="text-xl font-bold text-gray-900 mb-6">
+              {editingUser ? 'Editar Usuário' : 'Novo Usuário'}
+            </h2>
+            
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* NOME COMPLETO - Primeiro campo, auto-preenche username */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Nome Completo <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.name}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      // Gerar username automaticamente: primeiro.segundo nome
+                      const parts = name.trim().toLowerCase()
+                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // Remove acentos
+                        .split(/\s+/).filter(Boolean);
+                      const autoUsername = parts.length >= 2 
+                        ? `${parts[0]}.${parts[1]}` 
+                        : parts[0] || '';
+                      setFormData({ 
+                        ...formData, 
+                        name,
+                        username: autoUsername
+                      });
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="Nome completo do usuário"
+                  />
+                  {!editingUser && (
+                    <p className="text-xs text-gray-500 mt-0.5">O username será gerado automaticamente</p>
+                  )}
+                </div>
+
+                {/* CPF - Segundo campo, auto-preenche senha */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    CPF <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.cpf}
+                    onChange={(e) => {
+                      // Máscara de CPF: 000.000.000-00
+                      let value = e.target.value.replace(/\D/g, '');
+                      if (value.length > 11) value = value.slice(0, 11);
+                      if (value.length > 9) {
+                        value = value.replace(/(\d{3})(\d{3})(\d{3})(\d{1,2})/, '$1.$2.$3-$4');
+                      } else if (value.length > 6) {
+                        value = value.replace(/(\d{3})(\d{3})(\d{1,3})/, '$1.$2.$3');
+                      } else if (value.length > 3) {
+                        value = value.replace(/(\d{3})(\d{1,3})/, '$1.$2');
+                      }
+                      // Auto-preencher senha com CPF (apenas dígitos) se for novo usuário
+                      const cpfDigits = e.target.value.replace(/\D/g, '');
+                      const shouldAutoPassword = !editingUser && cpfDigits.length === 11;
+                      setFormData({ 
+                        ...formData, 
+                        cpf: value,
+                        ...(shouldAutoPassword ? { password: cpfDigits } : {})
+                      });
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="000.000.000-00"
+                    maxLength={14}
+                  />
+                  {!editingUser && (
+                    <p className="text-xs text-gray-500 mt-0.5">A senha será preenchida automaticamente com o CPF</p>
+                  )}
+                </div>
+
+                {/* USERNAME - Gerado automaticamente, mas editável */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.username}
+                    onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="usuario.nome"
+                  />
+                  <p className="text-xs text-gray-500 mt-0.5">Gerado a partir do nome (editável)</p>
+                </div>
+
+                {/* SENHA - Preenchida automaticamente com CPF */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    {editingUser ? 'Nova Senha (deixe vazio para manter)' : 'Senha'}
+                  </label>
+                  <input
+                    type="password"
+                    value={formData.password}
+                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="••••••••"
+                  />
+                  {!editingUser && (
+                    <p className="text-xs text-gray-500 mt-0.5">Preenchida com o CPF (editável)</p>
+                  )}
+                </div>
+
+                {/* EMAIL */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Email <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="usuario@escola.com"
+                  />
+                </div>
+
+                {/* Foto do perfil — mesma lógica do Meu Perfil (professor/aluno) */}
+                <div className="md:col-span-2 flex flex-wrap items-center gap-4">
+                  <label className="block text-sm font-medium text-gray-700">Foto do perfil</label>
+                  <div className="flex items-center gap-3">
+                    <div className="w-20 h-20 rounded-full border-2 border-gray-200 overflow-hidden bg-gray-100 flex items-center justify-center text-2xl font-semibold text-gray-500">
+                      {(photoPreview || formData.photoUrl) ? (
+                        <img src={photoPreview || formData.photoUrl} alt="Preview" className="w-full h-full object-cover" />
+                      ) : (
+                        (formData.name || '?').charAt(0).toUpperCase()
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <input
+                        ref={photoInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > MAX_PHOTO_SIZE_MB * 1024 * 1024) {
+                            alert(`A foto deve ter no máximo ${MAX_PHOTO_SIZE_MB}MB. Tamanho atual: ${(file.size / 1024 / 1024).toFixed(1)}MB.`);
+                            return;
+                          }
+                          // Guardar arquivo para upload ao salvar
+                          setPendingPhotoFile(file);
+                          // Mostrar preview local
+                          setPhotoPreview(URL.createObjectURL(file));
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => photoInputRef.current?.click()}
+                        className="px-3 py-1.5 text-sm bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                      >
+                        Alterar foto
+                      </button>
+                      {(formData.photoUrl || photoPreview) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData(f => ({ ...f, photoUrl: '' }));
+                            setPendingPhotoFile(null);
+                            setPhotoPreview('');
+                          }}
+                          className="px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 rounded-lg"
+                        >
+                          Remover foto
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-500 w-full">Máx. {MAX_PHOTO_SIZE_MB}MB. Usada na sidebar, carteirinha e documentos.</p>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Perfil/Cargo *
+                  </label>
+                  <select
+                    value={formData.role}
+                    onChange={(e) => handleRoleChange(e.target.value as UserRole)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                  >
+                    {Object.entries(ROLE_LABELS).map(([role, label]) => (
+                      <option key={role} value={role}>{label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Telefone
+                  </label>
+                  <input
+                    type="tel"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="(11) 99999-9999"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    RG
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.rg}
+                    onChange={(e) => setFormData({ ...formData, rg: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="00.000.000-0"
+                    maxLength={20}
+                  />
+                </div>
+
+                {/* CAMPOS DE ENDEREÇO - CEP primeiro para busca automática */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    CEP
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={formData.zipCode}
+                      onChange={async (e) => {
+                        // Máscara de CEP: 00000-000
+                        let value = e.target.value.replace(/\D/g, '');
+                        if (value.length > 8) value = value.slice(0, 8);
+                        if (value.length > 5) {
+                          value = value.replace(/(\d{5})(\d{1,3})/, '$1-$2');
+                        }
+                        setFormData(prev => ({ ...prev, zipCode: value }));
+                        
+                        // Buscar endereço automaticamente quando CEP completo
+                        const cepClean = value.replace(/\D/g, '');
+                        if (cepClean.length === 8) {
+                          try {
+                            const response = await fetch(`https://viacep.com.br/ws/${cepClean}/json/`);
+                            const data = await response.json();
+                            if (!data.erro) {
+                              setFormData(prev => ({
+                                ...prev,
+                                zipCode: value,
+                                address: data.logradouro ? `${data.logradouro}${data.bairro ? ', ' + data.bairro : ''}` : prev.address,
+                                city: data.localidade || prev.city,
+                                state: data.uf || prev.state
+                              }));
+                            }
+                          } catch (err) {
+                            console.log('Erro ao buscar CEP:', err);
+                          }
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                      placeholder="00000-000"
+                      maxLength={9}
+                    />
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5">Digite o CEP para preencher o endereço automaticamente</p>
+                </div>
+
+                <div className="md:col-span-1">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Endereço
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.address}
+                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="Rua, número, complemento, bairro"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Cidade
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.city}
+                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="São Paulo"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    UF
+                  </label>
+                  <select
+                    value={formData.state}
+                    onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                  >
+                    <option value="">Selecione</option>
+                    <option value="AC">AC</option>
+                    <option value="AL">AL</option>
+                    <option value="AP">AP</option>
+                    <option value="AM">AM</option>
+                    <option value="BA">BA</option>
+                    <option value="CE">CE</option>
+                    <option value="DF">DF</option>
+                    <option value="ES">ES</option>
+                    <option value="GO">GO</option>
+                    <option value="MA">MA</option>
+                    <option value="MT">MT</option>
+                    <option value="MS">MS</option>
+                    <option value="MG">MG</option>
+                    <option value="PA">PA</option>
+                    <option value="PB">PB</option>
+                    <option value="PR">PR</option>
+                    <option value="PE">PE</option>
+                    <option value="PI">PI</option>
+                    <option value="RJ">RJ</option>
+                    <option value="RN">RN</option>
+                    <option value="RS">RS</option>
+                    <option value="RO">RO</option>
+                    <option value="RR">RR</option>
+                    <option value="SC">SC</option>
+                    <option value="SP">SP</option>
+                    <option value="SE">SE</option>
+                    <option value="TO">TO</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Data de nascimento
+                  </label>
+                  <input
+                    type="date"
+                    value={formData.birthDate}
+                    onChange={(e) => setFormData({ ...formData, birthDate: e.target.value })}
+                    title="Formato: dia/mês/ano"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                  />
+                  <p className="text-xs text-gray-500 mt-0.5">Usada pelo Notificador de aniversário (e-mail no dia do aniversário). Formato: dia/mês/ano.</p>
+                </div>
+
+                {/* Campos específicos para alunos: única forma de matrícula é "+ Adicionar Matrícula" */}
+                {formData.role === 'aluno' && (
+                  <>
+                    {/* Seção de Matrículas (Curso + Turma + Disciplinas) — única forma de matricular */}
+                    <div className="md:col-span-2">
+                      <div className="flex justify-between items-center mb-3">
+                        <label className="block text-sm font-medium text-gray-700">
+                          Matrículas (Curso + Turma + Disciplinas)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            // Pegar o status padrão (Pré-Matrícula)
+                            const defaultStatus = enrollmentStatuses.find(s => s.name === 'Pré-Matrícula');
+                            setEnrollments([...enrollments, { 
+                              courseId: '', 
+                              turmaId: '', 
+                              disciplinaIds: [],
+                              statusId: defaultStatus?.id || '',
+                              numParcelas: '',
+                              dataVencimento: '',
+                              valorSemDesconto: '',
+                              valorComDesconto: '',
+                              vendidoPor: ''
+                            }]);
+                          }}
+                          className="px-3 py-1 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700"
+                        >
+                          + Adicionar Matrícula
+                        </button>
+                      </div>
+                      
+                      <div className="space-y-4">
+                        {enrollments.map((enrollment, idx) => (
+                          <div key={idx} className="p-4 border border-gray-300 rounded-lg bg-gray-50">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
+                              <div>
+                                <label className="block text-xs font-medium text-gray-700 mb-1">Curso *</label>
+                                <select
+                                  value={enrollment.courseId}
+                                  onChange={(e) => {
+                                    const updated = [...enrollments];
+                                    updated[idx].courseId = e.target.value;
+                                    updated[idx].turmaId = ''; // Reset turma ao mudar curso
+                                    updated[idx].disciplinaIds = [];
+                                    setEnrollments(updated);
+                                  }}
+                                  className="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:ring-orange-500"
+                                >
+                                  <option value="">Selecione um curso</option>
+                                  {courses.map(c => (
+                                    <option key={c.id} value={c.id}>{c.name}</option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-gray-700 mb-1">Turma *</label>
+                                <select
+                                  value={enrollment.turmaId}
+                                  onChange={(e) => {
+                                    const updated = [...enrollments];
+                                    updated[idx].turmaId = e.target.value;
+                                    // Pré-selecionar todas as disciplinas da turma
+                                    const turma = turmas.find(t => t.id === e.target.value);
+                                    if (turma) {
+                                      const turmaDisciplinas = turma.disciplina_ids && turma.disciplina_ids.length > 0
+                                        ? turma.disciplina_ids
+                                        : (turma.disciplina_id ? [turma.disciplina_id] : []);
+                                      updated[idx].disciplinaIds = turmaDisciplinas;
+                                    }
+                                    setEnrollments(updated);
+                                  }}
+                                  className="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:ring-orange-500"
+                                  disabled={!enrollment.courseId}
+                                >
+                                  <option value="">Selecione uma turma</option>
+                                  {turmas.filter(t => t.course_id === enrollment.courseId).map(t => (
+                                    <option key={t.id} value={t.id}>{t.name}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+                            
+                            {/* Status da Matrícula */}
+                            <div className="mb-3">
+                              <label className="block text-xs font-medium text-gray-700 mb-1">Status da Matrícula</label>
+                              <div className="flex flex-wrap gap-1">
+                                {enrollmentStatuses.map(status => (
+                                  <button
+                                    key={status.id}
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = [...enrollments];
+                                      updated[idx].statusId = status.id;
+                                      setEnrollments(updated);
+                                    }}
+                                    className={`px-2 py-1 text-xs rounded-full border-2 transition-all ${
+                                      enrollment.statusId === status.id
+                                        ? 'ring-2 ring-offset-1 ring-blue-500 font-medium'
+                                        : 'hover:opacity-80'
+                                    }`}
+                                    style={{
+                                      backgroundColor: enrollment.statusId === status.id ? status.color : status.color + '20',
+                                      borderColor: status.color,
+                                      color: enrollment.statusId === status.id ? '#fff' : status.color
+                                    }}
+                                  >
+                                    {status.name}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            
+                            {enrollment.turmaId && (
+                              <div className="mb-2">
+                                <label className="block text-xs font-medium text-gray-700 mb-1">
+                                  Disciplinas desta turma *
+                                </label>
+                                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-32 overflow-y-auto border border-gray-200 rounded p-2 bg-white">
+                                  {(turmas.find(t => t.id === enrollment.turmaId)?.disciplina_ids && turmas.find(t => t.id === enrollment.turmaId)!.disciplina_ids!.length > 0
+                                    ? turmas.find(t => t.id === enrollment.turmaId)!.disciplina_ids!
+                                    : (turmas.find(t => t.id === enrollment.turmaId)?.disciplina_id ? [turmas.find(t => t.id === enrollment.turmaId)!.disciplina_id!] : [])
+                                  ).map(disciplinaId => {
+                                    const disciplina = disciplinas.find(d => d.id === disciplinaId);
+                                    return disciplina ? (
+                                      <label key={disciplinaId} className="flex items-center space-x-1 cursor-pointer hover:bg-gray-100 p-1 rounded text-xs">
+                                        <input
+                                          type="checkbox"
+                                          checked={enrollment.disciplinaIds.includes(disciplinaId)}
+                                          onChange={(e) => {
+                                            const updated = [...enrollments];
+                                            if (e.target.checked) {
+                                              updated[idx].disciplinaIds = [...updated[idx].disciplinaIds, disciplinaId];
+                                            } else {
+                                              updated[idx].disciplinaIds = updated[idx].disciplinaIds.filter(id => id !== disciplinaId);
+                                            }
+                                            setEnrollments(updated);
+                                          }}
+                                          className="w-3 h-3 text-orange-600 border-gray-300 rounded focus:ring-orange-500"
+                                        />
+                                        <span className="text-xs text-gray-700">{disciplina.name}</span>
+                                      </label>
+                                    ) : null;
+                                  })}
+                                </div>
+                                {enrollment.disciplinaIds.length === 0 && (
+                                  <p className="text-red-500 text-xs mt-1">Selecione pelo menos uma disciplina</p>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Dados Financeiros do Contrato desta matrícula */}
+                            <div className="mt-3 p-3 border border-green-300 rounded bg-green-50">
+                              <h4 className="text-xs font-semibold text-green-800 mb-2 border-b border-green-300 pb-1">
+                                💰 Dados do Contrato (para esta matrícula)
+                              </h4>
+                              <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">N° Parcelas</label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={enrollment.numParcelas === '' ? '' : enrollment.numParcelas}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].numParcelas = e.target.value === '' ? '' : parseInt(e.target.value, 10);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Ex: 12"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Vencimento 1ª parcela</label>
+                                  <input
+                                    type="date"
+                                    value={enrollment.dataVencimento}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].dataVencimento = e.target.value;
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Vendido por</label>
+                                  <input
+                                    type="text"
+                                    value={enrollment.vendidoPor}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].vendidoPor = e.target.value;
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Nome vendedor"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Valor s/ desconto (R$)</label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min={0}
+                                    value={enrollment.valorSemDesconto === '' ? '' : enrollment.valorSemDesconto}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].valorSemDesconto = e.target.value === '' ? '' : parseFloat(e.target.value);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="0,00"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Valor c/ desconto (R$)</label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min={0}
+                                    value={enrollment.valorComDesconto === '' ? '' : enrollment.valorComDesconto}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].valorComDesconto = e.target.value === '' ? '' : parseFloat(e.target.value);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="0,00"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                            
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEnrollments(enrollments.filter((_, i) => i !== idx));
+                              }}
+                              className="text-red-600 text-xs hover:underline"
+                            >
+                              Remover esta matrícula
+                            </button>
+                          </div>
+                        ))}
+                        
+                        {enrollments.length === 0 && (
+                          <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                            <p className="text-sm text-blue-800">
+                              💡 Clique em "Adicionar Matrícula" para vincular o aluno a um curso e turma, escolhendo quais disciplinas ele cursará.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Controle de Acesso a Materiais */}
+                    <div className="md:col-span-2 border-t pt-4 mt-2">
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Acesso aos Materiais
+                      </label>
+                      <div className="bg-gray-50 border rounded-lg p-4 space-y-3">
+                        <div className="flex items-center">
+                          <input
+                            type="checkbox"
+                            id="materialsAccess"
+                            checked={formData.materialsAccess}
+                            onChange={(e) => setFormData({ ...formData, materialsAccess: e.target.checked })}
+                            className="w-4 h-4 text-green-600 border-gray-300 rounded focus:ring-green-500"
+                          />
+                          <label htmlFor="materialsAccess" className="ml-2 text-sm font-medium text-gray-700">
+                            Aluno tem acesso aos materiais
+                          </label>
+                        </div>
+                        
+                        {!formData.materialsAccess && (
+                          <div>
+                            <label className="block text-sm text-gray-600 mb-1">
+                              Mensagem de bloqueio (exibida ao aluno):
+                            </label>
+                            <textarea
+                              value={formData.materialsBlockMessage}
+                              onChange={(e) => setFormData({ ...formData, materialsBlockMessage: e.target.value })}
+                              placeholder="Ex: Seu acesso aos materiais foi suspenso. Entre em contato com a secretaria para mais informações."
+                              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 text-sm"
+                              rows={2}
+                            />
+                          </div>
+                        )}
+                        
+                        <p className="text-xs text-gray-500">
+                          {formData.materialsAccess 
+                            ? '✅ O aluno pode visualizar todos os materiais normalmente.'
+                            : '🚫 O aluno verá uma mensagem de bloqueio ao tentar acessar os materiais.'
+                          }
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Histórico de Status de Matrícula */}
+                    {editingUser && (
+                      <div className="md:col-span-2 border-t pt-4 mt-2">
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Histórico de Status de Matrícula
+                        </label>
+                        <EnrollmentStatusHistory userId={editingUser.id} compact />
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Departamento/Setor
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.department}
+                    onChange={(e) => setFormData({ ...formData, department: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="Ex: Secretaria, TI, Coordenação..."
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <div className="flex items-center">
+                    <input
+                      type="checkbox"
+                      id="isActive"
+                      checked={formData.isActive}
+                      onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
+                      className="w-4 h-4 text-orange-600 bg-gray-100 border-gray-300 rounded focus:ring-orange-500"
+                    />
+                    <label htmlFor="isActive" className="ml-2 text-sm font-medium text-gray-700">
+                      Usuário ativo (pode fazer login)
+                    </label>
+                  </div>
+                </div>
+
+                {/* Permissões */}
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Permissões do usuário
+                  </label>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto border border-gray-200 rounded-lg p-4 bg-gray-50">
+                    {Object.entries(PERMISSION_LABELS).map(([permission, label]) => (
+                      <label key={permission} className="flex items-center space-x-2 cursor-pointer hover:bg-gray-100 p-1 rounded">
+                        <input
+                          type="checkbox"
+                          checked={formData.permissions.includes(permission as UserPermission)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setFormData({
+                                ...formData,
+                                permissions: [...formData.permissions, permission as UserPermission]
+                              });
+                            } else {
+                              setFormData({
+                                ...formData,
+                                permissions: formData.permissions.filter(p => p !== permission)
+                              });
+                            }
+                          }}
+                          className="w-4 h-4 text-orange-600 border-gray-300 rounded focus:ring-orange-500"
+                        />
+                        <span className="text-sm text-gray-700">{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2">
+                    💡 As permissões são definidas automaticamente com base no perfil, mas podem ser personalizadas.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-4">
+                <button
+                  type="submit"
+                  className="flex-1 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg hover:from-orange-600 hover:to-amber-600 transition-all"
+                >
+                  {editingUser ? 'Atualizar' : 'Criar'} Usuário
+                </button>
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="flex-1 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-all"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Lista de Usuários */}
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 h-[600px] flex flex-col">
+        <div className="p-4 border-b border-gray-200 flex-shrink-0">
+          <h3 className="text-lg font-medium text-gray-900">
+            Usuários do Sistema ({filteredUsers.length})
+          </h3>
+        </div>
+        
+        <div className="flex-1 overflow-auto">
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50 sticky top-0">
+              <tr>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Usuário
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Perfil
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Status
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Último Login
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Ações
+                </th>
+              </tr>
+            </thead>
+            <tbody className="bg-white divide-y divide-gray-200">
+              {filteredUsers.map((user) => (
+                <tr key={user.id} className="hover:bg-gray-50">
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <div className="flex items-center">
+                      <div className="flex-shrink-0 h-10 w-10 rounded-full overflow-hidden bg-gray-200">
+                        {user.photoUrl && user.photoUrl.trim() ? (
+                          <img src={user.photoUrl} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <div className={`h-full w-full flex items-center justify-center text-white font-bold text-sm ${
+                            user.isActive ? 'bg-orange-500' : 'bg-gray-400'
+                          }`}>
+                            {user.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="ml-4">
+                        <div className="text-sm font-medium text-gray-900">{user.name}</div>
+                        <div className="text-sm text-gray-500">@{user.username}</div>
+                        <div className="text-sm text-gray-500">{user.email}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                      user.role === 'admin' ? 'bg-red-100 text-red-800' :
+                      user.role === 'coordenador' ? 'bg-blue-100 text-blue-800' :
+                      user.role === 'secretaria' ? 'bg-green-100 text-green-800' :
+                      user.role === 'professor' ? 'bg-purple-100 text-purple-800' :
+                      'bg-gray-100 text-gray-800'
+                    }`}>
+                      {ROLE_LABELS[user.role]}
+                    </span>
+                    {user.department && (
+                      <div className="text-xs text-gray-500 mt-1">{user.department}</div>
+                    )}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                      user.isActive ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                    }`}>
+                      {user.isActive ? 'Ativo' : 'Inativo'}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                    {user.lastLogin ? new Date(user.lastLogin).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', hour12: false }) : 'Nunca'}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
+                    <button
+                      onClick={() => handleEdit(user)}
+                      className="text-orange-600 hover:text-orange-900"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      onClick={() => toggleUserStatus(user)}
+                      className={user.isActive ? 'text-yellow-600 hover:text-yellow-900' : 'text-green-600 hover:text-green-900'}
+                    >
+                      {user.isActive ? 'Desativar' : 'Ativar'}
+                    </button>
+                    <button
+                      onClick={() => handleDelete(user.id)}
+                      className="text-red-600 hover:text-red-900"
+                    >
+                      Excluir
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          
+          {filteredUsers.length === 0 && (
+            <div className="text-center py-12">
+              <div className="text-gray-500 text-lg">Nenhum usuário encontrado</div>
+              <p className="text-gray-400 mt-2">
+                {searchTerm || roleFilter ? 'Tente ajustar os filtros de busca' : 'Clique em "Novo Usuário" para começar'}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
