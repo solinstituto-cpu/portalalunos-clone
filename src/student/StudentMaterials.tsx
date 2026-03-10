@@ -31,6 +31,10 @@ function isEmbedOrDirectVideo(url: string): boolean {
   return /youtube\.com|youtu\.be|vimeo\.com|\.mp4|\.webm|\.ogg/i.test(url);
 }
 
+function isPptUrl(url: string): boolean {
+  return /\.(pptx?|ppt)(\?|$)/i.test(url || '');
+}
+
 // Verifica se é role de aluno (aceita variações)
 function isStudentRole(role: string): boolean {
   return ['aluno', 'student', 'Student'].includes(role);
@@ -486,7 +490,7 @@ export default function StudentMaterials() {
             <div className="space-y-4">
               <iframe
                 title={viewingMaterial.title}
-                src={viewingMaterial.url}
+                src={isPptUrl(viewingMaterial.url) ? `https://docs.google.com/viewer?url=${encodeURIComponent(viewingMaterial.url)}&embedded=true` : viewingMaterial.url}
                 className={`w-full h-[70vh] rounded-xl border ${isDark ? 'border-white/20' : 'border-orange-200'}`}
               />
               <div className="flex gap-3">

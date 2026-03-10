@@ -6,6 +6,34 @@ import {
 import { uid, currentUserHasPermission } from '../lib/storage';
 import Modal from '../components/Modal';
 
+/** Remove scripts e atributos perigosos do HTML; permite iframe para incorporação (Google Slides, etc.) */
+function sanitizeHtml(html: string): string {
+  if (!html || typeof html !== 'string') return '';
+  return html
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/\s on\w+=["'][^"']*["']/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+function toEmbedVideoUrl(url: string): string {
+  if (!url?.trim()) return '';
+  const u = url.trim();
+  if (u.includes('/embed/')) return u;
+  const match = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]+)/);
+  if (match) return `https://www.youtube.com/embed/${match[1]}`;
+  const vimeo = u.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+  if (vimeo) return `https://player.vimeo.com/video/${vimeo[1]}`;
+  return u;
+}
+
+function isEmbedOrDirectVideo(url: string): boolean {
+  return /youtube\.com|youtu\.be|vimeo\.com|\.mp4|\.webm|\.ogg/i.test(url);
+}
+
+function isPptUrl(url: string): boolean {
+  return /\.(pptx?|ppt)(\?|$)/i.test(url || '');
+}
+
 const MAX_FILE_SIZE_MB = 30;
 const MAX_FILE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
 
@@ -57,6 +85,7 @@ export default function MateriaisGestao() {
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
+  const [previewMaterial, setPreviewMaterial] = useState<MaterialItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
@@ -570,6 +599,12 @@ export default function MateriaisGestao() {
                   {/* Ações */}
                   <div className="flex gap-2">
                     <button 
+                      onClick={() => setPreviewMaterial(material)}
+                      className="px-3 py-1.5 text-sm border border-orange-300 rounded-lg text-orange-600 hover:bg-orange-50"
+                    >
+                      Prévia
+                    </button>
+                    <button 
                       onClick={() => edit(material)}
                       className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-100"
                     >
@@ -705,32 +740,32 @@ export default function MateriaisGestao() {
 
           {form.type === 'texto' && (
             <div>
-              <label className="text-xs text-gray-500">Conteúdo (texto ou HTML) *</label>
+              <label className="text-xs text-gray-500">Conteúdo (texto, HTML ou incorporação) *</label>
               <textarea
                 className="w-full border rounded p-2 font-mono text-sm min-h-[200px]"
-                placeholder="Digite o texto ou HTML que o aluno verá. Pode usar &lt;p&gt;, &lt;strong&gt;, &lt;ul&gt;, &lt;ol&gt;, &lt;a&gt;, etc."
+                placeholder="Texto/HTML ou cole aqui o código de incorporação (iframe) do Google Slides, Genially, etc. Ex.: &lt;iframe src=&quot;https://docs.google.com/presentation/d/e/.../embed&quot; ...&gt;&lt;/iframe&gt;"
                 value={form.content || ''}
                 onChange={e => setForm({ ...form, content: e.target.value })}
               />
-              <p className="text-xs text-gray-400 mt-1">O conteúdo será exibido diretamente no portal do aluno e do professor.</p>
+              <p className="text-xs text-gray-400 mt-1">O conteúdo será exibido no portal do aluno. Você pode colar o código de incorporação (iframe) do Google Slides ou de outras ferramentas.</p>
             </div>
           )}
 
           {(form.type === 'link' || form.type === 'documento') && (
             <div className="space-y-2">
-              <label className="text-xs text-gray-500">{form.type === 'documento' ? 'URL do PDF ou upload' : 'URL'}</label>
+              <label className="text-xs text-gray-500">{form.type === 'documento' ? 'URL do PDF/PowerPoint ou upload' : 'URL'}</label>
               <input className="w-full border rounded p-2" placeholder="https://..." value={form.url || ''} onChange={e => setForm({ ...form, url: e.target.value })} />
               {form.type === 'documento' && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs text-gray-500">ou</span>
-                  <input ref={pdfUploadRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={handlePdfUpload} />
+                  <input ref={pdfUploadRef} type="file" accept=".pdf,application/pdf,.ppt,.pptx,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation" className="hidden" onChange={handlePdfUpload} />
                   <button
                     type="button"
                     onClick={() => pdfUploadRef.current?.click()}
                     disabled={uploadingPdf}
                     className="text-sm text-orange-600 hover:underline disabled:opacity-50"
                   >
-                    {uploadingPdf ? 'Enviando...' : 'Fazer upload para o Supabase'}
+                    {uploadingPdf ? 'Enviando...' : 'Fazer upload (PDF ou PowerPoint)'}
                   </button>
                 </div>
               )}
@@ -776,6 +811,74 @@ export default function MateriaisGestao() {
             </div>
           )}
         </div>
+      </Modal>
+
+      {/* Modal de prévia do material */}
+      <Modal
+        open={!!previewMaterial}
+        onClose={() => setPreviewMaterial(null)}
+        title={previewMaterial ? `Prévia: ${previewMaterial.title}` : ''}
+        footer={
+          <button className="bg-gradient-to-r from-orange-500 to-amber-500 text-white px-6 py-2 rounded-lg font-bold" onClick={() => setPreviewMaterial(null)}>
+            Fechar
+          </button>
+        }
+      >
+        {previewMaterial && (
+          <div className="max-h-[70vh] overflow-y-auto space-y-4">
+            {previewMaterial.type === 'texto' && (previewMaterial as { content?: string }).content && (
+              <div
+                className="prose prose-sm max-w-none rounded-xl p-4 border border-gray-200"
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml((previewMaterial as { content?: string }).content || '') }}
+              />
+            )}
+            {previewMaterial.type === 'texto' && !(previewMaterial as { content?: string }).content && (
+              <p className="text-gray-500">Nenhum conteúdo.</p>
+            )}
+            {previewMaterial.type === 'video' && previewMaterial.url && (
+              <div className="rounded-xl overflow-hidden bg-black">
+                {isEmbedOrDirectVideo(previewMaterial.url) ? (
+                  previewMaterial.url.match(/\.(mp4|webm|ogg)(\?|$)/i) ? (
+                    <video controls className="w-full max-h-[60vh]" src={previewMaterial.url} title={previewMaterial.title} />
+                  ) : (
+                    <iframe
+                      title={previewMaterial.title}
+                      src={toEmbedVideoUrl(previewMaterial.url)}
+                      className="w-full aspect-video"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  )
+                ) : (
+                  <p className="p-4 text-white text-sm">URL de vídeo inválida.</p>
+                )}
+              </div>
+            )}
+            {previewMaterial.type === 'documento' && previewMaterial.url && (
+              <iframe
+                title={previewMaterial.title}
+                src={isPptUrl(previewMaterial.url) ? `https://docs.google.com/viewer?url=${encodeURIComponent(previewMaterial.url)}&embedded=true` : previewMaterial.url}
+                className="w-full h-[60vh] rounded-xl border border-gray-200"
+              />
+            )}
+            {previewMaterial.type === 'arquivo' && previewMaterial.files && Array.isArray(previewMaterial.files) && previewMaterial.files.length > 0 && (
+              <ul className="space-y-2">
+                {previewMaterial.files.map((f: { id?: string; name: string; url: string }) => (
+                  <li key={f.id || f.name} className="flex items-center gap-2 p-2 bg-gray-50 rounded">
+                    <span className="font-medium">{f.name}</span>
+                    <a href={f.url} target="_blank" rel="noopener noreferrer" className="text-orange-600 hover:underline text-sm">Abrir</a>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {previewMaterial.type === 'link' && previewMaterial.url && (
+              <p className="text-gray-600">Link externo: <a href={previewMaterial.url} target="_blank" rel="noopener noreferrer" className="text-orange-600 hover:underline">{previewMaterial.url}</a></p>
+            )}
+            {previewMaterial.type !== 'texto' && previewMaterial.type !== 'video' && previewMaterial.type !== 'documento' && previewMaterial.type !== 'arquivo' && previewMaterial.type !== 'link' && (
+              <p className="text-gray-500">Prévia não disponível para este tipo.</p>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );
