@@ -532,16 +532,12 @@ export async function deleteTeacher(id: string): Promise<boolean> {
 // =============================================================================
 
 export async function getStudents(): Promise<StudentItem[]> {
-  const { data, error } = await supabase
-    .from('students')
-    .select('*')
-    .order('name');
-  
-  if (error) {
-    console.error('Erro ao carregar alunos:', error);
-    return [];
-  }
-  return data || [];
+  return fetchAllWithPagination<StudentItem>(
+    'students',
+    '*',
+    'name',
+    true
+  );
 }
 
 /** Retorna um aluno por id (para edição de perfil/contrato). */
