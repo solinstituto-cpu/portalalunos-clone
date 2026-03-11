@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { getLoginPath } from '../lib/basePath';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { getCurrentUser } from '../lib/storage';
+import { isVercelPortal } from '../lib/vercelFinance';
 import {
   getCourses,
   getTurmas,
@@ -307,7 +308,9 @@ export default function Dashboard({ role }: { role?: string | null }) {
   } else if (effectiveRole === 'funcionario' || effectiveRole === 'coordenador') {
     visibleCards = [adminCards[0], adminCards[1]];
   } else {
-    visibleCards = alunoCards;
+    visibleCards = isVercelPortal()
+      ? alunoCards
+      : alunoCards.filter((c) => c.path !== '/aluno/parcelas');
   }
 
   const handleLogout = () => {

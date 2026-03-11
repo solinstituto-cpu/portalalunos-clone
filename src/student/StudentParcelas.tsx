@@ -4,6 +4,7 @@
  * Agora busca dados financeiros de cada enrollment (matrícula), não do student.
  */
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { isVercelPortal } from '../lib/vercelFinance';
 import { getCurrentUser } from '../lib/storage';
 import { useStudentPreviewStore } from '../stores/studentPreviewStore';
@@ -31,6 +32,7 @@ function formatDate(s: string): string {
 }
 
 export default function StudentParcelas() {
+  const navigate = useNavigate();
   const [student, setStudent] = useState<StudentItem | null>(null);
   const [enrollments, setEnrollments] = useState<StudentEnrollment[]>([]);
   const [selectedEnrollmentId, setSelectedEnrollmentId] = useState<string | null>(null);
@@ -42,6 +44,12 @@ export default function StudentParcelas() {
   const currentStudentPreview = useStudentPreview().currentStudent;
 
   const isVercel = isVercelPortal();
+
+  useEffect(() => {
+    if (!isVercel) navigate('/aluno', { replace: true });
+  }, [isVercel, navigate]);
+
+  if (!isVercel) return null;
 
   // Filtrar apenas enrollments com dados financeiros
   const enrollmentsWithFinance = enrollments.filter(e => 

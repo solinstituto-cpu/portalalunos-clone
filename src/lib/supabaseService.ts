@@ -1,6 +1,37 @@
 // 🔧 SERVIÇO UNIFICADO SUPABASE - Todas as entidades
 import { supabase } from './supabase';
 
+/** Tamanho da página para evitar limite padrão de 1000 do PostgREST/Supabase */
+const SUPABASE_PAGE_SIZE = 1000;
+
+/** Busca todos os registros de uma tabela com paginação (evita limite de 1000). */
+async function fetchAllWithPagination<T>(
+  table: string,
+  select: string,
+  orderBy: string,
+  ascending: boolean = true
+): Promise<T[]> {
+  let from = 0;
+  const all: T[] = [];
+  while (true) {
+    const to = from + SUPABASE_PAGE_SIZE - 1;
+    const { data, error } = await supabase
+      .from(table)
+      .select(select)
+      .order(orderBy, { ascending })
+      .range(from, to);
+    if (error) {
+      console.error(`Erro ao carregar ${table} (offset ${from}):`, error);
+      return all;
+    }
+    const page = (data || []) as T[];
+    all.push(...page);
+    if (page.length < SUPABASE_PAGE_SIZE) break;
+    from += SUPABASE_PAGE_SIZE;
+  }
+  return all;
+}
+
 // =============================================================================
 // TIPOS
 // =============================================================================
@@ -571,17 +602,14 @@ export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUs
   });
 }
 
-/** Todos os alunos — fonte única: tabela students. */
+/** Todos os alunos — fonte única: tabela students. Busca com paginação para listar todos (acima de 1000). */
 export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
-  const { data, error } = await supabase
-    .from('students')
-    .select('id, user_id, name, email, phone, course_ids, turma_ids, status')
-    .order('name');
-  if (error) {
-    console.error('Erro ao carregar alunos (students):', error);
-    return [];
-  }
-  const list = (data || []) as (StudentItem & { user_id?: string; course_ids?: string[]; turma_ids?: string[] })[];
+  const list = await fetchAllWithPagination<StudentItem & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }>(
+    'students',
+    'id, user_id, name, email, phone, course_id, turma_id, course_ids, turma_ids, status',
+    'name',
+    true
+  );
   return list.map((s) => {
     const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
     const tids = Array.isArray(s.turma_ids) ? s.turma_ids : [];
@@ -1214,16 +1242,14 @@ export async function deleteHoliday(id: string): Promise<boolean> {
 // =============================================================================
 
 export async function getUsers() {
-  const { data, error } = await supabase
-    .from('users')
-    .select('*')
-    .order('created_at', { ascending: false });
-  
-  if (error) {
-    console.error('Erro ao carregar usuários:', error);
-    return [];
-  }
-  return data || [];
+  const data = await fetchAllWithPagination<any>(
+    'users',
+    '*',
+    'created_at',
+    false
+  );
+  if (data.length === 0) return [];
+  return data;
 }
 
 // =============================================================================

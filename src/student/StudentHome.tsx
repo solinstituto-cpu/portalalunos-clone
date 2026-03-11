@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { isVercelPortal } from '../lib/vercelFinance';
 import { VideoCameraIcon, PlayIcon } from '@heroicons/react/24/solid';
 
 function isStudentRole(role: string): boolean {
@@ -370,14 +371,16 @@ export default function StudentHome() {
             </div>
           </Link>
 
-          <Link to="/aluno/parcelas" className="group">
-            <div className={`rounded-xl p-4 transition-all group-hover:scale-105 transform border ${isDark ? 'bg-amber-500/20 border-amber-400/30 hover:bg-amber-500/30' : 'bg-amber-50 border-amber-200 hover:bg-amber-100'}`}>
-              <div className="text-center">
-                <span className="text-3xl mb-2 block">💰</span>
-                <span className={`font-medium ${isDark ? 'text-white' : 'text-amber-800'}`}>Minhas Parcelas</span>
+          {isVercelPortal() && (
+            <Link to="/aluno/parcelas" className="group">
+              <div className={`rounded-xl p-4 transition-all group-hover:scale-105 transform border ${isDark ? 'bg-amber-500/20 border-amber-400/30 hover:bg-amber-500/30' : 'bg-amber-50 border-amber-200 hover:bg-amber-100'}`}>
+                <div className="text-center">
+                  <span className="text-3xl mb-2 block">💰</span>
+                  <span className={`font-medium ${isDark ? 'text-white' : 'text-amber-800'}`}>Minhas Parcelas</span>
+                </div>
               </div>
-            </div>
-          </Link>
+            </Link>
+          )}
         </div>
       </div>
     </div>

@@ -7,7 +7,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { getCourses, getTurmas, getDisciplinas, getStudent, upsertStudent, deleteStudent, 
   getStudentEnrollments, upsertTurma, upsertTeacher, getEnrollmentsFromTable, upsertStudentEnrollment,
-  uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses,
+  uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses, getUsers as getUsersFromSupabase,
   type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus } from '../lib/supabaseService';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
 
@@ -257,16 +257,8 @@ export default function Usuarios() {
 
   const loadData = async () => {
     try {
-      // Carregar usuários do Supabase
-      const { data, error } = await supabase
-        .from('users')
-        .select('*')
-        .order('name', { ascending: true });
-      
-      if (error) {
-        console.error('Erro ao carregar usuários:', error);
-        return;
-      }
+      // Carregar todos os usuários do Supabase (com paginação para + de 1000)
+      const data = await getUsersFromSupabase();
       
       // Mapear para o formato esperado (convertendo role do Supabase para português)
       const mappedUsers: SystemUserItem[] = (data || []).map((u: any) => {

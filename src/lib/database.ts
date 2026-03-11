@@ -73,6 +73,15 @@ export async function deleteUser(id: string) {
   if (error) throw error;
 }
 
+/** Atualiza apenas a senha do usuário (usado no primeiro acesso do aluno). */
+export async function updateUserPassword(userId: string, newPassword: string): Promise<boolean> {
+  const { error } = await supabase
+    .from('users')
+    .update({ password: newPassword, updated_at: new Date().toISOString() })
+    .eq('id', userId);
+  return !error;
+}
+
 // =============================================================================
 // COURSE SERVICES
 // =============================================================================
@@ -792,7 +801,8 @@ export async function loginUser(email: string, password: string): Promise<User |
       lastLogin: data.last_login,
       isActive: data.status === 'active',
       role,
-      permissions
+      permissions,
+      first_login_completed: (data as { first_login_completed?: boolean }).first_login_completed ?? false,
     };
     
     // Salvar usuário logado localmente

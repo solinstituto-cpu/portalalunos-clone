@@ -12,11 +12,15 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS city VARCHAR(100);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS state VARCHAR(2);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS zip_code VARCHAR(10);
 
+-- Primeiro acesso do aluno (senha padrão trocada + endereço confirmado)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS first_login_completed BOOLEAN DEFAULT FALSE;
+
 -- Comentários nos campos
 COMMENT ON COLUMN users.address IS 'Endereço completo do usuário (rua, número, complemento, bairro)';
 COMMENT ON COLUMN users.city IS 'Cidade do usuário';
 COMMENT ON COLUMN users.state IS 'UF do estado (2 letras)';
 COMMENT ON COLUMN users.zip_code IS 'CEP do usuário (formato: 00000-000)';
+COMMENT ON COLUMN users.first_login_completed IS 'Se true, o aluno já concluiu o primeiro acesso (CPF como senha + endereço). Usado para migração com senha padrão.';
 
 -- 2. CRITÉRIOS DE APROVAÇÃO EM SCHOOL_SETTINGS
 -- =============================================

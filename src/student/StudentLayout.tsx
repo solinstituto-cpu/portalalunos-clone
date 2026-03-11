@@ -10,6 +10,7 @@ import { getRecadosUnreadCount } from '../features/recados/recadosService';
 import NotificationBell from '../components/NotificationBell';
 import GlobalSearch from '../components/GlobalSearch';
 import { searchGlobalStudent } from '../features/globalSearch/globalSearchService';
+import { isVercelPortal } from '../lib/vercelFinance';
 
 const studentMenuBase = [
   { label: 'INÍCIO', path: '/aluno', icon: '🏠' },
@@ -44,7 +45,9 @@ export default function StudentLayout() {
   const isDark = theme === 'dark';
 
   const studentMenu = useMemo(() => {
-    return [...studentMenuBase];
+    return isVercelPortal()
+      ? [...studentMenuBase]
+      : studentMenuBase.filter((item) => item.path !== '/aluno/parcelas');
   }, []);
 
   useEffect(() => {
