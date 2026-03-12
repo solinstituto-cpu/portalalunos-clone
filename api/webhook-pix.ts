@@ -36,8 +36,23 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
+
+  const mpToken = process.env.MP_ACCESS_TOKEN;
+  let paymentMethod = 'pix';
+  if (mpToken) {
+    const payRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
+      headers: { Authorization: `Bearer ${mpToken}` },
+    });
+    const pay = await payRes.json().catch(() => ({}));
+    if (pay.status !== 'approved') {
+      return new Response(JSON.stringify({ received: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    paymentMethod = (pay.payment_method_id || pay.payment_type_id || '').toLowerCase();
+  }
+
+  const table = paymentMethod.includes('bol') || paymentMethod === 'boleto' ? 'boleto_charges' : 'pix_charges';
   const { data: charge, error: fetchError } = await supabase
-    .from('pix_charges')
+    .from(table)
     .select('id, student_id, enrollment_id, parcela_numero, valor, data_vencimento')
     .eq('txid', String(paymentId))
     .eq('status', 'pending')
@@ -47,20 +62,9 @@ export async function POST(req: Request): Promise<Response> {
     return new Response(JSON.stringify({ received: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
 
-  const mpToken = process.env.MP_ACCESS_TOKEN;
-  if (mpToken) {
-    const payRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
-      headers: { Authorization: `Bearer ${mpToken}` },
-    });
-    const pay = await payRes.json().catch(() => ({}));
-    if (pay.status !== 'approved') {
-      return new Response(JSON.stringify({ received: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }
-  }
-
   const now = new Date().toISOString();
   await supabase
-    .from('pix_charges')
+    .from(table)
     .update({ status: 'paid', paid_at: now })
     .eq('id', charge.id);
 

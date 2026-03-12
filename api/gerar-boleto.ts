@@ -1,0 +1,210 @@
+/**
+ * API Vercel: gera boleto via Mercado Pago (bolbradesco) e registra em boleto_charges.
+ * POST /api/gerar-boleto
+ * Body: { enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, studentCpf, dataVencimento, address? }
+ */
+import { createClient } from '@supabase/supabase-js';
+
+const MP_API = 'https://api.mercadopago.com/v1/payments';
+
+export const config = {
+  maxDuration: 30,
+};
+
+function onlyDigits(s: string): string {
+  return (s || '').replace(/\D/g, '');
+}
+
+export async function POST(req: Request): Promise<Response> {
+  if (req.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Método não permitido' }), {
+      status: 405,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  const mpToken = process.env.MP_ACCESS_TOKEN;
+
+  if (!supabaseUrl || !supabaseKey) {
+    return new Response(JSON.stringify({ error: 'Supabase não configurado' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  if (!mpToken) {
+    return new Response(JSON.stringify({ error: 'Mercado Pago não configurado (MP_ACCESS_TOKEN)' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  let body: {
+    enrollmentId?: string;
+    studentId: string;
+    parcelaNumero: number;
+    valor: number;
+    studentName: string;
+    studentEmail: string;
+    studentCpf?: string;
+    dataVencimento?: string;
+    zipCode?: string;
+    streetName?: string;
+    streetNumber?: string;
+    neighborhood?: string;
+    city?: string;
+    state?: string;
+  };
+  try {
+    body = await req.json();
+  } catch {
+    return new Response(JSON.stringify({ error: 'Body JSON inválido' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const {
+    enrollmentId,
+    studentId,
+    parcelaNumero,
+    valor,
+    studentName,
+    studentEmail,
+    studentCpf,
+    dataVencimento,
+    zipCode,
+    streetName,
+    streetNumber,
+    neighborhood,
+    city,
+    state,
+  } = body;
+
+  if (!studentId || parcelaNumero == null || valor == null || !studentEmail) {
+    return new Response(JSON.stringify({ error: 'Campos obrigatórios: studentId, parcelaNumero, valor, studentEmail' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const amount = Number(valor);
+  if (isNaN(amount) || amount <= 0) {
+    return new Response(JSON.stringify({ error: 'Valor inválido' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const description = `Parcela ${parcelaNumero} - ${studentName || 'Aluno'}`.slice(0, 255);
+  const nameParts = (studentName || 'Cliente').trim().split(/\s+/);
+  const firstName = nameParts[0] || 'Cliente';
+  const lastName = nameParts.slice(1).join(' ') || ' ';
+
+  const cpf = onlyDigits(studentCpf || '');
+  const payer: Record<string, unknown> = {
+    email: studentEmail,
+    first_name: firstName,
+    last_name: lastName,
+    identification: cpf.length >= 11 ? { type: 'CPF', number: cpf.slice(0, 11) } : undefined,
+  };
+
+  const zip = onlyDigits(zipCode || '');
+  if (zip.length >= 8 || streetName || city || state) {
+    payer.address = {
+      zip_code: zip.slice(0, 8) || '00000000',
+      street_name: streetName || 'Não informado',
+      street_number: String(streetNumber || 'S/N').slice(0, 20),
+      neighborhood: neighborhood || 'Não informado',
+      city: city || 'Não informado',
+      federal_unit: (state || 'SP').slice(0, 2),
+    };
+  }
+
+  const supabase = createClient(supabaseUrl, supabaseKey);
+  const { data: existingList } = await supabase
+    .from('boleto_charges')
+    .select('id, txid, digitable_line, pdf_url, status')
+    .eq('student_id', studentId)
+    .eq('parcela_numero', parcelaNumero)
+    .eq('enrollment_id', enrollmentId || null)
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  const existing = Array.isArray(existingList) && existingList.length > 0 ? existingList[0] : null;
+  if (existing) {
+    return new Response(
+      JSON.stringify({
+        txid: (existing as { txid?: string }).txid,
+        digitableLine: (existing as { digitable_line?: string }).digitable_line || '',
+        pdfUrl: (existing as { pdf_url?: string }).pdf_url || '',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+
+  const mpBody = {
+    transaction_amount: amount,
+    description,
+    payment_method_id: 'bolbradesco',
+    payer,
+    date_of_expiration: dataVencimento ? new Date(dataVencimento + 'T23:59:59').toISOString().slice(0, 19) + '.000-03:00' : undefined,
+  };
+
+  const mpRes = await fetch(MP_API, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${mpToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(mpBody),
+  });
+
+  const mpData = await mpRes.json().catch(() => ({}));
+  if (!mpRes.ok) {
+    const msg = mpData.message || mpData.error || 'Erro ao gerar boleto';
+    return new Response(JSON.stringify({ error: msg, details: mpData }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const txid = String(mpData.id ?? '');
+  const transactionDetails = mpData.transaction_details || {};
+  const externalResourceUrl = transactionDetails.external_resource_url || mpData.external_resource_url || '';
+  const barcode = mpData.barcode?.content || null;
+  const digitableLine = (mpData.transaction_details?.bank_transfer_id ?? mpData.barcode?.content ?? mpData.additional_info?.barcode?.content ?? '') || '';
+
+  const { error: insertError } = await supabase.from('boleto_charges').insert({
+    enrollment_id: enrollmentId || null,
+    student_id: studentId,
+    parcela_numero: parcelaNumero,
+    valor: amount,
+    data_vencimento: dataVencimento || null,
+    txid: txid || null,
+    barcode,
+    digitable_line: digitableLine || (barcode ?? null),
+    pdf_url: externalResourceUrl || null,
+    status: 'pending',
+    expires_at: dataVencimento ? new Date(dataVencimento + 'T23:59:59').toISOString() : null,
+    gateway_response: mpData,
+  });
+
+  if (insertError) {
+    return new Response(JSON.stringify({ error: 'Erro ao salvar cobrança', details: insertError.message }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  return new Response(
+    JSON.stringify({
+      txid,
+      digitableLine: digitableLine || barcode || '',
+      pdfUrl: externalResourceUrl || null,
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } }
+  );
+}

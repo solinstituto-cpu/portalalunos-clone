@@ -12,6 +12,7 @@ const menu = [
   { label: 'INÍCIO', path: '/financeiro' },
   { label: '💰 FINANCEIRO ALUNOS', path: '/financeiro/alunos' },
   { label: 'PIX · COBRANÇAS', path: '/financeiro/pix' },
+  { label: 'BOLETOS', path: '/financeiro/boletos' },
 ];
 
 export default function FinanceLayout() {

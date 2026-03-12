@@ -78,6 +78,7 @@ import { DocumentosPage, ConfigEscolaPage, DadosAlunoPage, ContratoModelosPage }
 import FinanceiroAlunosPage from './features/financeiro-alunos/FinanceiroAlunosPage';
 import FinancePortalWrapper from './features/financeiro-alunos/FinancePortalWrapper';
 import PixCobrancasPage from './features/financeiro-alunos/PixCobrancasPage';
+import BoletoCobrancasPage from './features/financeiro-alunos/BoletoCobrancasPage';
 import { currentUserHasPermission } from './lib/storage';
 import './App.css';
 
@@ -174,6 +175,7 @@ function App() {
             <Route index element={<Navigate to="alunos" replace />} />
             <Route path="alunos" element={<FinanceiroAlunosPage />} />
             <Route path="pix" element={<PixCobrancasPage />} />
+            <Route path="boletos" element={<BoletoCobrancasPage />} />
           </Route>
           
           {/* Rotas específicas primeiro */}
