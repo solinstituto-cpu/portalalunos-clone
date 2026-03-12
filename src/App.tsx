@@ -18,6 +18,8 @@ import StaffHome from './staff/StaffHome';
 import Usuarios from './staff/Usuarios';
 import Alunos from './staff/Alunos';
 import ImportarAlunos from './staff/ImportarAlunos';
+import RiscosCancelamento from './staff/RiscosCancelamento';
+import Indicadores from './staff/Indicadores';
 import Cursos from './staff/Cursos';
 import Disciplinas from './staff/Disciplinas';
 import Professores from './staff/Professores';
@@ -203,6 +205,8 @@ function App() {
             <Route path="usuarios" element={<Usuarios />} />
             <Route path="alunos" element={<Alunos />} />
             <Route path="importar-alunos" element={<ImportarAlunos />} />
+            <Route path="riscos-cancelamento" element={<RiscosCancelamento />} />
+            <Route path="indicadores" element={<Indicadores />} />
             <Route path="cursos" element={<Cursos />} />
             <Route path="disciplinas" element={<Disciplinas />} />
             <Route path="professores" element={<Professores />} />
