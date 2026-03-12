@@ -98,6 +98,56 @@ export default function Indicadores() {
         </p>
       </div>
 
+      {/* Cards principais (topo) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-orange-700">Alunos ativos</span>
+            <span className="text-2xl">👥</span>
+          </div>
+          <div className="text-3xl font-extrabold bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent">
+            {data.alunosAtivos}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-emerald-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-emerald-700">Faturamento total</span>
+            <span className="text-2xl">💰</span>
+          </div>
+          <div className="text-2xl font-extrabold text-emerald-700">
+            {formatCurrency(data.faturamentoTotal)}
+          </div>
+          <div className="text-xs text-emerald-600 mt-1">
+            Este mês: {formatCurrency(data.faturamentoEsteMes)} · Ano: {formatCurrency(data.faturamentoAno)}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-blue-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-blue-700">Taxa de conclusão</span>
+            <span className="text-2xl">✅</span>
+          </div>
+          <div className="text-3xl font-extrabold text-blue-700">{data.taxaConclusao}%</div>
+          <div className="text-xs text-blue-600 mt-1">
+            {data.matriculasConcluidas} de {data.totalMatriculas} matrículas
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-violet-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-violet-700">Turmas · Materiais</span>
+            <span className="text-2xl">📚</span>
+          </div>
+          <div className="text-2xl font-extrabold text-violet-700">
+            {data.totalTurmas} turmas
+          </div>
+          <div className="text-xs text-violet-600 mt-1">
+            {data.materiaisPublicados} materiais publicados
+          </div>
+        </div>
+      </div>
+
       {/* Matrículas e Turmas */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <div className="bg-white rounded-xl border border-gray-100 shadow-lg overflow-hidden">
@@ -168,56 +218,6 @@ export default function Indicadores() {
                 </ul>
               )}
             </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Cards principais */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-orange-700">Alunos ativos</span>
-            <span className="text-2xl">👥</span>
-          </div>
-          <div className="text-3xl font-extrabold bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent">
-            {data.alunosAtivos}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-emerald-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-emerald-700">Faturamento total</span>
-            <span className="text-2xl">💰</span>
-          </div>
-          <div className="text-2xl font-extrabold text-emerald-700">
-            {formatCurrency(data.faturamentoTotal)}
-          </div>
-          <div className="text-xs text-emerald-600 mt-1">
-            Este mês: {formatCurrency(data.faturamentoEsteMes)} · Ano: {formatCurrency(data.faturamentoAno)}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-blue-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-blue-700">Taxa de conclusão</span>
-            <span className="text-2xl">✅</span>
-          </div>
-          <div className="text-3xl font-extrabold text-blue-700">{data.taxaConclusao}%</div>
-          <div className="text-xs text-blue-600 mt-1">
-            {data.matriculasConcluidas} de {data.totalMatriculas} matrículas
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-violet-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-violet-700">Turmas · Materiais</span>
-            <span className="text-2xl">📚</span>
-          </div>
-          <div className="text-2xl font-extrabold text-violet-700">
-            {data.totalTurmas} turmas
-          </div>
-          <div className="text-xs text-violet-600 mt-1">
-            {data.materiaisPublicados} materiais publicados
           </div>
         </div>
       </div>
