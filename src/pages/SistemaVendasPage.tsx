@@ -19,137 +19,191 @@ function DashboardMockup() {
   ];
 
   const headerTitle =
-    activeSection === 1
-      ? 'Alunos'
-      : activeSection === 2
-      ? 'Turmas'
-      : activeSection === 3
-      ? 'Agenda'
-      : activeSection === 4
-      ? 'Financeiro'
-      : activeSection === 5
-      ? 'Configurações'
-      : 'Visão geral';
+    activeSection === 1 ? 'Alunos' : activeSection === 2 ? 'Turmas' : activeSection === 3 ? 'Agenda' : activeSection === 4 ? 'Financeiro' : activeSection === 5 ? 'Configurações' : 'Visão geral';
 
-  // Conteúdo dinâmico por seção (cards, gráfico, tabela)
-  let cards: { label: string; value: string }[] = [];
-  let chartTitle = 'Matrículas por mês';
-  let chartValues: number[] = [];
-  let rightTitle = 'Últimas movimentações';
-  let rightItems: string[] = [];
-  let tableTitle = 'Turmas ativas';
-  let tableRows: [string, string, string][] = [];
-
-  switch (activeSection) {
-    case 1: // Alunos
-      cards = [
-        { label: 'Alunos ativos', value: '1.247' },
-        { label: 'Novos este mês', value: '+38' },
-        { label: 'Em risco', value: '26' },
-        { label: 'Taxa de retenção', value: '92%' },
-      ];
-      chartTitle = 'Evolução de matrículas';
-      chartValues = [30, 45, 60, 80, 76, 88, 90];
-      rightTitle = 'Alunos em destaque';
-      rightItems = ['Maria S. — Acupuntura', 'João P. — Reiki', 'Ana L. — Fitoterapia'];
-      tableTitle = 'Alunos por turma';
-      tableRows = [
-        ['Acupuntura 4ª M', '28', 'Ativos'],
-        ['Reiki Nível I', '15', 'Ativos'],
-        ['Fitoterapia', '22', 'Ativos'],
-      ];
-      break;
-    case 2: // Turmas
-      cards = [
-        { label: 'Turmas ativas', value: '42' },
-        { label: 'Turmas lotadas', value: '8' },
-        { label: 'Turmas com vagas', value: '19' },
-        { label: 'Próximos inícios', value: '6' },
-      ];
-      chartTitle = 'Ocupação por turma';
-      chartValues = [70, 90, 80, 60, 75, 95, 65];
-      rightTitle = 'Próximas turmas';
-      rightItems = ['Reiki II — 20/04', 'Acupuntura — 25/04', 'Auriculoterapia — 28/04'];
-      tableTitle = 'Turmas ativas';
-      tableRows = [
-        ['Acupuntura 4ª M', '28/30', 'Alta'],
-        ['Reiki Nível I', '15/20', 'Média'],
-        ['Fitoterapia', '22/25', 'Alta'],
-      ];
-      break;
-    case 3: // Agenda
-      cards = [
-        { label: 'Aulas hoje', value: '7' },
-        { label: 'Eventos da semana', value: '21' },
-        { label: 'Salas ocupadas', value: '5/7' },
-        { label: 'Atrasos registrados', value: '2' },
-      ];
-      chartTitle = 'Aulas por dia';
-      chartValues = [10, 14, 9, 13, 15, 11, 8];
-      rightTitle = 'Próximos eventos';
-      rightItems = ['Aula de Acupuntura', 'Prova de Fitoterapia', 'Workshop de Reiki'];
-      tableTitle = 'Agenda de hoje';
-      tableRows = [
-        ['Acupuntura 4ª M', '19:00', 'Em andamento'],
-        ['Reiki Nível I', '20:30', 'Agendado'],
-        ['Fitoterapia', '21:00', 'Agendado'],
-      ];
-      break;
-    case 4: // Financeiro
-      cards = [
-        { label: 'Receita mês', value: 'R$ 48k' },
-        { label: 'Em aberto', value: 'R$ 6,2k' },
-        { label: 'Pagamentos hoje', value: 'R$ 3,1k' },
-        { label: 'Inadimplência', value: '4,3%' },
-      ];
-      chartTitle = 'Receita por mês';
-      chartValues = [40, 55, 60, 48, 70, 68, 72];
-      rightTitle = 'Movimentações financeiras';
-      rightItems = ['Mensalidade recebida', 'Parcela em atraso', 'Boleto gerado'];
-      tableTitle = 'Resumo por turma';
-      tableRows = [
-        ['Acupuntura 4ª M', 'R$ 18k', '92% pago'],
-        ['Reiki Nível I', 'R$ 7k', '88% pago'],
-        ['Fitoterapia', 'R$ 12k', '95% pago'],
-      ];
-      break;
-    case 5: // Configurações
-      cards = [
-        { label: 'Usuários ativos', value: '12' },
-        { label: 'Perfis de acesso', value: '4' },
-        { label: 'Integrações', value: '3' },
-        { label: 'Alertas pendentes', value: '1' },
-      ];
-      chartTitle = 'Atividades recentes';
-      chartValues = [15, 18, 20, 14, 10, 12, 16];
-      rightTitle = 'Últimas ações';
-      rightItems = ['Usuário criado', 'Turma editada', 'Permissão atualizada'];
-      tableTitle = 'Configurações rápidas';
-      tableRows = [
-        ['Calendário letivo', '2024', 'Ativo'],
-        ['Modelos de documento', '5', 'Configurado'],
-        ['Notificações', 'Email/WhatsApp', 'Ativo'],
-      ];
-      break;
-    default: // Visão geral
-      cards = [
-        { label: 'Alunos ativos', value: '1.247' },
-        { label: 'Turmas', value: '42' },
-        { label: 'Frequência média', value: '94%' },
-        { label: 'Receita mês', value: 'R$ 48k' },
-      ];
-      chartTitle = 'Matrículas por mês';
-      chartValues = [40, 65, 45, 80, 55, 70, 58];
-      rightTitle = 'Últimas movimentações';
-      rightItems = ['Matrícula Nova', 'Mensalidade recebida', 'Aluno transferido'];
-      tableTitle = 'Turmas ativas';
-      tableRows = [
-        ['Acupuntura 4ª M', '28', 'Ativa'],
-        ['Reiki Nível I', '15', 'Ativa'],
-        ['Fitoterapia', '22', 'Ativa'],
-      ];
-      break;
-  }
+  const renderContent = () => {
+    switch (activeSection) {
+      case 1: // Alunos — lista com busca, avatares, sem barras
+        return (
+          <>
+            <div className="mb-3 flex gap-2">
+              <div className="flex-1 h-8 rounded-lg bg-slate-200/80" />
+              <div className="w-16 h-8 rounded-lg bg-indigo-500/80" />
+            </div>
+            <div className="space-y-2">
+              {['Maria Silva', 'João Santos', 'Ana Costa', 'Pedro Lima', 'Carla Mendes'].map((name, i) => (
+                <div key={i} className="flex items-center gap-3 rounded-lg bg-white border border-slate-100 p-2">
+                  <div className="w-8 h-8 rounded-full bg-indigo-200 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-medium text-slate-800 truncate">{name}</p>
+                    <p className="text-[10px] text-slate-500 truncate">Curso · Turma</p>
+                  </div>
+                  <span className="text-[10px] text-emerald-600 font-medium">Ativo</span>
+                </div>
+              ))}
+            </div>
+          </>
+        );
+      case 2: // Turmas — grid de cards, sem barras nem tabela
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              {[
+                { name: 'Acupuntura 4ª M', n: 28, max: 30, barPct: 93 },
+                { name: 'Reiki Nível I', n: 15, max: 20, barPct: 75 },
+                { name: 'Fitoterapia', n: 22, max: 25, barPct: 88 },
+                { name: 'Auriculoterapia', n: 12, max: 18, barPct: 67 },
+              ].map((t, i) => (
+                <div key={i} className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="text-xs font-semibold text-slate-800 truncate">{t.name}</p>
+                  <p className="text-lg font-bold text-slate-700 mt-0.5">{t.n}<span className="text-slate-400 font-normal text-xs">/{t.max}</span></p>
+                  <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full rounded-full bg-indigo-500" style={{ width: `${t.barPct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-500">42 turmas ativas</p>
+          </>
+        );
+      case 3: // Agenda — mini calendário + lista de horários
+        return (
+          <>
+            <div className="grid grid-cols-7 gap-0.5 mb-3 text-center text-[9px] text-slate-500">
+              {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d, i) => (<span key={i}>{d}</span>))}
+              {Array.from({ length: 28 }, (_, i) => (
+                <span key={i} className={`aspect-square rounded flex items-center justify-center ${i === 11 ? 'bg-indigo-100 text-indigo-700 font-semibold' : 'text-slate-600'}`}>{i + 1}</span>
+              ))}
+            </div>
+            <div className="border-t border-slate-200 pt-2 space-y-1.5">
+              {[
+                { h: '19:00', tit: 'Acupuntura 4ª M', sala: 'Sala 1' },
+                { h: '20:30', tit: 'Reiki Nível I', sala: 'Sala 2' },
+                { h: '21:00', tit: 'Fitoterapia', sala: 'Sala 1' },
+              ].map((e, i) => (
+                <div key={i} className="flex gap-2 text-[10px]">
+                  <span className="w-8 shrink-0 font-medium text-slate-600">{e.h}</span>
+                  <div>
+                    <p className="font-medium text-slate-800">{e.tit}</p>
+                    <p className="text-slate-500">{e.sala}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        );
+      case 4: // Financeiro — números em destaque + lista de lançamentos (sem barras)
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-2 mb-4">
+              <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-3 text-center">
+                <p className="text-[10px] text-emerald-700">Receita do mês</p>
+                <p className="text-lg font-bold text-emerald-800">R$ 48k</p>
+              </div>
+              <div className="rounded-xl bg-amber-50 border border-amber-100 p-3 text-center">
+                <p className="text-[10px] text-amber-700">Em aberto</p>
+                <p className="text-lg font-bold text-amber-800">R$ 6,2k</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-500 mb-2">Últimos lançamentos</p>
+            <div className="space-y-1.5">
+              {[
+                { desc: 'Mensalidade recebida', val: '+ R$ 890', cor: 'emerald' },
+                { desc: 'Parcela em atraso', val: '− R$ 450', cor: 'red' },
+                { desc: 'Boleto gerado', val: 'R$ 756', cor: 'slate' },
+              ].map((l, i) => (
+                <div key={i} className="flex justify-between items-center text-[10px] py-1.5 px-2 rounded bg-slate-50">
+                  <span className="text-slate-700">{l.desc}</span>
+                  <span className={`font-medium ${l.cor === 'emerald' ? 'text-emerald-600' : l.cor === 'red' ? 'text-red-600' : 'text-slate-600'}`}>{l.val}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        );
+      case 5: // Configurações — lista de itens (links/toggles), sem gráficos
+        return (
+          <>
+            <div className="space-y-1">
+              {[
+                { label: 'Calendário letivo', sub: '2024' },
+                { label: 'Modelos de documento', sub: '5 modelos' },
+                { label: 'Notificações', sub: 'Email e WhatsApp' },
+                { label: 'Perfis de acesso', sub: '4 perfis' },
+                { label: 'Integrações', sub: '3 ativas' },
+              ].map((item, i) => (
+                <div key={i} className="flex items-center justify-between py-2 px-3 rounded-lg bg-white border border-slate-100">
+                  <div>
+                    <p className="text-xs font-medium text-slate-800">{item.label}</p>
+                    <p className="text-[10px] text-slate-500">{item.sub}</p>
+                  </div>
+                  <span className="text-slate-400 text-xs">›</span>
+                </div>
+              ))}
+            </div>
+          </>
+        );
+      default: // Visão geral — cards + barras + lista + tabela (original)
+        return (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-4">
+              {[
+                { label: 'Alunos ativos', value: '1.247' },
+                { label: 'Turmas', value: '42' },
+                { label: 'Frequência média', value: '94%' },
+                { label: 'Receita mês', value: 'R$ 48k' },
+              ].map((c, i) => (
+                <div key={i} className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
+                  <p className="text-[10px] sm:text-xs text-slate-500 truncate">{c.label}</p>
+                  <p className="text-base sm:text-lg font-bold text-slate-800">{c.value}</p>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+              <div className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
+                <p className="text-xs text-slate-500 mb-2">Matrículas por mês</p>
+                <div className="flex items-end gap-1 h-20">
+                  {[40, 65, 45, 80, 55, 70, 58].map((h, i) => (
+                    <div key={i} className="flex-1 rounded-t bg-indigo-500/80 min-h-[4px]" style={{ height: `${h}%` }} />
+                  ))}
+                </div>
+              </div>
+              <div className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
+                <p className="text-xs text-slate-500 mb-2">Últimas movimentações</p>
+                <div className="space-y-1.5">
+                  {['Matrícula Nova', 'Mensalidade recebida', 'Aluno transferido'].map((t, i) => (
+                    <div key={i} className="flex justify-between text-[10px] sm:text-xs text-slate-600">
+                      <span>{t}</span>
+                      <span className="text-slate-400">Hoje</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="bg-white rounded-xl border border-slate-100 shadow-sm overflow-hidden">
+              <p className="text-xs text-slate-500 px-3 py-2 border-b border-slate-100">Turmas ativas</p>
+              <table className="w-full text-[10px] sm:text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-500">
+                    <th className="text-left py-2 px-3 font-medium">Turma</th>
+                    <th className="text-left py-2 px-3 font-medium">Alunos</th>
+                    <th className="text-left py-2 px-3 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="text-slate-700">
+                  {[['Acupuntura 4ª M', '28', 'Ativa'], ['Reiki Nível I', '15', 'Ativa'], ['Fitoterapia', '22', 'Ativa']].map((row, i) => (
+                    <tr key={i} className="border-t border-slate-100">
+                      <td className="py-2 px-3">{row[0]}</td>
+                      <td className="py-2 px-3">{row[1]}</td>
+                      <td className="py-2 px-3"><span className="text-emerald-600">{row[2]}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        );
+    }
+  };
 
   return (
     <div
@@ -188,62 +242,7 @@ function DashboardMockup() {
         {/* Conteúdo */}
         <main className="flex-1 p-4 sm:p-5 bg-slate-50/50 overflow-hidden">
           <h3 className="text-slate-800 font-semibold text-sm mb-3">{headerTitle}</h3>
-          {/* Cards de estatísticas */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-4">
-            {cards.map((c, i) => (
-              <div key={i} className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
-                <p className="text-[10px] sm:text-xs text-slate-500 truncate">{c.label}</p>
-                <p className="text-base sm:text-lg font-bold text-slate-800">{c.value}</p>
-              </div>
-            ))}
-          </div>
-          {/* Gráfico + Tabela */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-            <div className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
-              <p className="text-xs text-slate-500 mb-2">{chartTitle}</p>
-              <div className="flex items-end gap-1 h-20">
-                {chartValues.map((h, i) => (
-                  <div
-                    key={i}
-                    className="flex-1 rounded-t bg-indigo-500/80 min-h-[4px]"
-                    style={{ height: `${h}%` }}
-                  />
-                ))}
-              </div>
-            </div>
-            <div className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
-              <p className="text-xs text-slate-500 mb-2">{rightTitle}</p>
-              <div className="space-y-1.5">
-                {rightItems.map((t, i) => (
-                  <div key={i} className="flex justify-between text-[10px] sm:text-xs text-slate-600">
-                    <span>{t}</span>
-                    <span className="text-slate-400">Hoje</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="bg-white rounded-xl border border-slate-100 shadow-sm overflow-hidden">
-            <p className="text-xs text-slate-500 px-3 py-2 border-b border-slate-100">{tableTitle}</p>
-            <table className="w-full text-[10px] sm:text-xs">
-              <thead>
-                <tr className="bg-slate-50 text-slate-500">
-                  <th className="text-left py-2 px-3 font-medium">Coluna 1</th>
-                  <th className="text-left py-2 px-3 font-medium">Coluna 2</th>
-                  <th className="text-left py-2 px-3 font-medium">Coluna 3</th>
-                </tr>
-              </thead>
-              <tbody className="text-slate-700">
-                {tableRows.map((row, i) => (
-                  <tr key={i} className="border-t border-slate-100">
-                    <td className="py-2 px-3">{row[0]}</td>
-                    <td className="py-2 px-3">{row[1]}</td>
-                    <td className="py-2 px-3"><span className="text-emerald-600">{row[2]}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {renderContent()}
         </main>
       </div>
     </div>

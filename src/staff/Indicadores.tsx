@@ -93,6 +93,83 @@ export default function Indicadores() {
         <p className="text-gray-600 mt-1">
           Visão geral de alunos, faturamento, cursos e desempenho da instituição.
         </p>
+        <p className="text-gray-500 text-sm mt-1">
+          📈 Matrículas: novas matrículas no mês, cancelamentos, turmas mais cheias · 📚 Turmas: turmas com poucos alunos, turmas lotadas.
+        </p>
+      </div>
+
+      {/* Matrículas e Turmas */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="bg-white rounded-xl border border-gray-100 shadow-lg overflow-hidden">
+          <div className="px-6 py-4 bg-gradient-to-r from-orange-500 to-amber-500 text-white">
+            <h2 className="font-bold text-lg">📈 Matrículas</h2>
+            <p className="text-orange-100 text-sm mt-0.5">Novas matrículas no mês, cancelamentos e turmas mais cheias</p>
+          </div>
+          <div className="p-6 space-y-4">
+            <div className="flex justify-between items-center p-3 rounded-lg bg-orange-50 border border-orange-100">
+              <span className="text-sm font-medium text-orange-800">Novas matrículas no mês</span>
+              <span className="text-xl font-bold text-orange-700">{data.matriculasNoMes}</span>
+            </div>
+            <div className="flex justify-between items-center p-3 rounded-lg bg-red-50 border border-red-100">
+              <span className="text-sm font-medium text-red-800">Cancelamentos</span>
+              <span className="text-xl font-bold text-red-700">{data.cancelamentos}</span>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-gray-500 mb-2">Turmas mais cheias</p>
+              {data.turmasMaisCheias.length === 0 ? (
+                <p className="text-gray-500 text-sm">Nenhuma turma com matrículas.</p>
+              ) : (
+                <BarChart
+                  items={data.turmasMaisCheias}
+                  labelKey="turmaName"
+                  valueKey="total"
+                  maxBars={8}
+                  barColor="from-amber-500 to-orange-500"
+                  height="h-5"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-gray-100 shadow-lg overflow-hidden">
+          <div className="px-6 py-4 bg-gradient-to-r from-violet-500 to-purple-600 text-white">
+            <h2 className="font-bold text-lg">📚 Turmas</h2>
+            <p className="text-violet-100 text-sm mt-0.5">Turmas com poucos alunos e turmas lotadas</p>
+          </div>
+          <div className="p-6 space-y-4">
+            <div>
+              <p className="text-xs font-medium text-gray-500 mb-2">Turmas com poucos alunos (&lt; 5)</p>
+              {data.turmasComPoucosAlunos.length === 0 ? (
+                <p className="text-gray-500 text-sm">Nenhuma turma abaixo do limite.</p>
+              ) : (
+                <BarChart
+                  items={data.turmasComPoucosAlunos}
+                  labelKey="turmaName"
+                  valueKey="total"
+                  maxBars={8}
+                  barColor="from-amber-400 to-yellow-500"
+                  height="h-5"
+                />
+              )}
+            </div>
+            <div>
+              <p className="text-xs font-medium text-gray-500 mb-2">Turmas lotadas (alunos ≥ capacidade)</p>
+              {data.turmasLotadas.length === 0 ? (
+                <p className="text-gray-500 text-sm">Nenhuma turma no limite de capacidade.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {data.turmasLotadas.slice(0, 8).map((t, i) => (
+                    <li key={i} className="flex justify-between items-center text-sm p-2 rounded bg-violet-50 border border-violet-100">
+                      <span className="font-medium text-violet-800 truncate mr-2">{t.turmaName}</span>
+                      <span className="text-violet-700 shrink-0">{t.total} / {t.max}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Cards principais */}

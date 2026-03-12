@@ -30,6 +30,13 @@ export interface IndicadoresData {
   matriculasConcluidas: number;
   totalTurmas: number;
   materiaisPublicados: number;
+  // Matrículas
+  matriculasNoMes: number;
+  cancelamentos: number;
+  turmasMaisCheias: { turmaId: string; turmaName: string; total: number }[];
+  // Turmas
+  turmasComPoucosAlunos: { turmaId: string; turmaName: string; total: number }[];
+  turmasLotadas: { turmaId: string; turmaName: string; total: number; max: number }[];
 }
 
 /** Busca todos os registros de uma tabela com paginação. */
@@ -79,9 +86,9 @@ export async function getIndicadores(): Promise<IndicadoresData> {
     getCourses(),
     getDisciplinas(),
     getEnrollmentStatuses(),
-    fetchAll<{ id: string; student_id?: string; user_id?: string; course_id?: string; status_id?: string | null; disciplina_ids?: string[] }>('student_enrollments'),
+    fetchAll<{ id: string; student_id?: string; user_id?: string; course_id?: string; status_id?: string | null; disciplina_ids?: string[]; turma_id?: string | null; created_at?: string }>('student_enrollments'),
     fetchAll<{ valor_pago: number; data_pagamento?: string }>('student_finance_payments', 'valor_pago, data_pagamento'),
-    fetchAll<{ id: string }>('turmas', 'id'),
+    fetchAll<{ id: string; name?: string; max_students?: number | null }>('turmas', 'id, name, max_students'),
     getMaterials(),
   ]);
 
@@ -104,14 +111,21 @@ export async function getIndicadores(): Promise<IndicadoresData> {
   const courseNameById = new Map(courses.map((c) => [c.id, c.name]));
   const disciplinaNameById = new Map(disciplinas.map((d) => [d.id, d.name]));
 
-  const enrollments = enrollmentsRaw as { course_id?: string; student_id?: string; user_id?: string; status_id?: string | null; disciplina_ids?: string[] }[];
+  const enrollments = enrollmentsRaw as { course_id?: string; student_id?: string; user_id?: string; status_id?: string | null; disciplina_ids?: string[]; turma_id?: string | null; created_at?: string }[];
   const concluidoStatusIds = new Set(
     statuses
       .filter((s: EnrollmentStatus) => (s.name || '').toLowerCase().includes('conclu'))
       .map((s) => s.id)
   );
+  const canceladoStatusIds = new Set(
+    statuses
+      .filter((s: EnrollmentStatus) => (s.name || '').toLowerCase().includes('cancel'))
+      .map((s) => s.id)
+  );
   const totalMatriculas = enrollments.length;
   const matriculasConcluidas = enrollments.filter((e) => e.status_id && concluidoStatusIds.has(e.status_id)).length;
+  const matriculasNoMes = enrollments.filter((e) => e.created_at && e.created_at.slice(0, 7) === mes).length;
+  const cancelamentos = enrollments.filter((e) => e.status_id && canceladoStatusIds.has(e.status_id)).length;
   const taxaConclusao = totalMatriculas > 0 ? Math.round((matriculasConcluidas / totalMatriculas) * 100) : 0;
 
   const cursoCount = new Map<string, number>();
@@ -162,6 +176,42 @@ export async function getIndicadores(): Promise<IndicadoresData> {
   const totalTurmas = Array.isArray(turmasRaw) ? turmasRaw.length : 0;
   const materiaisPublicados = (materialsList || []).filter((m: { is_active?: boolean }) => (m as { is_active?: boolean }).is_active !== false).length;
 
+  const turmaNameById = new Map((turmasRaw as { id: string; name?: string }[]).map((t) => [t.id, t.name ?? '—']));
+  const turmaMaxById = new Map((turmasRaw as { id: string; max_students?: number | null }[]).map((t) => [t.id, t.max_students ?? null]));
+
+  const alunosPorTurmaMap = new Map<string, Set<string>>();
+  for (const e of enrollments) {
+    const tid = e.turma_id;
+    if (!tid) continue;
+    const skey = e.student_id || e.user_id || '';
+    if (!skey) continue;
+    if (!alunosPorTurmaMap.has(tid)) alunosPorTurmaMap.set(tid, new Set());
+    alunosPorTurmaMap.get(tid)!.add(skey);
+  }
+  for (const s of activeStudents) {
+    const legacy = s as { turma_id?: string };
+    const tid = legacy.turma_id ?? (Array.isArray(s.turma_ids) ? s.turma_ids[0] : null);
+    if (!tid) continue;
+    if (!alunosPorTurmaMap.has(tid)) alunosPorTurmaMap.set(tid, new Set());
+    alunosPorTurmaMap.get(tid)!.add(s.id);
+  }
+
+  const turmasMaisCheias = Array.from(alunosPorTurmaMap.entries())
+    .map(([turmaId, set]) => ({ turmaId, turmaName: turmaNameById.get(turmaId) ?? '—', total: set.size }))
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 10);
+
+  const LIMITE_POUCOS = 5;
+  const turmasComPoucosAlunos = Array.from(alunosPorTurmaMap.entries())
+    .filter(([, set]) => set.size < LIMITE_POUCOS)
+    .map(([turmaId, set]) => ({ turmaId, turmaName: turmaNameById.get(turmaId) ?? '—', total: set.size }))
+    .sort((a, b) => a.total - b.total);
+
+  const turmasLotadas = Array.from(alunosPorTurmaMap.entries())
+    .map(([turmaId, set]) => ({ turmaId, total: set.size, max: turmaMaxById.get(turmaId) ?? 0 }))
+    .filter(({ total, max }) => max != null && Number(max) > 0 && total >= Number(max))
+    .map(({ turmaId, total, max }) => ({ turmaId, turmaName: turmaNameById.get(turmaId) ?? '—', total, max: Number(max) }));
+
   return {
     alunosAtivos: activeStudents.length,
     faturamentoTotal,
@@ -175,5 +225,10 @@ export async function getIndicadores(): Promise<IndicadoresData> {
     matriculasConcluidas,
     totalTurmas,
     materiaisPublicados,
+    matriculasNoMes,
+    cancelamentos,
+    turmasMaisCheias,
+    turmasComPoucosAlunos,
+    turmasLotadas,
   };
 }
