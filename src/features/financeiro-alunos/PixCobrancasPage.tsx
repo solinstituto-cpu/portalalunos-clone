@@ -8,6 +8,7 @@ import { isVercelPortal } from '../../lib/vercelFinance';
 import { supabase } from '../../lib/supabase';
 import { getAuthToken } from '../../lib/authToken';
 import { cancelarCobrancaViaApi } from './financeService';
+import { useTheme } from '../../hooks/useTheme';
 
 type PixStatus = 'pending' | 'paid' | 'expired' | 'cancelled';
 
@@ -59,6 +60,7 @@ export default function PixCobrancasPage() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const isVercel = isVercelPortal();
+  const { isDark } = useTheme();
 
   useEffect(() => {
     if (!isVercel) return;
@@ -185,14 +187,17 @@ export default function PixCobrancasPage() {
     const charge = charges.find((c) => c.id === id);
     if (!charge || charge.status !== 'pending') return;
     if (!window.confirm('Confirmar cancelamento desta cobrança PIX pendente?')) return;
+    if (isVercel && !getAuthToken()) {
+      alert('Faça login novamente para realizar esta ação.');
+      return;
+    }
     setCancellingId(id);
     try {
-      const useApi = !!getAuthToken();
-      const ok = useApi
+      const ok = isVercel
         ? await cancelarCobrancaViaApi('pix', id)
         : (await supabase.from('pix_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending')).error == null;
       if (!ok) {
-        alert(useApi ? 'Erro ao cancelar cobrança PIX. Faça login novamente.' : 'Erro ao cancelar cobrança PIX.');
+        alert(isVercel ? 'Erro ao cancelar cobrança PIX. Faça login novamente.' : 'Erro ao cancelar cobrança PIX.');
       } else {
         await loadCharges();
       }
@@ -203,10 +208,10 @@ export default function PixCobrancasPage() {
 
   if (!isVercel) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-8 max-w-md text-center">
-          <h1 className="text-xl font-bold text-gray-800 mb-2">Módulo disponível apenas na versão Vercel</h1>
-          <p className="text-gray-600 text-sm">
+      <div className={`min-h-[60vh] flex items-center justify-center ${isDark ? 'bg-gray-900' : ''}`}>
+        <div className={`rounded-xl shadow-lg border p-8 max-w-md text-center ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
+          <h1 className={`text-xl font-bold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Módulo disponível apenas na versão Vercel</h1>
+          <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
             As cobranças PIX são gerenciadas apenas no ambiente publicado em{' '}
             <span className="font-semibold">drmschool.com.br</span>.
           </p>
@@ -219,8 +224,8 @@ export default function PixCobrancasPage() {
     <div className="max-w-7xl mx-auto">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800">Cobranças PIX</h1>
-          <p className="text-sm text-gray-600">
+          <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Cobranças PIX</h1>
+          <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
             Acompanhe cobranças geradas pelo portal do aluno e cancele cobranças pendentes quando necessário.
           </p>
         </div>
@@ -235,33 +240,33 @@ export default function PixCobrancasPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-          <p className="text-xs text-blue-700 mb-1">Total pendente (PIX)</p>
-          <p className="text-2xl font-bold text-blue-800">{formatCurrency(totalPending)}</p>
+        <div className={`rounded-xl border p-4 ${isDark ? 'border-blue-800 bg-blue-900/40' : 'border-blue-200 bg-blue-50/60'}`}>
+          <p className={`text-xs mb-1 ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>Total pendente (PIX)</p>
+          <p className={`text-2xl font-bold ${isDark ? 'text-blue-200' : 'text-blue-800'}`}>{formatCurrency(totalPending)}</p>
         </div>
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-          <p className="text-xs text-emerald-700 mb-1">Total pago (PIX)</p>
-          <p className="text-2xl font-bold text-emerald-800">{formatCurrency(totalPaid)}</p>
+        <div className={`rounded-xl border p-4 ${isDark ? 'border-emerald-800 bg-emerald-900/40' : 'border-emerald-200 bg-emerald-50/60'}`}>
+          <p className={`text-xs mb-1 ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>Total pago (PIX)</p>
+          <p className={`text-2xl font-bold ${isDark ? 'text-emerald-200' : 'text-emerald-800'}`}>{formatCurrency(totalPaid)}</p>
         </div>
-        <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 flex flex-col justify-center">
-          <p className="text-xs text-gray-600 mb-1">Cobranças</p>
-          <p className="text-lg font-semibold text-gray-800">
+        <div className={`rounded-xl border p-4 flex flex-col justify-center ${isDark ? 'border-gray-600 bg-gray-800' : 'border-gray-200 bg-gray-50'}`}>
+          <p className={`text-xs mb-1 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>Cobranças</p>
+          <p className={`text-lg font-semibold ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>
             {charges.length} total ·{' '}
-            <span className="text-orange-600">
+            <span className={isDark ? 'text-orange-400' : 'text-orange-600'}>
               {charges.filter((c) => c.status === 'pending').length} pendente(s)
             </span>
           </p>
         </div>
       </div>
 
-      <div className="rounded-xl border border-gray-200 bg-white p-4 mb-4">
+      <div className={`rounded-xl border p-4 mb-4 ${isDark ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'}`}>
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
-            <label className="text-sm text-gray-700 font-medium">Status:</label>
+            <label className={`text-sm font-medium ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Status:</label>
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value as 'todos' | PixStatus)}
-              className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm"
+              className={`rounded-lg border px-3 py-1.5 text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
             >
               <option value="todos">Todos</option>
               <option value="pending">Pendentes</option>
@@ -276,19 +281,19 @@ export default function PixCobrancasPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar por aluno ou TXID…"
-              className="w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm"
+              className={`w-full rounded-lg border px-3 py-1.5 text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100 placeholder-gray-400' : 'border-gray-300'}`}
             />
           </div>
         </div>
       </div>
 
-      <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
+      <div className={`rounded-xl border overflow-hidden ${isDark ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'}`}>
         {loading ? (
-          <div className="p-6 text-gray-500 text-sm">Carregando cobranças PIX…</div>
+          <div className={`p-6 text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Carregando cobranças PIX…</div>
         ) : error ? (
-          <div className="p-6 text-sm text-red-600">{error}</div>
+          <div className={`p-6 text-sm ${isDark ? 'text-red-400' : 'text-red-600'}`}>{error}</div>
         ) : filteredCharges.length === 0 ? (
-          <div className="p-6 text-sm text-gray-500">
+          <div className={`p-6 text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             {charges.length === 0
               ? 'Ainda não há cobranças PIX geradas.'
               : 'Nenhuma cobrança encontrada com os filtros atuais.'}
@@ -296,31 +301,31 @@ export default function PixCobrancasPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
-              <thead className="bg-gray-50 border-b border-gray-200">
+              <thead className={isDark ? 'bg-gray-700 border-b border-gray-600' : 'bg-gray-50 border-b border-gray-200'}>
                 <tr>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-700">Aluno</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-700">Parcela</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-700">Valor</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-700">Vencimento</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-700">Status</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-700">Criado em</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-700">Pago em</th>
-                  <th className="px-3 py-2 text-right font-semibold text-gray-700">Ações</th>
+                  <th className={`px-3 py-2 text-left font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Aluno</th>
+                  <th className={`px-3 py-2 text-left font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Parcela</th>
+                  <th className={`px-3 py-2 text-left font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Valor</th>
+                  <th className={`px-3 py-2 text-left font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Vencimento</th>
+                  <th className={`px-3 py-2 text-left font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Status</th>
+                  <th className={`px-3 py-2 text-left font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Criado em</th>
+                  <th className={`px-3 py-2 text-left font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Pago em</th>
+                  <th className={`px-3 py-2 text-right font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>Ações</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredCharges.map((c) => (
-                  <tr key={c.id} className="border-b border-gray-100 hover:bg-gray-50">
+                  <tr key={c.id} className={isDark ? 'border-b border-gray-600 hover:bg-gray-700/50' : 'border-b border-gray-100 hover:bg-gray-50'}>
                     <td className="px-3 py-2">
-                      <div className="font-medium text-gray-800">{c.student_name ?? 'Aluno'}</div>
+                      <div className={`font-medium ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{c.student_name ?? 'Aluno'}</div>
                       {c.txid && (
-                        <div className="text-xs text-gray-500 truncate max-w-[220px]">
+                        <div className={`text-xs truncate max-w-[220px] ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                           TXID: {c.txid}
                         </div>
                       )}
                     </td>
                     <td className="px-3 py-2">
-                      <span className="font-semibold text-gray-800">#{c.parcela_numero}</span>
+                      <span className={`font-semibold ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>#{c.parcela_numero}</span>
                     </td>
                     <td className="px-3 py-2">
                       {formatCurrency(c.valor || 0)}
@@ -362,12 +367,12 @@ export default function PixCobrancasPage() {
                           type="button"
                           onClick={() => handleCancel(c.id)}
                           disabled={cancellingId === c.id}
-                          className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-60"
+                          className={`inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium border disabled:opacity-60 ${isDark ? 'border-red-700 text-red-400 hover:bg-red-900/40' : 'border-red-300 text-red-700 hover:bg-red-50'}`}
                         >
                           {cancellingId === c.id ? 'Cancelando…' : 'Cancelar cobrança'}
                         </button>
                       ) : (
-                        <span className="text-xs text-gray-400">—</span>
+                        <span className={`text-xs ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>—</span>
                       )}
                     </td>
                   </tr>

@@ -6,7 +6,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { isVercelPortal } from '../../lib/vercelFinance';
 import { useTheme } from '../../hooks/useTheme';
-import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
 import {
   getStudentsWithContract,
   getParcelasWithStatusByEnrollment,
@@ -95,7 +94,7 @@ export default function FinanceiroAlunosPage() {
   const selectedCourse = selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id) : null;
 
   const isVercel = isVercelPortal();
-  const { isDark, toggleTheme } = useTheme();
+  const { isDark } = useTheme();
   
   // Filtrar lista de alunos
   const filteredStudentsInfo = useMemo(() => {
@@ -294,7 +293,11 @@ export default function FinanceiroAlunosPage() {
       alert('Informe um valor válido.');
       return;
     }
-    const useApi = !!getAuthToken();
+    if (isVercelPortal() && !getAuthToken()) {
+      alert('Faça login novamente para realizar esta ação.');
+      return;
+    }
+    const useApi = isVercelPortal();
     const ok = useApi
       ? await darBaixaEnrollmentViaApi(
           selectedEnrollment.id,
@@ -412,24 +415,7 @@ export default function FinanceiroAlunosPage() {
   }
 
   return (
-    <div className={`min-h-screen transition-colors duration-300 ${isDark ? 'dark bg-gray-900' : 'bg-gradient-to-br from-green-50 via-white to-blue-50'}`}>
-      <div className={`shadow-xl ${isDark ? 'bg-gray-800' : 'bg-gradient-to-r from-green-500 to-blue-600'} text-white`}>
-        <div className="max-w-7xl mx-auto px-4 py-6 flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-bold mb-1">Financeiro dos alunos</h1>
-            <p className={`text-sm ${isDark ? 'text-gray-300' : 'text-green-100'}`}>Parcelas e baixas (lançamento manual). Dados do contrato na matrícula.</p>
-          </div>
-          <button
-            onClick={toggleTheme}
-            className={`p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : 'border-white/30 hover:bg-white/10 text-white'}`}
-            title={isDark ? 'Modo claro' : 'Modo escuro'}
-          >
-            {isDark ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}
-          </button>
-        </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-4 py-8">
+    <div className="max-w-7xl mx-auto px-4 py-6">
         {/* Relatórios e ações */}
         <div className={`rounded-xl shadow-lg p-6 mb-8 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
           <h2 className={`text-xl font-bold mb-4 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Relatórios e exportação</h2>
@@ -877,7 +863,6 @@ export default function FinanceiroAlunosPage() {
             </div>
           </div>
         )}
-      </div>
     </div>
   );
 }

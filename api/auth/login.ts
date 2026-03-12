@@ -6,6 +6,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { signJwt } from '../lib/jwt';
+import { verifyPassword } from '../lib/password';
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://drmschool.com.br,https://portalalunos.vercel.app,http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
 
@@ -87,8 +88,8 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
 
-  const storedPassword = userRow.password;
-  if (storedPassword !== password) {
+  const storedPassword = userRow.password ?? '';
+  if (!verifyPassword(storedPassword, password)) {
     return new Response(JSON.stringify({ error: 'Email ou senha inválidos' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },

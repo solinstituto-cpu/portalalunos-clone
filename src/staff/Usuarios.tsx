@@ -5,6 +5,9 @@ import {
   sanitizeUserForStorage, safeSetItem
 } from '../lib/storage';
 import { supabase } from '../lib/supabase';
+import { getAuthToken } from '../lib/authToken';
+import { isVercelPortal } from '../lib/vercelFinance';
+import { setPasswordViaApi } from '../lib/setPasswordApi';
 import { getCourses, getTurmas, getDisciplinas, getStudent, upsertStudent, deleteStudent, 
   getStudentEnrollments, upsertTurma, upsertTeacher, getEnrollmentsFromTable, upsertStudentEnrollment,
   uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses, getUsers as getUsersFromSupabase,
@@ -423,11 +426,12 @@ export default function Usuarios() {
           observacoes: formData.notes.trim() || null,
         };
         
-        // Atualizar senha apenas se fornecida
-        if (formData.password.trim()) {
+        // Senha: no Vercel com token, usar API (hash); senão enviar em texto para Supabase
+        const shouldSetPasswordViaApi = formData.password.trim() && isVercelPortal() && getAuthToken();
+        if (formData.password.trim() && !shouldSetPasswordViaApi) {
           updates.password = formData.password.trim();
         }
-        
+
         // Para alunos: course_id, turma_id e enrolled_disciplinas vêm da primeira matrícula (tudo em users)
         if (formData.role === 'aluno') {
           const firstEnrollment = enrollments.find(e => e.courseId && e.turmaId);
@@ -443,13 +447,18 @@ export default function Usuarios() {
         }
         
         const { error } = await supabase.from('users').update(updates).eq('id', editingUser.id);
-        
+
         if (error) {
           console.error('Erro ao atualizar usuário:', error);
           alert('❌ Erro ao atualizar usuário no banco de dados.');
           return;
         }
-        
+
+        if (shouldSetPasswordViaApi) {
+          const ok = await setPasswordViaApi(editingUser.id, formData.password.trim());
+          if (!ok) alert('Usuário atualizado, mas não foi possível atualizar a senha. Faça login novamente e tente alterar a senha.');
+        }
+
         // Sincronizar tabela students (fonte única: course_ids, turma_ids, enrollments_extra)
         if (formData.role === 'aluno') {
           const valid = enrollments.filter(e => e.courseId && e.turmaId);
@@ -572,13 +581,18 @@ export default function Usuarios() {
         }
         
         const { data: createdUser, error } = await supabase.from('users').insert(newUser).select().single();
-        
+
         if (error) {
           console.error('Erro ao criar usuário:', error);
           alert('❌ Erro ao criar usuário no banco de dados: ' + error.message);
           return;
         }
-        
+
+        if (createdUser && isVercelPortal() && getAuthToken() && formData.password.trim()) {
+          const ok = await setPasswordViaApi((createdUser as { id: string }).id, formData.password.trim());
+          if (!ok) alert('Usuário criado, mas a senha não foi gravada com hash. Altere a senha depois fazendo login novamente.');
+        }
+
         // Sincronizar tabela students (fonte única: course_ids, turma_ids, enrollments_extra)
         if (formData.role === 'aluno' && createdUser) {
           const uid = (createdUser as { id: string }).id;

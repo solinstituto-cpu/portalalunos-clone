@@ -92,6 +92,37 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 - **Configurações da Escola:** Em `ConfigEscolaPage`, seção **Contato com a escola · Fale Conosco** permite configurar linhas com **Tipo**, **Nº Telefone (WhatsApp)** e **Mensagem padrão**; armazenadas em `school_settings.contact_channels`.
 - **Portal do Aluno:** Nova rota `/aluno/contato` (componente `StudentContato`) e item de menu **FALE CONOSCO** em `StudentLayout`. A página lê `school_settings` e exibe cards de contato; ao clicar em **Abrir WhatsApp**, abre `wa.me` com o telefone configurado e a mensagem padrão. Também mostra endereço, telefone fixo e e-mail da escola no rodapé.
 
+### Segurança do módulo financeiro e login com JWT
+- **Documentação:** Criados `docs/SEGURANCA_FINANCEIRO.md` (riscos, o que já está protegido, checklist) e `docs/VERCEL_PASSO_A_PASSO.md` (passo a passo para configurar variáveis no Vercel, incluindo JWT_SECRET).
+- **APIs – proteção de origem e usuário:**
+  - `api/gerar-pix.ts` e `api/gerar-boleto.ts`: checagem de **Origin/Referer** (origens permitidas); body com **userId** obrigatório e validação no servidor de que `studentId` pertence a esse usuário (`students.user_id`). Aceitam também **Authorization: Bearer** (JWT) para obter o userId do token.
+- **Login com JWT:**
+  - **api/auth/login.ts:** POST `/api/auth/login` com body `{ email, password }`; valida na tabela `users` do Supabase; retorna JWT (e dados do usuário). Exige variável **JWT_SECRET** no Vercel (mín. 16 caracteres).
+  - **api/lib/jwt.ts:** assinatura e verificação de JWT (HS256) com Node `crypto`.
+  - **api/lib/requireAuth.ts:** helpers `getAuthPayload`, `requireAuth`, `requireStaff`, `jsonResponse` para APIs que exigem token.
+- **Front – token e login:**
+  - **src/lib/authToken.ts:** `getAuthToken`, `setAuthToken`, `clearAuthToken`, **clearSession** (limpa token + currentUser + role + userId + username).
+  - **src/pages/Login.tsx:** tenta primeiro POST `/api/auth/login`; em sucesso guarda token e usuário e redireciona. Fallback para adapter/database se a API falhar. Se login for via adapter, tenta obter token em seguida.
+  - **Logout:** em `simpleAdapter.ts`, `database.ts`, `FinanceLayout.tsx`, `StaffLayout.tsx`, `StudentLayout.tsx`, `TeacherLayout.tsx` e `Dashboard.tsx` o logout chama **clearSession()** para limpar também o token.
+  - **pixService.ts e boletoService.ts:** enviam **Authorization: Bearer** quando existe token em `authToken`.
+- **APIs que exigem JWT de staff:**
+  - **api/financeiro/dar-baixa.ts:** POST com body `enrollmentId`, `studentId`, `parcelaNumero`, `valorPago`, `dataPagamento`, `valorParcela`; exige JWT com role admin/funcionario/coordenador/secretaria/professor; usa service_role para inserir em `student_finance_payments`.
+  - **api/financeiro/cancelar-cobranca.ts:** POST com body `{ type: 'pix' | 'boleto', chargeId }`; exige JWT de staff; atualiza status para `cancelled` na tabela correspondente.
+- **Front – dar baixa e cancelar:**
+  - **financeService.ts:** funções `darBaixaEnrollmentViaApi` e `cancelarCobrancaViaApi` que chamam as APIs com token.
+  - **FinanceiroAlunosPage.tsx:** no Vercel (`isVercelPortal()`), usa apenas `darBaixaEnrollmentViaApi`; sem token exibe "Faça login novamente para realizar esta ação."
+  - **PixCobrancasPage.tsx e BoletoCobrancasPage.tsx:** no Vercel, cancelamento apenas via `cancelarCobrancaViaApi`; sem token exibe mensagem para refazer login.
+
+### Últimos ajustes de segurança (RLS, senha em hash)
+- **RLS nas tabelas financeiras:**
+  - **supabase-finance-rls-secure.sql:** migração para executar no Supabase. Remove política que permitia anon fazer tudo em `student_finance_payments`; cria política **anon só SELECT** em `student_finance_payments`, `pix_charges` e `boleto_charges`. INSERT/UPDATE/DELETE passam a ser apenas via APIs (service_role). Após aplicar, o front no Vercel já usa só as APIs para dar baixa e cancelar.
+- **Senha em hash (PBKDF2):**
+  - **api/lib/password.ts:** `verifyPassword(stored, plain)` (aceita formato `pbkdf2$iterations$salt$key` ou texto) e `hashPassword(plain)`.
+  - **api/auth/login.ts:** passa a usar `verifyPassword` para validar senha; mantém compatibilidade com senhas em texto no banco.
+  - **api/auth/set-password.ts:** POST `/api/auth/set-password` com body `{ userId, newPassword }`; exige JWT de staff; grava senha em hash PBKDF2 na tabela `users`.
+  - **src/lib/setPasswordApi.ts:** helper que chama a API set-password com token.
+  - **src/staff/Usuarios.tsx:** ao **editar** usuário com nova senha no Vercel (com token), não envia senha no update do Supabase e chama `setPasswordViaApi` após salvar. Ao **criar** usuário no Vercel com token, após insert chama `setPasswordViaApi` para gravar a senha em hash.
+
 ---
 
 *Formato: data (opcional) → modulo/area → descrição objetiva da alteração.*

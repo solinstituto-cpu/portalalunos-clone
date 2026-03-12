@@ -128,3 +128,13 @@ Se der erro **500** em `/api/auth/login`, confira se a variável **JWT_SECRET** 
 | 7 | Testar o login no site em produção |
 
 Depois disso, o login com JWT e o uso do token nas APIs do financeiro (dar baixa, cancelar cobrança, gerar PIX/boleto) passam a usar a configuração do Vercel corretamente.
+
+---
+
+## Ajustes extras de segurança (opcional)
+
+1. **RLS no Supabase**  
+   Execute no SQL Editor do Supabase o arquivo **`supabase-finance-rls-secure.sql`** do projeto. Com isso, o front (chave anon) só pode **ler** as tabelas financeiras; **gravar** (dar baixa, cancelar) só pelas APIs (que usam a chave service_role).
+
+2. **Senha em hash**  
+   A API de login aceita senha em texto (como hoje) ou em hash PBKDF2. A rota **POST /api/auth/set-password** (com JWT de staff) grava senha em hash. No painel **Usuários**, ao criar ou alterar senha no Vercel, o sistema chama essa API automaticamente quando você está logado com token.

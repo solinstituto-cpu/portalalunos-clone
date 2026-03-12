@@ -91,7 +91,8 @@ Opcional no Vercel: definir `ALLOWED_ORIGINS` com a lista exata de origens (ex.:
 
 - [x] **APIs gerar-pix e gerar-boleto**: Origin + userId/studentId (feito).
 - [x] **Login com JWT** e APIs dar-baixa / cancelar-cobrança (feito).
-- [ ] **Dar baixa / cancelar cobrança** (APIs criadas; opcional: desativar escrita direta no front)
+- [x] **RLS**: escrita nas tabelas financeiras apenas via backend (migração `supabase-finance-rls-secure.sql`).
+- [x] **Senha em hash**: login aceita PBKDF2 ou texto; API `POST /api/auth/set-password` (staff) grava senha em hash; painel Usuários chama a API ao criar/alterar senha no Vercel.
   - [ ] No médio prazo: **não** fazer mais `insert`/`update` direto no Supabase a partir do front.
   - [ ] Criar APIs (ex.: `POST /api/financeiro/dar-baixa`, `POST /api/financeiro/cancelar-cobranca`) que:
     - recebem um **token** (JWT ou sessão) e **validam** no servidor que é staff;
