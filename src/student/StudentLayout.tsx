@@ -11,6 +11,7 @@ import NotificationBell from '../components/NotificationBell';
 import GlobalSearch from '../components/GlobalSearch';
 import { searchGlobalStudent } from '../features/globalSearch/globalSearchService';
 import { isVercelPortal } from '../lib/vercelFinance';
+import { getSchoolSettings } from '../features/documentos/services/documentService';
 
 const studentMenuBase = [
   { label: 'INÍCIO', path: '/aluno', icon: '🏠' },
@@ -42,6 +43,7 @@ export default function StudentLayout() {
   const [turma, setTurma] = useState<TurmaItem | null>(null);
   const [enrollmentsList, setEnrollmentsList] = useState<{ course: CourseItem; turma: TurmaItem }[]>([]);
   const [recadosCount, setRecadosCount] = useState(0);
+  const [schoolName, setSchoolName] = useState<string | null>(null);
 
   const isDark = theme === 'dark';
 
@@ -68,6 +70,15 @@ export default function StudentLayout() {
   useEffect(() => {
     loadData();
   }, [isPreviewActive, currentStudent?.id]);
+
+  useEffect(() => {
+    // Nome da escola para substituir "Instituto Sol" no menu
+    getSchoolSettings()
+      .then((s) => {
+        if (s?.name?.trim()) setSchoolName(s.name.trim());
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const handler = () => {
@@ -205,7 +216,9 @@ export default function StudentLayout() {
             </NavLink>
             <div>
               <div className={`font-bold text-sm ${isDark ? 'text-white' : 'text-gray-900'}`}>Portal do Aluno</div>
-              <div className={`text-xs ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>Instituto Sol</div>
+              <div className={`text-xs ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
+                {schoolName || 'Instituição de Ensino'}
+              </div>
             </div>
           </div>
         </div>
