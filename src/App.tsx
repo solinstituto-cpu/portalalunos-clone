@@ -51,7 +51,7 @@ import StudentExercicios from './student/StudentExercicios';
 import StudentNotas from './student/StudentNotas';
 import StudentPerfil from './student/StudentPerfil';
 import StudentContato from './student/StudentContato';
-import StudentParcelas from './student/StudentParcelas';
+import MinhasParcelasPage from './features/financeiro-alunos/MinhasParcelasPage';
 import StudentRecados from './student/StudentRecados';
 import StudentDocumentos from './student/StudentDocumentos';
 import { TeacherLayout, TeacherHome, TeacherAgenda, TeacherAttendance, TeacherMaterials, TeacherRecados, TeacherNotasPraticas } from './teacher';
@@ -191,7 +191,7 @@ function App() {
             <Route path="materiais" element={<StudentMaterials />} />
             <Route path="agenda" element={<StudentAgenda />} />
             <Route path="frequencia" element={<StudentFrequencia />} />
-            <Route path="parcelas" element={<StudentParcelas />} />
+            <Route path="parcelas" element={<MinhasParcelasPage />} />
             <Route path="provas" element={<StudentProvas />} />
             <Route path="exercicios" element={<StudentExercicios />} />
             <Route path="notas" element={<StudentNotas />} />
