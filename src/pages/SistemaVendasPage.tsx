@@ -5,7 +5,7 @@ const WHATSAPP_NUMBER = '11992964792';
 const WHATSAPP_LINK = `https://wa.me/55${WHATSAPP_NUMBER.replace(/\D/g, '')}`;
 const EMAIL_CONTATO = 'contato@drmschool.com';
 
-/** Mockup do dashboard DRM para a hero section */
+/** Mockup do dashboard DRM School para a hero section */
 function DashboardMockup() {
   return (
     <div
@@ -17,7 +17,7 @@ function DashboardMockup() {
         <div className="w-3 h-3 rounded-full bg-red-400" />
         <div className="w-3 h-3 rounded-full bg-amber-400" />
         <div className="w-3 h-3 rounded-full bg-emerald-400" />
-        <span className="ml-4 text-slate-400 text-xs font-medium">DRM School System — Painel</span>
+        <span className="ml-4 text-slate-400 text-xs font-medium">DRM School — Painel</span>
       </div>
       <div className="flex min-h-[320px]">
         {/* Sidebar */}
@@ -139,7 +139,7 @@ export default function SistemaVendasPage() {
                 Plataforma de gestão escolar
               </span>
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-slate-900 mb-4">
-                Sistema DRM
+                DRM School
                 <br />
                 <span className="bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-transparent">
                   Gestão Inteligente para Escolas e Cursos
@@ -181,7 +181,7 @@ export default function SistemaVendasPage() {
         <div className="max-w-3xl mx-auto text-center">
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mb-6">Sobre o sistema</h2>
           <p className="text-slate-600 leading-relaxed mb-4">
-            O <strong className="text-slate-800">DRM School System</strong> é uma plataforma completa desenvolvida para modernizar a gestão de escolas e cursos livres.
+            O <strong className="text-slate-800">DRM School</strong> é uma plataforma completa desenvolvida para modernizar a gestão de escolas e cursos livres.
           </p>
           <p className="text-slate-600 leading-relaxed mb-4">
             Com uma interface simples e intuitiva, ele permite organizar alunos, turmas, disciplinas, notas, frequência e informações administrativas em um único ambiente online.
@@ -270,13 +270,13 @@ export default function SistemaVendasPage() {
       <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 bg-white">
         <div className="max-w-4xl mx-auto">
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 text-center mb-10">
-            Sistema DRM vs Sistemas tradicionais
+            DRM School vs Sistemas tradicionais
           </h2>
           <div className="overflow-x-auto rounded-2xl border border-slate-200 shadow-sm">
             <table className="w-full text-left">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200">
-                  <th className="p-4 font-semibold text-slate-900 w-1/2">DRM</th>
+                  <th className="p-4 font-semibold text-slate-900 w-1/2">DRM School</th>
                   <th className="p-4 font-semibold text-slate-900">Outros sistemas</th>
                 </tr>
               </thead>
@@ -387,7 +387,7 @@ export default function SistemaVendasPage() {
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 text-center mb-12">O que dizem gestores escolares</h2>
           <div className="grid sm:grid-cols-2 gap-6">
             {[
-              { text: 'O sistema DRM facilitou muito a organização da nossa escola. Tudo em um só lugar.', author: 'Maria S., coordenadora' },
+              { text: 'O DRM School facilitou muito a organização da nossa escola. Tudo em um só lugar.', author: 'Maria S., coordenadora' },
               { text: 'A gestão das turmas ficou muito mais simples. Recomendo para institutos de formação.', author: 'Carlos R., diretor' },
               { text: 'Interface clara e suporte rápido. Nossos alunos adoram o portal.', author: 'Ana P., secretária' },
               { text: 'Implementamos em poucos dias. O painel de indicadores é muito útil.', author: 'João M., gestor' },
@@ -405,7 +405,7 @@ export default function SistemaVendasPage() {
       <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 bg-white">
         <div className="max-w-4xl mx-auto text-center">
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mb-4">Demonstração do sistema</h2>
-          <p className="text-slate-600 mb-8">Teste o DRM School System e veja na prática como simplificar a gestão da sua instituição.</p>
+          <p className="text-slate-600 mb-8">Teste o DRM School e veja na prática como simplificar a gestão da sua instituição.</p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
             <a href={DEMO_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-500 transition-colors">
               Ver demonstração do sistema
@@ -446,7 +446,7 @@ export default function SistemaVendasPage() {
         <div className="max-w-6xl mx-auto">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
             <div>
-              <p className="text-white font-bold text-lg">Sistema DRM</p>
+              <p className="text-white font-bold text-lg">DRM School</p>
               <p className="text-slate-400 text-sm">Gestão Escolar Inteligente</p>
             </div>
             <div className="flex flex-col sm:flex-row gap-4 sm:gap-8">
@@ -457,7 +457,7 @@ export default function SistemaVendasPage() {
             </div>
           </div>
           <div className="mt-8 pt-8 border-t border-slate-700 text-center text-slate-500 text-sm">
-            © {new Date().getFullYear()} DRM School System. Todos os direitos reservados.
+            © {new Date().getFullYear()} DRM School. Todos os direitos reservados.
           </div>
         </div>
       </footer>
