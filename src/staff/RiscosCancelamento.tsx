@@ -528,6 +528,9 @@ export default function RiscosCancelamento() {
                               <p className="text-xs text-gray-500 mt-0.5">
                                 por {action.performedByName}
                               </p>
+                              <p className="text-xs text-gray-400 mt-0.5" title="Data e hora da ação">
+                                {formatActionDateTime(action.createdAt)}
+                              </p>
                             </>
                           ) : (
                             <span className="text-xs text-gray-400">—</span>
@@ -556,7 +559,14 @@ export default function RiscosCancelamento() {
                             {action.resultNotes && (
                               <p className="text-gray-600 mt-1 text-xs">{action.resultNotes}</p>
                             )}
+                            <p className="text-xs text-gray-400 mt-1" title="Data e hora">
+                              {formatActionDateTime(action.createdAt)}
+                            </p>
                           </div>
+                        ) : action ? (
+                          <p className="text-xs text-gray-400" title="Data e hora">
+                            {formatActionDateTime(action.createdAt)}
+                          </p>
                         ) : (
                           <span className="text-xs text-gray-400">—</span>
                         )}
