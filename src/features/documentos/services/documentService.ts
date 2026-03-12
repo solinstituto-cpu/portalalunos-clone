@@ -158,6 +158,15 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
       normalized.turma_statuses = undefined;
     }
   }
+  // Canais de contato (JSON em texto)
+  if (typeof (data as { contact_channels?: unknown }).contact_channels === 'string') {
+    try {
+      const arr = JSON.parse((data as { contact_channels: string }).contact_channels);
+      normalized.contact_channels = Array.isArray(arr) ? arr : [];
+    } catch {
+      normalized.contact_channels = [];
+    }
+  }
   return normalized;
 }
 

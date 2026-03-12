@@ -82,6 +82,16 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 - **Backend:** `StudentItem` em `supabaseService.ts` com os novos campos; `getStudent` e `upsertStudent` leem/gravam esses campos.
 - **UI (Gestão → Usuários):** Ao cadastrar ou editar usuário com perfil **Aluno**, exibe checkbox **"Possui responsável financeiro (quem paga o curso: pais, terceiros, menor de idade)"**. Ao marcar, aparece bloco com: Nome do responsável, CPF, Telefone, E-mail e Parentesco/Relacionamento (select: Pai, Mãe, Pai e Mãe, Responsável legal, Cônjuge, Outro). Dados salvos na tabela `students` ao criar/atualizar o aluno.
 
+### Observações no cadastro de usuário
+- **Banco:** Script `supabase-users-observacoes.sql` — coluna `observacoes TEXT` na tabela `users`.
+- **Backend:** `SystemUserItem` em `storage.ts` com campo `notes`; mapeado a partir de `users.observacoes`.
+- **UI (Gestão → Usuários):** Novo campo **Observações** (textarea) no formulário de qualquer usuário. Conteúdo salvo em `users.observacoes`, visível apenas para a equipe de gestão (não aparece para o aluno).
+
+### Fale Conosco – Portal do Aluno
+- **Banco:** Script `supabase-school-settings-contact-channels.sql` — coluna `contact_channels TEXT` na tabela `school_settings` (JSON com `{ id, type, phone, message }`).
+- **Configurações da Escola:** Em `ConfigEscolaPage`, seção **Contato com a escola · Fale Conosco** permite configurar linhas com **Tipo**, **Nº Telefone (WhatsApp)** e **Mensagem padrão**; armazenadas em `school_settings.contact_channels`.
+- **Portal do Aluno:** Nova rota `/aluno/contato` (componente `StudentContato`) e item de menu **FALE CONOSCO** em `StudentLayout`. A página lê `school_settings` e exibe cards de contato; ao clicar em **Abrir WhatsApp**, abre `wa.me` com o telefone configurado e a mensagem padrão. Também mostra endereço, telefone fixo e e-mail da escola no rodapé.
+
 ---
 
 *Formato: data (opcional) → modulo/area → descrição objetiva da alteração.*

@@ -15,6 +15,13 @@ export interface EventTypeConfig {
   hasRoom?: boolean;
 }
 
+export interface ContactChannelConfig {
+  id: string;
+  type: string;
+  phone: string;
+  message: string;
+}
+
 // Configurações da escola
 export interface SchoolSettings {
   id: string;
@@ -72,6 +79,8 @@ export interface SchoolSettings {
   turma_shifts?: Array<{ value: string; label: string }>;
   /** Status disponíveis para turmas (ex.: ["ativa", "inativa", "concluida"]). */
   turma_statuses?: Array<{ value: string; label: string }>;
+  /** Canais de contato (Fale Conosco) para o portal do aluno. */
+  contact_channels?: ContactChannelConfig[];
 }
 
 // Dados extras do aluno

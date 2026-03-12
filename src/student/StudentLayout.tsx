@@ -23,6 +23,7 @@ const studentMenuBase = [
   { label: 'NOTAS', path: '/aluno/notas', icon: '🏆' },
   { label: 'RECADOS', path: '/aluno/recados', icon: '📢' },
   { label: 'DOCUMENTOS', path: '/aluno/documentos', icon: '📄' },
+  { label: 'FALE CONOSCO', path: '/aluno/contato', icon: '☎️' },
   { label: 'MEU PERFIL', path: '/aluno/perfil', icon: '👤' },
 ];
 

@@ -50,6 +50,7 @@ import StudentProvas from './student/StudentProvas';
 import StudentExercicios from './student/StudentExercicios';
 import StudentNotas from './student/StudentNotas';
 import StudentPerfil from './student/StudentPerfil';
+import StudentContato from './student/StudentContato';
 import StudentParcelas from './student/StudentParcelas';
 import StudentRecados from './student/StudentRecados';
 import StudentDocumentos from './student/StudentDocumentos';
@@ -194,6 +195,7 @@ function App() {
             <Route path="notas" element={<StudentNotas />} />
             <Route path="recados" element={<StudentRecados />} />
             <Route path="documentos" element={<StudentDocumentos />} />
+          <Route path="contato" element={<StudentContato />} />
             <Route path="perfil" element={<StudentPerfil />} />
           </Route>
           

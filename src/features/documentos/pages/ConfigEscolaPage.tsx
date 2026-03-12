@@ -12,7 +12,7 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import { supabase } from '../../../lib/supabase';
-import type { SchoolSettings, EventTypeConfig } from '../types';
+import type { SchoolSettings, EventTypeConfig, ContactChannelConfig } from '../types';
 
 const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'presencial', label: 'Presencial', hasLink: false, hasRoom: true },
@@ -61,6 +61,7 @@ const DEFAULT_SETTINGS: SchoolSettings = {
     { value: 'inativa', label: 'Inativa' },
     { value: 'concluida', label: 'Concluída' },
   ],
+  contact_channels: [],
 };
 
 export default function ConfigEscolaPage() {
@@ -122,6 +123,17 @@ export default function ConfigEscolaPage() {
         } else if (!Array.isArray(merged.turma_statuses)) {
           merged.turma_statuses = DEFAULT_SETTINGS.turma_statuses;
         }
+        // Parse contact_channels (JSON em texto)
+        if (typeof (data as { contact_channels?: unknown }).contact_channels === 'string') {
+          try {
+            const arr = JSON.parse((data as { contact_channels: string }).contact_channels);
+            merged.contact_channels = Array.isArray(arr) ? arr : [];
+          } catch {
+            merged.contact_channels = [];
+          }
+        } else if (!Array.isArray(merged.contact_channels)) {
+          merged.contact_channels = [];
+        }
         if (merged.period_label == null) merged.period_label = 'Semestre';
         if (merged.period_count == null) merged.period_count = 2;
         setSettings(merged);
@@ -159,6 +171,9 @@ export default function ConfigEscolaPage() {
           turma_statuses: turmaStatusesPayload,
           period_label: settings.period_label ?? 'Semestre',
           period_count: settings.period_count ?? 2,
+          contact_channels: Array.isArray(settings.contact_channels)
+            ? JSON.stringify(settings.contact_channels)
+            : null,
         };
         const { error } = await supabase
           .from('school_settings')
@@ -198,6 +213,9 @@ export default function ConfigEscolaPage() {
             recovery_max_average: settings.recovery_max_average ?? 6.9,
             turma_shifts: turmaShiftsPayload,
             turma_statuses: turmaStatusesPayload,
+            contact_channels: Array.isArray(settings.contact_channels)
+              ? JSON.stringify(settings.contact_channels)
+              : null,
           })
           .select()
           .single();
@@ -725,6 +743,83 @@ export default function ConfigEscolaPage() {
               onChange={(e) => setSettings({ ...settings, email: e.target.value })}
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
             />
+          </div>
+
+          {/* Contato com a escola / Fale Conosco (WhatsApp) */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 mb-2">Contato com a escola · Fale Conosco</h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Configure os canais de contato que aparecerão no portal do aluno (menu &quot;Fale Conosco&quot;). 
+              Cada linha gera um link personalizado de WhatsApp com mensagem pronta.
+            </p>
+            <div className="space-y-2">
+              {(settings.contact_channels ?? []).map((ch: ContactChannelConfig, idx) => (
+                <div key={ch.id ?? idx} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start bg-gray-50 border border-gray-200 rounded-lg p-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Tipo</label>
+                    <input
+                      type="text"
+                      placeholder="Ex.: Suporte, Secretaria, Financeiro"
+                      value={ch.type}
+                      onChange={(e) => {
+                        const arr = [...(settings.contact_channels ?? [])];
+                        arr[idx] = { ...arr[idx], type: e.target.value };
+                        setSettings({ ...settings, contact_channels: arr });
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Nº Telefone (WhatsApp)</label>
+                    <input
+                      type="text"
+                      placeholder="(11) 99999-9999"
+                      value={ch.phone}
+                      onChange={(e) => {
+                        const arr = [...(settings.contact_channels ?? [])];
+                        arr[idx] = { ...arr[idx], phone: e.target.value };
+                        setSettings({ ...settings, contact_channels: arr });
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                    />
+                  </div>
+                  <div className="md:col-span-1">
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Mensagem padrão</label>
+                    <textarea
+                      rows={2}
+                      placeholder="Ex.: Olá, sou aluno do DRM School e preciso de ajuda com minhas parcelas."
+                      value={ch.message}
+                      onChange={(e) => {
+                        const arr = [...(settings.contact_channels ?? [])];
+                        arr[idx] = { ...arr[idx], message: e.target.value };
+                        setSettings({ ...settings, contact_channels: arr });
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const arr = (settings.contact_channels ?? []).filter((_, i) => i !== idx);
+                      setSettings({ ...settings, contact_channels: arr });
+                    }}
+                    className="md:col-span-3 inline-flex items-center justify-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded-lg mt-1"
+                  >
+                    <TrashIcon className="w-4 h-4" /> Remover canal
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  const arr = [...(settings.contact_channels ?? []), { id: crypto.randomUUID?.() ?? String(Date.now()), type: '', phone: '', message: '' }];
+                  setSettings({ ...settings, contact_channels: arr });
+                }}
+                className="flex items-center gap-1 text-sm text-orange-600 hover:text-orange-700"
+              >
+                <PlusIcon className="w-4 h-4" /> Adicionar canal de contato
+              </button>
+            </div>
           </div>
 
           {/* Responsáveis */}
