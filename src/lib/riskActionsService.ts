@@ -109,3 +109,17 @@ export async function getLatestRiskActionsByStudentIds(
   }
   return map;
 }
+
+/** Retorna todas as ações de um aluno (timeline), da mais recente para a mais antiga. */
+export async function getRiskActionsByStudentId(studentId: string): Promise<RiskActionRow[]> {
+  const { data, error } = await supabase
+    .from('student_risk_actions')
+    .select('*')
+    .eq('student_id', studentId)
+    .order('created_at', { ascending: false });
+  if (error) {
+    console.error('Erro ao carregar ações do aluno:', error);
+    return [];
+  }
+  return (data || []) as RiskActionRow[];
+}

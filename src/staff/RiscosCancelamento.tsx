@@ -5,8 +5,29 @@ import {
   type StudentRiskResult,
   type RiskLevel,
 } from '../lib/riskRadarService';
-import { getLatestRiskActionsByStudentIds, saveRiskAction, type ResultStatusValue } from '../lib/riskActionsService';
+import {
+  getLatestRiskActionsByStudentIds,
+  getRiskActionsByStudentId,
+  saveRiskAction,
+  type ResultStatusValue,
+  type RiskActionRow,
+} from '../lib/riskActionsService';
 import { getCurrentUser } from '../lib/storage';
+
+function formatActionDateTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
 
 /** Opções de resultado da ação (visuais, padronizadas). */
 const RESULT_OPTIONS: { value: ResultStatusValue; label: string; color: string }[] = [
@@ -73,6 +94,9 @@ export default function RiscosCancelamento() {
   const [resultSelects, setResultSelects] = useState<Record<string, ResultStatusValue | ''>>({});
   const [resultNotes, setResultNotes] = useState<Record<string, string>>({});
   const [savingActionFor, setSavingActionFor] = useState<string | null>(null);
+  const [timelineModal, setTimelineModal] = useState<{ studentId: string; studentName: string } | null>(null);
+  const [timelineActions, setTimelineActions] = useState<RiskActionRow[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -156,6 +180,19 @@ export default function RiscosCancelamento() {
     const label = opt?.label ?? resultStatus;
     if (resultNotes) return `${label}: ${resultNotes}`;
     return label;
+  };
+
+  const openTimelineModal = async (studentId: string, studentName: string) => {
+    setTimelineModal({ studentId, studentName });
+    setTimelineLoading(true);
+    const actions = await getRiskActionsByStudentId(studentId);
+    setTimelineActions(actions);
+    setTimelineLoading(false);
+  };
+
+  const closeTimelineModal = () => {
+    setTimelineModal(null);
+    setTimelineActions([]);
   };
 
   const filtered = useMemo(() => {
@@ -484,16 +521,25 @@ export default function RiscosCancelamento() {
                         )}
                       </td>
                       <td className="px-6 py-4 max-w-xs">
-                        {action ? (
-                          <div className="text-sm text-gray-700">
-                            <p className="font-medium">{action.actionText}</p>
-                            <p className="text-xs text-gray-500 mt-0.5">
-                              por {action.performedByName}
-                            </p>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-gray-400">—</span>
-                        )}
+                        <div className="text-sm text-gray-700">
+                          {action ? (
+                            <>
+                              <p className="font-medium">{action.actionText}</p>
+                              <p className="text-xs text-gray-500 mt-0.5">
+                                por {action.performedByName}
+                              </p>
+                            </>
+                          ) : (
+                            <span className="text-xs text-gray-400">—</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openTimelineModal(r.student.id, r.student.name || 'Aluno')}
+                            className="block text-xs text-orange-600 hover:text-orange-800 hover:underline mt-1 font-medium"
+                          >
+                            Ver todas as ações
+                          </button>
+                        </div>
                       </td>
                       <td className="px-6 py-4 max-w-xs">
                         {action && (action.resultStatus || action.resultNotes) ? (
@@ -593,6 +639,96 @@ export default function RiscosCancelamento() {
           </div>
         )}
       </div>
+
+      {/* Modal: Todas as ações (timeline) */}
+      {timelineModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={closeTimelineModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="timeline-modal-title"
+        >
+          <div
+            className="bg-white rounded-xl shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+              <h2 id="timeline-modal-title" className="text-lg font-bold text-gray-900">
+                Todas as ações — {timelineModal.studentName}
+              </h2>
+              <button
+                type="button"
+                onClick={closeTimelineModal}
+                className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700"
+                aria-label="Fechar"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-6">
+              {timelineLoading ? (
+                <div className="flex justify-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+                </div>
+              ) : timelineActions.length === 0 ? (
+                <p className="text-gray-500 text-center py-6">Nenhuma ação registrada ainda.</p>
+              ) : (
+                <ul className="space-y-0">
+                  {timelineActions.map((item, index) => (
+                    <li key={item.id} className="relative flex gap-4 pb-6 last:pb-0">
+                      {index < timelineActions.length - 1 && (
+                        <span
+                          className="absolute left-[7px] top-6 bottom-0 w-0.5 bg-gray-200"
+                          aria-hidden
+                        />
+                      )}
+                      <span
+                        className="relative z-10 shrink-0 w-4 h-4 rounded-full bg-orange-500 mt-1"
+                        aria-hidden
+                      />
+                      <div className="flex-1 min-w-0 pt-0">
+                        <p className="text-xs font-medium text-gray-500">
+                          {formatActionDateTime(item.created_at)}
+                        </p>
+                        <p className="text-sm font-medium text-gray-900 mt-0.5">{item.action_text}</p>
+                        <p className="text-xs text-gray-500 mt-0.5">por {item.performed_by_name}</p>
+                        {(item.result_status || item.result_notes) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            {item.result_status && (
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${
+                                  RESULT_OPTIONS.find((o) => o.value === item.result_status)?.color ??
+                                  'bg-gray-100 text-gray-800'
+                                }`}
+                              >
+                                {RESULT_OPTIONS.find((o) => o.value === item.result_status)?.label ??
+                                  item.result_status}
+                              </span>
+                            )}
+                            {item.result_notes && (
+                              <span className="text-xs text-gray-600">{item.result_notes}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="px-6 py-4 border-t border-gray-200">
+              <button
+                type="button"
+                onClick={closeTimelineModal}
+                className="w-full py-2 px-4 rounded-lg bg-orange-100 text-orange-800 font-medium hover:bg-orange-200"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
