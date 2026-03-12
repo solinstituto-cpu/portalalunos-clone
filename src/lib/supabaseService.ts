@@ -130,6 +130,12 @@ export interface StudentItem {
   vendido_por?: string | null;
   /** Quando o aluno tem mais de um curso: a qual curso esta informação financeira pertence */
   finance_course_id?: string | null;
+  /** Responsável financeiro (quem paga o curso: pais, terceiros, etc.) */
+  resp_financeiro_nome?: string | null;
+  resp_financeiro_cpf?: string | null;
+  resp_financeiro_phone?: string | null;
+  resp_financeiro_email?: string | null;
+  resp_financeiro_parentesco?: string | null;
   created_at?: string;
 }
 

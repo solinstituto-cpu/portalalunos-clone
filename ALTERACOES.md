@@ -76,6 +76,12 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 - **Conteúdo:** Landing profissional para o SaaS DRM School System: Hero (título, subtítulo, botões + mockup de dashboard), Sobre o sistema, Principais funcionalidades (6 cards), Benefícios, Para quem é, Comparação DRM vs tradicionais, Simulador de economia, Preços (3 planos), Prova social, Demonstração, CTA final, Rodapé.
 - **Estilo:** design SaaS (indigo/violeta), responsivo. Mockup do dashboard com sidebar, cards, gráficos e tabela de turmas.
 
+### Responsável financeiro do aluno
+- **Objetivo:** Permitir cadastrar quem paga o curso quando não é o próprio aluno (menor de idade, pais, terceiros).
+- **Banco:** Script `supabase-students-responsavel-financeiro.sql` — colunas na tabela `students`: `resp_financeiro_nome`, `resp_financeiro_cpf`, `resp_financeiro_phone`, `resp_financeiro_email`, `resp_financeiro_parentesco`.
+- **Backend:** `StudentItem` em `supabaseService.ts` com os novos campos; `getStudent` e `upsertStudent` leem/gravam esses campos.
+- **UI (Gestão → Usuários):** Ao cadastrar ou editar usuário com perfil **Aluno**, exibe checkbox **"Possui responsável financeiro (quem paga o curso: pais, terceiros, menor de idade)"**. Ao marcar, aparece bloco com: Nome do responsável, CPF, Telefone, E-mail e Parentesco/Relacionamento (select: Pai, Mãe, Pai e Mãe, Responsável legal, Cônjuge, Outro). Dados salvos na tabela `students` ao criar/atualizar o aluno.
+
 ---
 
 *Formato: data (opcional) → modulo/area → descrição objetiva da alteração.*

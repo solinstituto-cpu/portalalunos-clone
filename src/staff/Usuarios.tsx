@@ -131,6 +131,13 @@ export default function Usuarios() {
     materialsBlockMessage: string;
     photoUrl: string; // Foto do perfil (base64 ou URL)
     birthDate: string; // Data de nascimento (aluno) — usada pelo Notificador de aniversário
+    // Responsável financeiro (aluno: quem paga o curso)
+    hasRespFinanceiro: boolean;
+    respFinanceiroNome: string;
+    respFinanceiroCpf: string;
+    respFinanceiroPhone: string;
+    respFinanceiroEmail: string;
+    respFinanceiroParentesco: string;
   }>({
     username: '',
     email: '',
@@ -154,7 +161,13 @@ export default function Usuarios() {
     materialsAccess: true,
     materialsBlockMessage: '',
     photoUrl: '',
-    birthDate: ''
+    birthDate: '',
+    hasRespFinanceiro: false,
+    respFinanceiroNome: '',
+    respFinanceiroCpf: '',
+    respFinanceiroPhone: '',
+    respFinanceiroEmail: '',
+    respFinanceiroParentesco: '',
   });
 
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -220,7 +233,13 @@ export default function Usuarios() {
           materialsAccess: user.materialsAccess !== false,
           materialsBlockMessage: user.materialsBlockMessage || '',
           photoUrl: user.photoUrl || '',
-          birthDate: user.birthDate ?? ''
+          birthDate: user.birthDate ?? '',
+          hasRespFinanceiro: false,
+          respFinanceiroNome: '',
+          respFinanceiroCpf: '',
+          respFinanceiroPhone: '',
+          respFinanceiroEmail: '',
+          respFinanceiroParentesco: '',
         });
         setEditingUser(user);
         setShowForm(true);
@@ -246,7 +265,18 @@ export default function Usuarios() {
           getStudent(user.id).then(student => {
             if (student) {
               const bd = student.birth_date ? String(student.birth_date).slice(0, 10) : '';
-              setFormData(prev => ({ ...prev, birthDate: bd }));
+              const st = student as { resp_financeiro_nome?: string | null; resp_financeiro_cpf?: string | null; resp_financeiro_phone?: string | null; resp_financeiro_email?: string | null; resp_financeiro_parentesco?: string | null };
+              const hasResp = !!(st.resp_financeiro_nome || st.resp_financeiro_cpf || st.resp_financeiro_phone || st.resp_financeiro_email);
+              setFormData(prev => ({
+                ...prev,
+                birthDate: bd,
+                hasRespFinanceiro: hasResp,
+                respFinanceiroNome: st.resp_financeiro_nome ?? '',
+                respFinanceiroCpf: st.resp_financeiro_cpf ?? '',
+                respFinanceiroPhone: st.resp_financeiro_phone ?? '',
+                respFinanceiroEmail: st.resp_financeiro_email ?? '',
+                respFinanceiroParentesco: st.resp_financeiro_parentesco ?? '',
+              }));
             }
           });
         }
@@ -437,6 +467,11 @@ export default function Usuarios() {
             materials_access: formData.materialsAccess,
             materials_block_message: formData.materialsBlockMessage || undefined,
             photo_url: photoUrl || undefined,
+            resp_financeiro_nome: formData.hasRespFinanceiro ? (formData.respFinanceiroNome.trim() || null) : null,
+            resp_financeiro_cpf: formData.hasRespFinanceiro ? (formData.respFinanceiroCpf.trim() || null) : null,
+            resp_financeiro_phone: formData.hasRespFinanceiro ? (formData.respFinanceiroPhone.trim() || null) : null,
+            resp_financeiro_email: formData.hasRespFinanceiro ? (formData.respFinanceiroEmail.trim() || null) : null,
+            resp_financeiro_parentesco: formData.hasRespFinanceiro ? (formData.respFinanceiroParentesco.trim() || null) : null,
           });
           
           // Salvar dados financeiros de cada enrollment na tabela student_enrollments
@@ -560,6 +595,11 @@ export default function Usuarios() {
             materials_access: formData.materialsAccess,
             materials_block_message: formData.materialsBlockMessage || undefined,
             photo_url: photoUrl || undefined,
+            resp_financeiro_nome: formData.hasRespFinanceiro ? (formData.respFinanceiroNome.trim() || null) : null,
+            resp_financeiro_cpf: formData.hasRespFinanceiro ? (formData.respFinanceiroCpf.trim() || null) : null,
+            resp_financeiro_phone: formData.hasRespFinanceiro ? (formData.respFinanceiroPhone.trim() || null) : null,
+            resp_financeiro_email: formData.hasRespFinanceiro ? (formData.respFinanceiroEmail.trim() || null) : null,
+            resp_financeiro_parentesco: formData.hasRespFinanceiro ? (formData.respFinanceiroParentesco.trim() || null) : null,
           });
           
           // Salvar dados financeiros de cada enrollment na tabela student_enrollments
@@ -648,11 +688,17 @@ export default function Usuarios() {
       turmaId: '',
       enrolledDisciplinas: [],
       materialsAccess: true,
-      materialsBlockMessage: '',
-      photoUrl: '',
-      birthDate: ''
-    });
-    setEditingUser(null);
+    materialsBlockMessage: '',
+    photoUrl: '',
+    birthDate: '',
+    hasRespFinanceiro: false,
+    respFinanceiroNome: '',
+    respFinanceiroCpf: '',
+    respFinanceiroPhone: '',
+    respFinanceiroEmail: '',
+    respFinanceiroParentesco: '',
+  });
+  setEditingUser(null);
     setShowForm(false);
     setPendingPhotoFile(null);
     setPhotoPreview('');
@@ -682,7 +728,13 @@ export default function Usuarios() {
       materialsAccess: user.materialsAccess !== false,
       materialsBlockMessage: user.materialsBlockMessage || '',
       photoUrl: user.photoUrl || '',
-      birthDate: user.birthDate ?? ''
+      birthDate: user.birthDate ?? '',
+      hasRespFinanceiro: false,
+      respFinanceiroNome: '',
+      respFinanceiroCpf: '',
+      respFinanceiroPhone: '',
+      respFinanceiroEmail: '',
+      respFinanceiroParentesco: '',
     });
     setEditingUser(user);
 
@@ -702,7 +754,13 @@ export default function Usuarios() {
       })));
       setFormData(prev => ({
         ...prev,
-        birthDate: student?.birth_date ? String(student.birth_date).slice(0, 10) : (prev.birthDate ?? '')
+        birthDate: student?.birth_date ? String(student.birth_date).slice(0, 10) : (prev.birthDate ?? ''),
+        hasRespFinanceiro: !!(student && ((student as any).resp_financeiro_nome || (student as any).resp_financeiro_cpf || (student as any).resp_financeiro_phone || (student as any).resp_financeiro_email)),
+        respFinanceiroNome: (student as any)?.resp_financeiro_nome ?? '',
+        respFinanceiroCpf: (student as any)?.resp_financeiro_cpf ?? '',
+        respFinanceiroPhone: (student as any)?.resp_financeiro_phone ?? '',
+        respFinanceiroEmail: (student as any)?.resp_financeiro_email ?? '',
+        respFinanceiroParentesco: (student as any)?.resp_financeiro_parentesco ?? '',
       }));
     } else {
       setEnrollments([]);
@@ -1182,6 +1240,95 @@ export default function Usuarios() {
                   />
                   <p className="text-xs text-gray-500 mt-0.5">Usada pelo Notificador de aniversário (e-mail no dia do aniversário). Formato: dia/mês/ano.</p>
                 </div>
+
+                {/* Responsável financeiro (aluno: quem paga o curso — pais, terceiros, etc.) */}
+                {formData.role === 'aluno' && (
+                  <div className="md:col-span-2 border-t pt-4 mt-2">
+                    <div className="flex items-center gap-3 mb-3">
+                      <input
+                        type="checkbox"
+                        id="hasRespFinanceiro"
+                        checked={formData.hasRespFinanceiro}
+                        onChange={(e) => setFormData({ ...formData, hasRespFinanceiro: e.target.checked })}
+                        className="w-4 h-4 text-orange-600 border-gray-300 rounded focus:ring-orange-500"
+                      />
+                      <label htmlFor="hasRespFinanceiro" className="text-sm font-medium text-gray-700 cursor-pointer">
+                        Possui responsável financeiro (quem paga o curso: pais, terceiros, menor de idade)
+                      </label>
+                    </div>
+                    {formData.hasRespFinanceiro && (
+                      <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 space-y-3">
+                        <p className="text-xs text-amber-800 font-medium">Cadastro do responsável financeiro</p>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">Nome do responsável *</label>
+                            <input
+                              type="text"
+                              value={formData.respFinanceiroNome}
+                              onChange={(e) => setFormData({ ...formData, respFinanceiroNome: e.target.value })}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                              placeholder="Nome completo"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">CPF do responsável</label>
+                            <input
+                              type="text"
+                              value={formData.respFinanceiroCpf}
+                              onChange={(e) => {
+                                let value = e.target.value.replace(/\D/g, '');
+                                if (value.length > 11) value = value.slice(0, 11);
+                                if (value.length > 9) value = value.replace(/(\d{3})(\d{3})(\d{3})(\d{1,2})/, '$1.$2.$3-$4');
+                                else if (value.length > 6) value = value.replace(/(\d{3})(\d{3})(\d{1,3})/, '$1.$2.$3');
+                                else if (value.length > 3) value = value.replace(/(\d{3})(\d{1,3})/, '$1.$2');
+                                setFormData({ ...formData, respFinanceiroCpf: value });
+                              }}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                              placeholder="000.000.000-00"
+                              maxLength={14}
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">Telefone do responsável</label>
+                            <input
+                              type="tel"
+                              value={formData.respFinanceiroPhone}
+                              onChange={(e) => setFormData({ ...formData, respFinanceiroPhone: e.target.value })}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                              placeholder="(11) 99999-9999"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">E-mail do responsável</label>
+                            <input
+                              type="email"
+                              value={formData.respFinanceiroEmail}
+                              onChange={(e) => setFormData({ ...formData, respFinanceiroEmail: e.target.value })}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                              placeholder="email@exemplo.com"
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className="block text-xs font-medium text-gray-700 mb-1">Parentesco / Relacionamento</label>
+                            <select
+                              value={formData.respFinanceiroParentesco}
+                              onChange={(e) => setFormData({ ...formData, respFinanceiroParentesco: e.target.value })}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                            >
+                              <option value="">Selecione (opcional)</option>
+                              <option value="Pai">Pai</option>
+                              <option value="Mãe">Mãe</option>
+                              <option value="Pai e Mãe">Pai e Mãe</option>
+                              <option value="Responsável legal">Responsável legal</option>
+                              <option value="Cônjuge">Cônjuge</option>
+                              <option value="Outro">Outro</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Campos específicos para alunos: única forma de matrícula é "+ Adicionar Matrícula" */}
                 {formData.role === 'aluno' && (
