@@ -131,6 +131,8 @@ export default function Usuarios() {
     materialsBlockMessage: string;
     photoUrl: string; // Foto do perfil (base64 ou URL)
     birthDate: string; // Data de nascimento (aluno) — usada pelo Notificador de aniversário
+    // Observações internas (qualquer usuário)
+    notes: string;
     // Responsável financeiro (aluno: quem paga o curso)
     hasRespFinanceiro: boolean;
     respFinanceiroNome: string;
@@ -162,6 +164,7 @@ export default function Usuarios() {
     materialsBlockMessage: '',
     photoUrl: '',
     birthDate: '',
+    notes: '',
     hasRespFinanceiro: false,
     respFinanceiroNome: '',
     respFinanceiroCpf: '',
@@ -234,6 +237,7 @@ export default function Usuarios() {
           materialsBlockMessage: user.materialsBlockMessage || '',
           photoUrl: user.photoUrl || '',
           birthDate: user.birthDate ?? '',
+          notes: user.notes || '',
           hasRespFinanceiro: false,
           respFinanceiroNome: '',
           respFinanceiroCpf: '',
@@ -322,7 +326,8 @@ export default function Usuarios() {
         lastLogin: u.last_login ? new Date(u.last_login).getTime() : undefined,
         createdAt: u.created_at ? new Date(u.created_at).getTime() : Date.now(),
         photoUrl: u.photo_url || '',
-        birthDate: u.birth_date ? String(u.birth_date).slice(0, 10) : ''
+        birthDate: u.birth_date ? String(u.birth_date).slice(0, 10) : '',
+        notes: u.observacoes || ''
       };
       });
 
@@ -415,6 +420,7 @@ export default function Usuarios() {
           status: formData.isActive ? 'active' : 'inactive',
           photo_url: photoUrl || null,
           birth_date: formData.birthDate?.trim() || null,
+          observacoes: formData.notes.trim() || null,
         };
         
         // Atualizar senha apenas se fornecida
@@ -519,14 +525,15 @@ export default function Usuarios() {
           if (updatedUser) {
             const rawP = (updatedUser as { permissions?: unknown }).permissions;
             const perms = rawP != null ? (Array.isArray(rawP) ? rawP : (typeof rawP === 'string' ? (() => { try { return JSON.parse(rawP); } catch { return []; } })() : [])) : getDefaultPermissions(ROLE_FROM_SUPABASE[updatedUser.role] || 'aluno');
-            const normalizedUser = {
+        const normalizedUser = {
               ...updatedUser,
               courseId: updatedUser.course_id,
               courseIds: updatedUser.course_id ? [updatedUser.course_id] : [],
               turmaId: updatedUser.turma_id,
               role: ROLE_FROM_SUPABASE[updatedUser.role] || 'aluno',
               permissions: perms,
-              photoUrl: (updatedUser as { photo_url?: string }).photo_url || undefined
+          photoUrl: (updatedUser as { photo_url?: string }).photo_url || undefined,
+          notes: (updatedUser as { observacoes?: string | null }).observacoes || ''
             };
             const sanitized = sanitizeUserForStorage(normalizedUser as unknown as Record<string, unknown>);
             safeSetItem('currentUser', JSON.stringify(sanitized));
@@ -551,6 +558,7 @@ export default function Usuarios() {
           zip_code: formData.zipCode.trim() || null,
           photo_url: photoUrl || null,
           birth_date: formData.birthDate?.trim() || null,
+          observacoes: formData.notes.trim() || null,
         };
         
         // Para alunos: course_id, turma_id e enrolled_disciplinas vêm da primeira matrícula (tudo em users)
@@ -729,6 +737,7 @@ export default function Usuarios() {
       materialsBlockMessage: user.materialsBlockMessage || '',
       photoUrl: user.photoUrl || '',
       birthDate: user.birthDate ?? '',
+      notes: user.notes || '',
       hasRespFinanceiro: false,
       respFinanceiroNome: '',
       respFinanceiroCpf: '',
@@ -1652,6 +1661,23 @@ export default function Usuarios() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
                     placeholder="Ex: Secretaria, TI, Coordenação..."
                   />
+                </div>
+
+                {/* Observações internas (qualquer usuário) */}
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Observações
+                  </label>
+                  <textarea
+                    value={formData.notes}
+                    onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900 text-sm"
+                    rows={3}
+                    placeholder="Anotações internas sobre este usuário (ex.: situação financeira, acordos, histórico de contato...)."
+                  />
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Visível apenas para a equipe de gestão. Não aparece no portal do aluno.
+                  </p>
                 </div>
 
                 <div className="md:col-span-2">

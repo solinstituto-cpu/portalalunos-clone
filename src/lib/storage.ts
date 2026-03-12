@@ -299,6 +299,8 @@ export type SystemUserItem = {
   photoUrl?: string;
   // Data de nascimento (para Notificador de aniversário — todos os perfis)
   birthDate?: string;
+  // Observações internas sobre o usuário (anotações livres da equipe)
+  notes?: string;
 };
 
 const EVENTS_KEY = 'school_events';
