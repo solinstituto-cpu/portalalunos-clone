@@ -12,6 +12,7 @@ import {
   getParcelasWithStatusByEnrollment,
   getParcelasWithStatus,
   darBaixaEnrollment,
+  darBaixaEnrollmentViaApi,
   removerBaixa,
   buildExportRows,
   exportToCSV,
@@ -21,6 +22,7 @@ import {
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
+import { getAuthToken } from '../../lib/authToken';
 import { supabase } from '../../lib/supabase';
 import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 
@@ -292,14 +294,24 @@ export default function FinanceiroAlunosPage() {
       alert('Informe um valor válido.');
       return;
     }
-    const ok = await darBaixaEnrollment(
-      selectedEnrollment.id,
-      selectedStudent.id,
-      baixaModal.parcela.numero,
-      valor,
-      dataPagamento,
-      baixaModal.parcela.valor_parcela
-    );
+    const useApi = !!getAuthToken();
+    const ok = useApi
+      ? await darBaixaEnrollmentViaApi(
+          selectedEnrollment.id,
+          selectedStudent.id,
+          baixaModal.parcela.numero,
+          valor,
+          dataPagamento,
+          baixaModal.parcela.valor_parcela
+        )
+      : await darBaixaEnrollment(
+          selectedEnrollment.id,
+          selectedStudent.id,
+          baixaModal.parcela.numero,
+          valor,
+          dataPagamento,
+          baixaModal.parcela.valor_parcela
+        );
     if (ok) {
       setBaixaModal(null);
       setValorPago('');

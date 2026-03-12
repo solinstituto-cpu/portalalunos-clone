@@ -174,16 +174,14 @@ export default function StudentLayout() {
   const exitPreview = useStudentPreviewStore((s) => s.exitStudentMode);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (isPreviewActive) {
       const lastRoute = exitPreview();
       navigate(lastRoute || '/dashboard', { replace: true });
       return;
     }
-    localStorage.removeItem('role');
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('userId');
-    localStorage.removeItem('username');
+    const { clearSession } = await import('../lib/authToken');
+    clearSession();
     window.location.href = getLoginPath();
   };
 

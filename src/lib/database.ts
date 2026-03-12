@@ -820,8 +820,8 @@ export async function loginUser(email: string, password: string): Promise<User |
 
 export async function logoutUser(): Promise<void> {
   if (typeof window !== 'undefined') {
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('role');
+    const { clearSession } = await import('./authToken');
+    clearSession();
   }
 }
 

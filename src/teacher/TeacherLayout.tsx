@@ -79,11 +79,9 @@ export default function TeacherLayout() {
     return () => window.removeEventListener('currentUserUpdated', handler);
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('role');
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('userId');
-    localStorage.removeItem('username');
+  const handleLogout = async () => {
+    const { clearSession } = await import('../lib/authToken');
+    clearSession();
     window.location.href = getLoginPath();
   };
 

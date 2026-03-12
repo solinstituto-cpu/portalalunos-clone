@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { EnvelopeIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import { isSupabaseReady, supabase } from '../lib/supabase';
 import { validateLogin, sanitizeUserForStorage, safeSetItem } from '../lib/storage';
+import { setAuthToken } from '../lib/authToken';
 
 const STORAGE_PRIMARY = 'school_login_primary_color';
 const STORAGE_BUTTON = 'school_login_button_color';
@@ -135,12 +136,54 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
       }
 
       let user = null;
+      const apiBase = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : '');
+      if (apiBase) {
+        try {
+          const res = await fetch(`${apiBase}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email.trim(), password }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.token && data.user) {
+            setAuthToken(data.token);
+            const u = {
+              id: data.user.id,
+              name: data.user.name,
+              email: data.user.email,
+              role: data.user.role,
+            };
+            const sanitized = sanitizeUserForStorage(u as unknown as Record<string, unknown>);
+            safeSetItem('currentUser', JSON.stringify(sanitized));
+            safeSetItem('userId', data.user.id);
+            safeSetItem('username', data.user.email || data.user.id);
+            onLogin(data.user.role);
+            navigate('/dashboard', { replace: true });
+            return;
+          }
+        } catch (_) {
+          /* fallback para adapter/database */
+        }
+      }
       try {
         const adapterModule: any = await import('../lib/adapter');
         const loginFn = adapterModule.loginUser || adapterModule.default?.loginUser;
         if (loginFn && typeof loginFn === 'function') {
           user = await loginFn(email, password);
-          if (user) console.log('✅ Login realizado via adapter:', user);
+          if (user) {
+            if (apiBase && user.id) {
+              try {
+                const res = await fetch(`${apiBase}/api/auth/login`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ email: email.trim(), password }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.token) setAuthToken(data.token);
+              } catch (_) { /* opcional */ }
+            }
+            console.log('✅ Login realizado via adapter:', user);
+          }
         }
       } catch {
         // adapter não existe ou falhou; tentar database

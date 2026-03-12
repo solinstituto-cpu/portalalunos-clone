@@ -7,6 +7,7 @@ import StudentPreviewModal from '../components/StudentPreviewModal';
 import { getLoginPath } from '../lib/basePath';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import { getCurrentUser, logAccess, currentUserHasPermission } from '../lib/storage';
+import { clearSession } from '../lib/authToken';
 import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
 
 const menu = [
@@ -231,9 +232,7 @@ export default function StaffLayout() {
         <div className={`shrink-0 p-3 border-t ${isDark ? 'border-gray-700 bg-gray-800' : 'border-orange-200 bg-white'}`}>
           <button
             onClick={() => {
-              localStorage.removeItem('role');
-              localStorage.removeItem('currentUser');
-              localStorage.removeItem('userId');
+              clearSession();
               window.location.href = getLoginPath();
             }}
             className={`w-full px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 ${isDark ? 'text-red-400 hover:bg-gray-700 border border-gray-600' : 'text-red-600 hover:bg-red-50 hover:text-red-700 border border-red-200 hover:border-red-300'}`}

@@ -17,6 +17,8 @@ import {
   type StudentFinancePaymentRow,
   type StudentEnrollment,
 } from '../../lib/supabaseService';
+import { getBasePath } from '../../lib/basePath';
+import { getAuthToken } from '../../lib/authToken';
 
 export type ParcelaStatus = 'pago' | 'pendente' | 'em_atraso';
 
@@ -309,6 +311,56 @@ export async function getParcelasWithStatusByEnrollment(
       parcelas,
     },
   };
+}
+
+/**
+ * Cancela cobrança PIX ou boleto via API (requer JWT de staff).
+ */
+export async function cancelarCobrancaViaApi(type: 'pix' | 'boleto', chargeId: string): Promise<boolean> {
+  const base = getBasePath();
+  const prefix = typeof window !== 'undefined' ? window.location.origin + (base || '') : '';
+  const token = getAuthToken();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${prefix}/api/financeiro/cancelar-cobranca`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ type, chargeId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return res.ok && !!data.ok;
+}
+
+/**
+ * Lança baixa via API (requer JWT de staff). Retorna true se sucesso.
+ */
+export async function darBaixaEnrollmentViaApi(
+  enrollmentId: string,
+  studentId: string,
+  parcelaNumero: number,
+  valorPago: number,
+  dataPagamento: string,
+  valorParcela: number
+): Promise<boolean> {
+  const base = getBasePath();
+  const prefix = typeof window !== 'undefined' ? window.location.origin + (base || '') : '';
+  const token = getAuthToken();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${prefix}/api/financeiro/dar-baixa`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      enrollmentId,
+      studentId,
+      parcelaNumero,
+      valorPago,
+      dataPagamento: dataPagamento.slice(0, 10),
+      valorParcela,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return res.ok && !!data.ok;
 }
 
 /** Lança baixa em uma parcela de um enrollment específico. */

@@ -313,10 +313,9 @@ export default function Dashboard({ role }: { role?: string | null }) {
       : alunoCards.filter((c) => c.path !== '/aluno/parcelas');
   }
 
-  const handleLogout = () => {
-    localStorage.removeItem('role');
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('userId');
+  const handleLogout = async () => {
+    const { clearSession } = await import('../lib/authToken');
+    clearSession();
     window.location.href = getLoginPath();
   };
 

@@ -6,6 +6,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isVercelPortal } from '../../lib/vercelFinance';
 import { supabase } from '../../lib/supabase';
+import { getAuthToken } from '../../lib/authToken';
+import { cancelarCobrancaViaApi } from './financeService';
 
 type PixStatus = 'pending' | 'paid' | 'expired' | 'cancelled';
 
@@ -185,14 +187,12 @@ export default function PixCobrancasPage() {
     if (!window.confirm('Confirmar cancelamento desta cobrança PIX pendente?')) return;
     setCancellingId(id);
     try {
-      const { error: updateError } = await supabase
-        .from('pix_charges')
-        .update({ status: 'cancelled' })
-        .eq('id', id)
-        .eq('status', 'pending');
-      if (updateError) {
-        console.error('Erro ao cancelar cobrança PIX:', updateError);
-        alert('Erro ao cancelar cobrança PIX.');
+      const useApi = !!getAuthToken();
+      const ok = useApi
+        ? await cancelarCobrancaViaApi('pix', id)
+        : (await supabase.from('pix_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending')).error == null;
+      if (!ok) {
+        alert(useApi ? 'Erro ao cancelar cobrança PIX. Faça login novamente.' : 'Erro ao cancelar cobrança PIX.');
       } else {
         await loadCharges();
       }

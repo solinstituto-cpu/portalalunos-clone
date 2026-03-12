@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isVercelPortal } from '../../lib/vercelFinance';
 import { supabase } from '../../lib/supabase';
+import { getAuthToken } from '../../lib/authToken';
+import { cancelarCobrancaViaApi } from './financeService';
 
 type BoletoStatus = 'pending' | 'paid' | 'expired' | 'cancelled';
 
@@ -121,8 +123,12 @@ export default function BoletoCobrancasPage() {
     if (!window.confirm('Cancelar este boleto pendente?')) return;
     setCancellingId(id);
     try {
-      await supabase.from('boleto_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending');
-      await loadCharges();
+      const useApi = !!getAuthToken();
+      const ok = useApi
+        ? await cancelarCobrancaViaApi('boleto', id)
+        : (await supabase.from('boleto_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending')).error == null;
+      if (!ok) alert(useApi ? 'Erro ao cancelar. Faça login novamente.' : 'Erro ao cancelar boleto.');
+      else await loadCharges();
     } finally {
       setCancellingId(null);
     }

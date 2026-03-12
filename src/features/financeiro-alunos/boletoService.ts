@@ -2,8 +2,10 @@
  * Serviço para gerar boleto (chama API serverless).
  */
 import { getBasePath } from '../../lib/basePath';
+import { getAuthToken } from '../../lib/authToken';
 
 export interface GerarBoletoParams {
+  userId: string;
   enrollmentId?: string;
   studentId: string;
   parcelaNumero: number;
@@ -34,10 +36,14 @@ function getApiUrl(path: string): string {
 
 export async function gerarCobrancaBoleto(params: GerarBoletoParams): Promise<GerarBoletoResult> {
   const url = getApiUrl('/gerar-boleto');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getAuthToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
+      userId: params.userId,
       enrollmentId: params.enrollmentId || null,
       studentId: params.studentId,
       parcelaNumero: params.parcelaNumero,

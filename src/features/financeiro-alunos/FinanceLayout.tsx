@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { NavLink, Outlet, Link } from 'react-router-dom';
 import { getLoginPath } from '../../lib/basePath';
 import { getCurrentUser } from '../../lib/storage';
+import { clearSession } from '../../lib/authToken';
 
 const menu = [
   { label: 'INÍCIO', path: '/financeiro' },
@@ -82,9 +83,7 @@ export default function FinanceLayout() {
         <div className="shrink-0 p-3 border-t border-green-200 bg-white">
           <button
             onClick={() => {
-              localStorage.removeItem('role');
-              localStorage.removeItem('currentUser');
-              localStorage.removeItem('userId');
+              clearSession();
               window.location.href = getLoginPath();
             }}
             className="w-full px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 text-red-600 hover:bg-red-50 hover:text-red-700 border border-red-200 hover:border-red-300"

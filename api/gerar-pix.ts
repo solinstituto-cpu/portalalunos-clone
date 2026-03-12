@@ -1,11 +1,20 @@
 /**
  * API Vercel: gera cobrança PIX via Mercado Pago e registra em pix_charges.
  * POST /api/gerar-pix
- * Body: { enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento }
+ * Body: { userId?, enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento }
+ * Segurança: Origin; userId do JWT (Authorization) ou do body; studentId deve pertencer ao userId.
  */
 import { createClient } from '@supabase/supabase-js';
+import { getAuthPayload } from '../lib/requireAuth';
 
 const MP_API = 'https://api.mercadopago.com/v1/payments';
+
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://drmschool.com.br,https://portalalunos.vercel.app,http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
+
+function isAllowedOrigin(origin: string | null): boolean {
+  if (!origin) return false;
+  return ALLOWED_ORIGINS.some((allowed) => origin === allowed || origin.startsWith(allowed.replace(/\/$/, '')));
+}
 
 export const config = {
   maxDuration: 30,
@@ -15,6 +24,14 @@ export async function POST(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Método não permitido' }), {
       status: 405,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const origin = req.headers.get('origin') || req.headers.get('referer');
+  if (!isAllowedOrigin(origin)) {
+    return new Response(JSON.stringify({ error: 'Origem não permitida' }), {
+      status: 403,
       headers: { 'Content-Type': 'application/json' },
     });
   }
@@ -37,6 +54,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   let body: {
+    userId?: string;
     enrollmentId?: string;
     studentId: string;
     parcelaNumero: number;
@@ -54,10 +72,19 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
 
-  const { enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento } = body;
+  const { userId: bodyUserId, enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento } = body;
   if (!studentId || parcelaNumero == null || valor == null || !studentEmail) {
     return new Response(JSON.stringify({ error: 'Campos obrigatórios: studentId, parcelaNumero, valor, studentEmail' }), {
       status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const authPayload = getAuthPayload(req);
+  const userId = (authPayload?.userId ?? (typeof bodyUserId === 'string' ? bodyUserId.trim() : '')).trim();
+  if (!userId) {
+    return new Response(JSON.stringify({ error: 'Usuário não identificado (faça login ou envie userId)' }), {
+      status: 403,
       headers: { 'Content-Type': 'application/json' },
     });
   }
@@ -73,6 +100,26 @@ export async function POST(req: Request): Promise<Response> {
   const description = `Parcela ${parcelaNumero} - ${studentName || 'Aluno'}`.slice(0, 255);
 
   const supabase = createClient(supabaseUrl, supabaseKey);
+
+  const { data: studentRow, error: studentError } = await supabase
+    .from('students')
+    .select('id, user_id')
+    .eq('id', studentId)
+    .maybeSingle();
+  if (studentError || !studentRow) {
+    return new Response(JSON.stringify({ error: 'Aluno não encontrado' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  const studentUserId = (studentRow as { user_id?: string }).user_id;
+  if (studentUserId !== userId.trim() && studentRow.id !== userId.trim()) {
+    return new Response(JSON.stringify({ error: 'Sem permissão para gerar cobrança para este aluno' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   // Verificar se já existe cobrança PENDENTE para esta parcela
   const { data: existingList, error: existingError } = await supabase
     .from('pix_charges')

@@ -1,6 +1,7 @@
 // 🔧 Usa o mesmo cliente Supabase que o resto do app (supabase.ts) – uma única fonte de URL/chave
 import { supabase } from './supabase';
 import { sanitizeUserForStorage, safeSetItem } from './storage';
+import { clearSession } from './authToken';
 
 // 🔐 LOGIN DIRETO COM SUPABASE
 export async function loginUser(email: string, password: string) {
@@ -72,8 +73,7 @@ export async function loginUser(email: string, password: string) {
 // 🚪 LOGOUT
 export async function logoutUser() {
   if (typeof window !== 'undefined') {
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('role');
+    clearSession();
   }
 }
 

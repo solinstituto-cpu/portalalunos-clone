@@ -130,12 +130,18 @@ export default function MinhasParcelasPage() {
 
   const handlePagarPix = async (p: ParcelaItem) => {
     if (!student || !selectedEnrollment) return;
+    const uid = (student as { user_id?: string }).user_id ?? getCurrentUser()?.id ?? '';
+    if (!uid) {
+      setPixError('Sessão inválida. Faça login novamente.');
+      return;
+    }
     setPixLoading(true);
     setPixError(null);
     setPixData(null);
     setPixOpen(true);
     try {
       const result = await gerarCobrancaPix({
+        userId: uid,
         enrollmentId: selectedEnrollment.id,
         studentId: student.id,
         parcelaNumero: p.numero,
@@ -165,12 +171,18 @@ export default function MinhasParcelasPage() {
 
   const handleGerarBoleto = async (p: ParcelaItem) => {
     if (!student || !selectedEnrollment) return;
+    const uid = (student as { user_id?: string }).user_id ?? getCurrentUser()?.id ?? '';
+    if (!uid) {
+      setBoletoError('Sessão inválida. Faça login novamente.');
+      return;
+    }
     setBoletoLoading(true);
     setBoletoError(null);
     setBoletoData(null);
     setBoletoOpen(true);
     try {
       const result = await gerarCobrancaBoleto({
+        userId: uid,
         enrollmentId: selectedEnrollment.id,
         studentId: student.id,
         parcelaNumero: p.numero,
