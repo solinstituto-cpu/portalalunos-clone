@@ -59,4 +59,23 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 
 ---
 
+## 2026-03-12
+
+### Página de vendas – localização
+- **Solicitação:** Identificação da página de vendas do curso para futuras atualizações.
+- **Página de vendas (Secretaria – produtos):**
+  - **Rota (URL):** `/secretaria/vendas` (acesso: menu Secretaria → Vendas Produtos; usuários admin/secretaria).
+  - **Arquivo:** `src/features/secretaria/pages/VendasPage.tsx`
+  - **Função:** Vendas de produtos (carrinho, cliente, formas de pagamento, histórico, integração com caixa e estoque).
+- **Outras referências a “vendas”:**
+  - **Landing Sistema DRM:** rota `/sistemadrm`, arquivo `src/pages/SistemaVendasPage.tsx` (página institucional do sistema, não tela de vendas).
+  - **Financeiro alunos (parcelas/matrículas):** rota `/financeiro/alunos`, arquivo `src/features/financeiro-alunos/FinanceiroAlunosPage.tsx` (gestão de parcelas e baixas por aluno, não tela de “venda” de curso).
+
+### Landing page DRM School System – refeita
+- **Arquivo:** `src/pages/SistemaVendasPage.tsx` (rota `/sistemadrm`).
+- **Conteúdo:** Landing profissional para o SaaS DRM School System: Hero (título, subtítulo, botões + mockup de dashboard), Sobre o sistema, Principais funcionalidades (6 cards), Benefícios, Para quem é, Comparação DRM vs tradicionais, Simulador de economia, Preços (3 planos), Prova social, Demonstração, CTA final, Rodapé.
+- **Estilo:** design SaaS (indigo/violeta), responsivo. Mockup do dashboard com sidebar, cards, gráficos e tabela de turmas.
+
+---
+
 *Formato: data (opcional) → modulo/area → descrição objetiva da alteração.*
