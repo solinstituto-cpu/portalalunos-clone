@@ -15,6 +15,7 @@ import {
   type ParcelasSummary,
   type ParcelaItem,
 } from './financeService';
+import { gerarCobrancaPix } from './pixService';
 import type { StudentItem } from '../../lib/supabaseService';
 
 const statusConfig = {
@@ -40,6 +41,10 @@ export default function MinhasParcelasPage() {
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pixOpen, setPixOpen] = useState(false);
+  const [pixLoading, setPixLoading] = useState(false);
+  const [pixError, setPixError] = useState<string | null>(null);
+  const [pixData, setPixData] = useState<{ qrCode: string; qrCodeText: string; expiresAt: string | null; valor: number; parcelaNumero: number } | null>(null);
   const isPreviewActive = useStudentPreviewStore((x) => x.isActive);
   const currentStudentPreview = useStudentPreview().currentStudent;
 
@@ -116,6 +121,43 @@ export default function MinhasParcelasPage() {
 
   const handleChangeEnrollment = (enrollmentId: string) => {
     setSelectedEnrollmentId(enrollmentId);
+  };
+
+  const handlePagarPix = async (p: ParcelaItem) => {
+    if (!student || !selectedEnrollment) return;
+    setPixLoading(true);
+    setPixError(null);
+    setPixData(null);
+    setPixOpen(true);
+    try {
+      const result = await gerarCobrancaPix({
+        enrollmentId: selectedEnrollment.id,
+        studentId: student.id,
+        parcelaNumero: p.numero,
+        valor: p.valor_parcela,
+        studentName: student.name ?? '',
+        studentEmail: student.email ?? '',
+        dataVencimento: p.data_vencimento,
+      });
+      setPixData({
+        qrCode: result.qrCode,
+        qrCodeText: result.qrCodeText,
+        expiresAt: result.expiresAt,
+        valor: p.valor_parcela,
+        parcelaNumero: p.numero,
+      });
+    } catch (e) {
+      setPixError(e instanceof Error ? e.message : 'Erro ao gerar PIX');
+    } finally {
+      setPixLoading(false);
+    }
+  };
+
+  const copyPixCode = () => {
+    if (!pixData?.qrCodeText) return;
+    navigator.clipboard.writeText(pixData.qrCodeText).then(() => {
+      /* opcional: toast "Copiado!" */
+    });
   };
 
   if (!isVercel) return null;
@@ -278,6 +320,15 @@ export default function MinhasParcelasPage() {
                         ✅ Pago
                       </span>
                     )}
+                    {(p.status === 'pendente' || p.status === 'em_atraso') && (
+                      <button
+                        type="button"
+                        onClick={() => handlePagarPix(p)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-semibold text-sm transition-colors"
+                      >
+                        Pagar com PIX
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -287,6 +338,65 @@ export default function MinhasParcelasPage() {
           <p className="text-gray-500">Nenhum dado de contrato (parcelas) cadastrado. Entre em contato com a secretaria.</p>
         )}
       </div>
+
+      {/* Modal PIX */}
+      {pixOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" onClick={() => !pixLoading && setPixOpen(false)}>
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-xl font-bold text-gray-800 mb-4">Pagar com PIX</h3>
+            {pixLoading && (
+              <p className="text-gray-600">Gerando cobrança PIX…</p>
+            )}
+            {pixError && (
+              <p className="text-red-600 mb-4">{pixError}</p>
+            )}
+            {pixData && !pixLoading && (
+              <>
+                <p className="text-gray-700 mb-2">
+                  <strong>Parcela {pixData.parcelaNumero}</strong> — {formatCurrency(pixData.valor)}
+                </p>
+                {pixData.qrCode && (
+                  <div className="flex justify-center mb-4">
+                    <img src={`data:image/png;base64,${pixData.qrCode}`} alt="QR Code PIX" className="w-48 h-48 rounded-lg border border-gray-200" />
+                  </div>
+                )}
+                {pixData.qrCodeText && (
+                  <div className="mb-4">
+                    <label className="block text-sm font-medium text-gray-600 mb-1">Código PIX (copia e cola)</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={pixData.qrCodeText}
+                        className="flex-1 rounded border border-gray-300 px-3 py-2 text-sm text-gray-700 bg-gray-50"
+                      />
+                      <button
+                        type="button"
+                        onClick={copyPixCode}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium"
+                      >
+                        Copiar
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {pixData.expiresAt && (
+                  <p className="text-sm text-gray-500">Válido até: {new Date(pixData.expiresAt).toLocaleString('pt-BR')}</p>
+                )}
+              </>
+            )}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPixOpen(false)}
+                className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg font-medium"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

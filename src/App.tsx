@@ -77,6 +77,7 @@ import ConfigurationsPage from './features/secretaria/pages/ConfigurationsPage';
 import { DocumentosPage, ConfigEscolaPage, DadosAlunoPage, ContratoModelosPage } from './features/documentos/pages';
 import FinanceiroAlunosPage from './features/financeiro-alunos/FinanceiroAlunosPage';
 import FinancePortalWrapper from './features/financeiro-alunos/FinancePortalWrapper';
+import PixCobrancasPage from './features/financeiro-alunos/PixCobrancasPage';
 import { currentUserHasPermission } from './lib/storage';
 import './App.css';
 
@@ -172,6 +173,7 @@ function App() {
           <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador']}><FinancePortalWrapper /></PrivateRoute>}>
             <Route index element={<Navigate to="alunos" replace />} />
             <Route path="alunos" element={<FinanceiroAlunosPage />} />
+            <Route path="pix" element={<PixCobrancasPage />} />
           </Route>
           
           {/* Rotas específicas primeiro */}

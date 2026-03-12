@@ -11,6 +11,7 @@ import { getCurrentUser } from '../../lib/storage';
 const menu = [
   { label: 'INÍCIO', path: '/financeiro' },
   { label: '💰 FINANCEIRO ALUNOS', path: '/financeiro/alunos' },
+  { label: 'PIX · COBRANÇAS', path: '/financeiro/pix' },
 ];
 
 export default function FinanceLayout() {

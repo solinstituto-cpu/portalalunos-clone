@@ -68,13 +68,13 @@ Permitir que parcelas geradas no sistema possam ser pagas via PIX, com geração
 ## Etapas de Implementação
 
 ### Fase 1: Configuração (1-2 dias)
-- [ ] Escolher gateway de pagamento
-- [ ] Criar conta e obter credenciais (Client ID, Client Secret, Access Token)
-- [ ] Configurar webhook URL (ex: `https://portalalunos.vercel.app/api/webhook-pix`)
+- [x] Escolher gateway de pagamento (**Mercado Pago** – iniciando em sandbox)
+- [ ] Criar conta e obter credenciais definitivas (Client ID, Client Secret, Access Token)
+- [ ] Configurar webhook URL em produção (ex: `https://drmschool.com.br/api/webhook-pix`)
 - [ ] Armazenar credenciais de forma segura (variáveis de ambiente Vercel)
 
 ### Fase 2: Backend/API (3-5 dias)
-- [ ] Criar tabela `pix_charges` no Supabase:
+- [x] Criar tabela `pix_charges` no Supabase (`supabase-pix-charges.sql`):
   ```sql
   CREATE TABLE pix_charges (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -93,7 +93,7 @@ Permitir que parcelas geradas no sistema possam ser pagas via PIX, com geração
   );
   ```
 
-- [ ] Criar Edge Function ou API Route para gerar cobrança PIX:
+- [x] Criar API Route para gerar cobrança PIX (`api/gerar-pix.ts`):
   ```typescript
   // /api/gerar-pix.ts
   export async function POST(req) {
@@ -132,7 +132,7 @@ Permitir que parcelas geradas no sistema possam ser pagas via PIX, com geração
   }
   ```
 
-- [ ] Criar endpoint de webhook para receber confirmação:
+- [x] Criar endpoint de webhook para receber confirmação (`api/webhook-pix.ts`):
   ```typescript
   // /api/webhook-pix.ts
   export async function POST(req) {
@@ -170,21 +170,32 @@ Permitir que parcelas geradas no sistema possam ser pagas via PIX, com geração
   }
   ```
 
+> **Ajustes extras já implementados na Fase 2**
+> - Reaproveitamento de cobrança pendente: se já existir `pix_charges` pendente e ainda válida para o mesmo aluno/matrícula/parcela, a API **não cria nova cobrança**, apenas retorna o mesmo QR code/código PIX.
+> - Expiração automática: se existir cobrança pendente porém com `expires_at` no passado, ela é marcada como `expired` antes de gerar uma nova cobrança.
+> - Baixa automática grava também `enrollment_id` em `student_finance_payments`, ligando o pagamento à matrícula correta.
+
 ### Fase 3: Frontend (2-3 dias)
-- [ ] Adicionar botão "Pagar com PIX" na lista de parcelas
-- [ ] Criar modal/página mostrando:
-  - QR Code (imagem)
+- [x] Adicionar botão "Pagar com PIX" na lista de parcelas do aluno (`MinhasParcelasPage.tsx`)
+- [x] Criar modal de pagamento PIX com:
+  - QR Code (imagem base64 retornada pela API)
   - Código copia-e-cola com botão "Copiar"
-  - Valor da parcela
-  - Data de expiração
-  - Status em tempo real (polling ou WebSocket)
-- [ ] Feedback visual quando pagamento for confirmado
+  - Valor da parcela e número da parcela
+  - Data de expiração (quando fornecida pelo gateway)
+- [ ] Feedback visual em tempo real quando pagamento for confirmado (atualizar automaticamente status da parcela/front após o webhook)
 
 ### Fase 4: Gestão/Admin (1-2 dias)
-- [ ] Listar cobranças PIX geradas
-- [ ] Mostrar status (pendente, pago, expirado)
-- [ ] Permitir cancelar cobrança pendente
-- [ ] Relatório de pagamentos PIX
+- [x] Listar cobranças PIX geradas (`PixCobrancasPage.tsx` no módulo financeiro / Portal Pagamentos)
+  - Lista até 500 cobranças recentes de `pix_charges` com: aluno, parcela, valor, vencimento, status, criado em, pago em.
+  - Filtros por status (todos, pendentes, pagos, expirados, cancelados) e busca por aluno/TXID.
+- [x] Mostrar status (pendente, pago, expirado, cancelado)
+  - Cards de resumo com total pendente e total pago via PIX.
+  - Atualização automática de cobranças pendentes vencidas para `expired` ao carregar a tela.
+- [x] Permitir cancelar cobrança pendente
+  - Ação de “Cancelar cobrança” altera `status` para `cancelled` (não altera a parcela em si).
+- [x] Relatório de pagamentos PIX (visão inicial)
+  - Resumo financeiro direto na tela de cobranças (totais pendentes/pagos).
+  - No painel `FinanceiroAlunosPage.tsx`, exibição de um chip “PIX: Pendente/Pago/Expirado/Cancelado” ao lado de cada parcela, baseado na última cobrança PIX registrada para aquela parcela/matrícula.
 
 ### Fase 5: Testes e Deploy (2-3 dias)
 - [ ] Testar em sandbox/homologação
@@ -236,4 +247,4 @@ WEBHOOK_BASE_URL=https://portalalunos.vercel.app
 ---
 
 *Documento criado em: Março/2026*
-*Status: Aguardando definição do gateway*
+*Status: Implementação inicial em andamento (Mercado Pago em sandbox; backend, frontend básico e gestão PIX já criados)*

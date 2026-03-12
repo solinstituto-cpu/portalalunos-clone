@@ -708,6 +708,7 @@ export async function insertFinancePayment(payment: Omit<StudentFinancePaymentRo
     .from('student_finance_payments')
     .insert({
       student_id: payment.student_id,
+      ...(payment.enrollment_id != null && { enrollment_id: payment.enrollment_id }),
       parcela_numero: payment.parcela_numero,
       valor_parcela: payment.valor_parcela,
       valor_pago: payment.valor_pago,

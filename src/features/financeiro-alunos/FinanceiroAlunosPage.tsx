@@ -21,6 +21,7 @@ import {
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
+import { supabase } from '../../lib/supabase';
 import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 
 const statusConfig = {
@@ -28,6 +29,15 @@ const statusConfig = {
   pendente: { label: 'Pendente', color: 'bg-yellow-100 text-yellow-800 border-yellow-200', icon: '⏳' },
   em_atraso: { label: 'Em atraso', color: 'bg-red-100 text-red-800 border-red-200', icon: '❌' },
 };
+
+type PixStatus = 'pending' | 'paid' | 'expired' | 'cancelled';
+
+interface PixChargeLite {
+  id: string;
+  parcela_numero: number;
+  status: PixStatus;
+  created_at?: string | null;
+}
 
 function formatCurrency(value: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
@@ -66,6 +76,7 @@ export default function FinanceiroAlunosPage() {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importResult, setImportResult] = useState<{ ok: number; errors: string[] } | null>(null);
   const [reportAtraso, setReportAtraso] = useState<StudentItem[]>([]);
+  const [pixByParcela, setPixByParcela] = useState<Record<number, PixChargeLite | undefined>>({});
   
   // Filtros
   const [filterName, setFilterName] = useState('');
@@ -222,6 +233,7 @@ export default function FinanceiroAlunosPage() {
   useEffect(() => {
     if (!selectedEnrollment || !selectedStudent) {
       setSummary(null);
+      setPixByParcela({});
       return;
     }
     let cancelled = false;
@@ -230,6 +242,44 @@ export default function FinanceiroAlunosPage() {
     });
     return () => { cancelled = true; };
   }, [selectedEnrollment?.id, selectedStudent?.id]);
+
+  // Carregar última cobrança PIX por parcela (por matrícula selecionada)
+  useEffect(() => {
+    async function loadPix() {
+      if (!selectedEnrollment || !selectedStudent || !summary || summary.parcelas.length === 0) {
+        setPixByParcela({});
+        return;
+      }
+      const numeros = summary.parcelas.map((p) => p.numero);
+      try {
+        const { data, error } = await supabase
+          .from('pix_charges')
+          .select('id, parcela_numero, status, created_at')
+          .eq('student_id', selectedStudent.id)
+          .eq('enrollment_id', selectedEnrollment.id)
+          // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+          // @ts-expect-error supabase-js aceita array em in()
+          .in('parcela_numero', numeros)
+          .order('created_at', { ascending: false });
+        if (error) {
+          console.error('Erro ao carregar cobranças PIX para matrícula:', error);
+          setPixByParcela({});
+          return;
+        }
+        const list = (data || []) as PixChargeLite[];
+        const map: Record<number, PixChargeLite> = {};
+        for (const row of list) {
+          if (map[row.parcela_numero]) continue;
+          map[row.parcela_numero] = row;
+        }
+        setPixByParcela(map);
+      } catch (e) {
+        console.error('Erro inesperado ao carregar cobranças PIX para matrícula:', e);
+        setPixByParcela({});
+      }
+    }
+    void loadPix();
+  }, [selectedEnrollment?.id, selectedStudent?.id, summary?.parcelas.length]);
 
   const handleChangeEnrollment = (enrollmentId: string) => {
     setSelectedEnrollmentId(enrollmentId);
@@ -691,6 +741,14 @@ export default function FinanceiroAlunosPage() {
                     <span className={`px-3 py-1 rounded-full text-sm font-semibold border ${statusConfig[p.status].color}`}>
                       {statusConfig[p.status].icon} {statusConfig[p.status].label}
                     </span>
+                    {pixByParcela[p.numero] && (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 border border-indigo-200 text-indigo-700">
+                        PIX: {pixByParcela[p.numero]?.status === 'pending' && 'Pendente'}
+                        {pixByParcela[p.numero]?.status === 'paid' && 'Pago'}
+                        {pixByParcela[p.numero]?.status === 'expired' && 'Expirado'}
+                        {pixByParcela[p.numero]?.status === 'cancelled' && 'Cancelado'}
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-sm text-gray-600">
                     <span>Venc.: {formatDate(p.data_vencimento)}</span>
