@@ -1,12 +1,156 @@
 import { useState } from 'react';
+import { getLoginPath } from '../lib/basePath';
 
-const DEMO_URL = 'https://portalalunos.vercel.app';
 const WHATSAPP_NUMBER = '11992964792';
 const WHATSAPP_LINK = `https://wa.me/55${WHATSAPP_NUMBER.replace(/\D/g, '')}`;
 const EMAIL_CONTATO = 'contato@drmschool.com';
 
-/** Mockup do dashboard DRM School para a hero section */
+/** Mockup do dashboard DRM School para a hero section (interativo só visualmente) */
 function DashboardMockup() {
+  const [activeSection, setActiveSection] = useState<number>(0);
+
+  const sections = [
+    { icon: '📊', label: 'Visão geral' },
+    { icon: '👥', label: 'Alunos' },
+    { icon: '📚', label: 'Turmas' },
+    { icon: '📅', label: 'Agenda' },
+    { icon: '💰', label: 'Financeiro' },
+    { icon: '⚙️', label: 'Configurações' },
+  ];
+
+  const headerTitle =
+    activeSection === 1
+      ? 'Alunos'
+      : activeSection === 2
+      ? 'Turmas'
+      : activeSection === 3
+      ? 'Agenda'
+      : activeSection === 4
+      ? 'Financeiro'
+      : activeSection === 5
+      ? 'Configurações'
+      : 'Visão geral';
+
+  // Conteúdo dinâmico por seção (cards, gráfico, tabela)
+  let cards: { label: string; value: string }[] = [];
+  let chartTitle = 'Matrículas por mês';
+  let chartValues: number[] = [];
+  let rightTitle = 'Últimas movimentações';
+  let rightItems: string[] = [];
+  let tableTitle = 'Turmas ativas';
+  let tableRows: [string, string, string][] = [];
+
+  switch (activeSection) {
+    case 1: // Alunos
+      cards = [
+        { label: 'Alunos ativos', value: '1.247' },
+        { label: 'Novos este mês', value: '+38' },
+        { label: 'Em risco', value: '26' },
+        { label: 'Taxa de retenção', value: '92%' },
+      ];
+      chartTitle = 'Evolução de matrículas';
+      chartValues = [30, 45, 60, 80, 76, 88, 90];
+      rightTitle = 'Alunos em destaque';
+      rightItems = ['Maria S. — Acupuntura', 'João P. — Reiki', 'Ana L. — Fitoterapia'];
+      tableTitle = 'Alunos por turma';
+      tableRows = [
+        ['Acupuntura 4ª M', '28', 'Ativos'],
+        ['Reiki Nível I', '15', 'Ativos'],
+        ['Fitoterapia', '22', 'Ativos'],
+      ];
+      break;
+    case 2: // Turmas
+      cards = [
+        { label: 'Turmas ativas', value: '42' },
+        { label: 'Turmas lotadas', value: '8' },
+        { label: 'Turmas com vagas', value: '19' },
+        { label: 'Próximos inícios', value: '6' },
+      ];
+      chartTitle = 'Ocupação por turma';
+      chartValues = [70, 90, 80, 60, 75, 95, 65];
+      rightTitle = 'Próximas turmas';
+      rightItems = ['Reiki II — 20/04', 'Acupuntura — 25/04', 'Auriculoterapia — 28/04'];
+      tableTitle = 'Turmas ativas';
+      tableRows = [
+        ['Acupuntura 4ª M', '28/30', 'Alta'],
+        ['Reiki Nível I', '15/20', 'Média'],
+        ['Fitoterapia', '22/25', 'Alta'],
+      ];
+      break;
+    case 3: // Agenda
+      cards = [
+        { label: 'Aulas hoje', value: '7' },
+        { label: 'Eventos da semana', value: '21' },
+        { label: 'Salas ocupadas', value: '5/7' },
+        { label: 'Atrasos registrados', value: '2' },
+      ];
+      chartTitle = 'Aulas por dia';
+      chartValues = [10, 14, 9, 13, 15, 11, 8];
+      rightTitle = 'Próximos eventos';
+      rightItems = ['Aula de Acupuntura', 'Prova de Fitoterapia', 'Workshop de Reiki'];
+      tableTitle = 'Agenda de hoje';
+      tableRows = [
+        ['Acupuntura 4ª M', '19:00', 'Em andamento'],
+        ['Reiki Nível I', '20:30', 'Agendado'],
+        ['Fitoterapia', '21:00', 'Agendado'],
+      ];
+      break;
+    case 4: // Financeiro
+      cards = [
+        { label: 'Receita mês', value: 'R$ 48k' },
+        { label: 'Em aberto', value: 'R$ 6,2k' },
+        { label: 'Pagamentos hoje', value: 'R$ 3,1k' },
+        { label: 'Inadimplência', value: '4,3%' },
+      ];
+      chartTitle = 'Receita por mês';
+      chartValues = [40, 55, 60, 48, 70, 68, 72];
+      rightTitle = 'Movimentações financeiras';
+      rightItems = ['Mensalidade recebida', 'Parcela em atraso', 'Boleto gerado'];
+      tableTitle = 'Resumo por turma';
+      tableRows = [
+        ['Acupuntura 4ª M', 'R$ 18k', '92% pago'],
+        ['Reiki Nível I', 'R$ 7k', '88% pago'],
+        ['Fitoterapia', 'R$ 12k', '95% pago'],
+      ];
+      break;
+    case 5: // Configurações
+      cards = [
+        { label: 'Usuários ativos', value: '12' },
+        { label: 'Perfis de acesso', value: '4' },
+        { label: 'Integrações', value: '3' },
+        { label: 'Alertas pendentes', value: '1' },
+      ];
+      chartTitle = 'Atividades recentes';
+      chartValues = [15, 18, 20, 14, 10, 12, 16];
+      rightTitle = 'Últimas ações';
+      rightItems = ['Usuário criado', 'Turma editada', 'Permissão atualizada'];
+      tableTitle = 'Configurações rápidas';
+      tableRows = [
+        ['Calendário letivo', '2024', 'Ativo'],
+        ['Modelos de documento', '5', 'Configurado'],
+        ['Notificações', 'Email/WhatsApp', 'Ativo'],
+      ];
+      break;
+    default: // Visão geral
+      cards = [
+        { label: 'Alunos ativos', value: '1.247' },
+        { label: 'Turmas', value: '42' },
+        { label: 'Frequência média', value: '94%' },
+        { label: 'Receita mês', value: 'R$ 48k' },
+      ];
+      chartTitle = 'Matrículas por mês';
+      chartValues = [40, 65, 45, 80, 55, 70, 58];
+      rightTitle = 'Últimas movimentações';
+      rightItems = ['Matrícula Nova', 'Mensalidade recebida', 'Aluno transferido'];
+      tableTitle = 'Turmas ativas';
+      tableRows = [
+        ['Acupuntura 4ª M', '28', 'Ativa'],
+        ['Reiki Nível I', '15', 'Ativa'],
+        ['Fitoterapia', '22', 'Ativa'],
+      ];
+      break;
+  }
+
   return (
     <div
       className="w-full max-w-2xl mx-auto rounded-2xl overflow-hidden shadow-2xl border border-slate-200/80 bg-white"
@@ -22,26 +166,31 @@ function DashboardMockup() {
       <div className="flex min-h-[320px]">
         {/* Sidebar */}
         <aside className="w-16 sm:w-20 bg-slate-50 border-r border-slate-200 flex flex-col items-center py-4 gap-2">
-          {['📊', '👥', '📚', '📅', '💰', '⚙️'].map((icon, i) => (
-            <div
-              key={i}
-              className={`w-10 h-10 rounded-lg flex items-center justify-center text-lg ${i === 0 ? 'bg-indigo-100 text-indigo-600' : 'text-slate-500 hover:bg-slate-100'}`}
-            >
-              {icon}
-            </div>
-          ))}
+          {sections.map((item, i) => {
+            const isActive = i === activeSection;
+            return (
+              <button
+                key={i}
+                type="button"
+                onClick={() => setActiveSection(i)}
+                className={`w-10 h-10 rounded-lg flex items-center justify-center text-lg transition-colors ${
+                  isActive
+                    ? 'bg-indigo-100 text-indigo-600 shadow-sm'
+                    : 'text-slate-500 hover:bg-slate-100'
+                }`}
+                aria-label={item.label}
+              >
+                {item.icon}
+              </button>
+            );
+          })}
         </aside>
         {/* Conteúdo */}
         <main className="flex-1 p-4 sm:p-5 bg-slate-50/50 overflow-hidden">
-          <h3 className="text-slate-800 font-semibold text-sm mb-3">Visão geral</h3>
+          <h3 className="text-slate-800 font-semibold text-sm mb-3">{headerTitle}</h3>
           {/* Cards de estatísticas */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-4">
-            {[
-              { label: 'Alunos ativos', value: '1.247', cor: 'indigo' },
-              { label: 'Turmas', value: '42', cor: 'violet' },
-              { label: 'Frequência média', value: '94%', cor: 'emerald' },
-              { label: 'Receita mês', value: 'R$ 48k', cor: 'amber' },
-            ].map((c, i) => (
+            {cards.map((c, i) => (
               <div key={i} className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
                 <p className="text-[10px] sm:text-xs text-slate-500 truncate">{c.label}</p>
                 <p className="text-base sm:text-lg font-bold text-slate-800">{c.value}</p>
@@ -51,9 +200,9 @@ function DashboardMockup() {
           {/* Gráfico + Tabela */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
             <div className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
-              <p className="text-xs text-slate-500 mb-2">Matrículas por mês</p>
+              <p className="text-xs text-slate-500 mb-2">{chartTitle}</p>
               <div className="flex items-end gap-1 h-20">
-                {[40, 65, 45, 80, 55, 70, 58].map((h, i) => (
+                {chartValues.map((h, i) => (
                   <div
                     key={i}
                     className="flex-1 rounded-t bg-indigo-500/80 min-h-[4px]"
@@ -63,9 +212,9 @@ function DashboardMockup() {
               </div>
             </div>
             <div className="bg-white rounded-xl p-3 border border-slate-100 shadow-sm">
-              <p className="text-xs text-slate-500 mb-2">Últimas movimentações</p>
+              <p className="text-xs text-slate-500 mb-2">{rightTitle}</p>
               <div className="space-y-1.5">
-                {['Matrícula Nova', 'Mensalidade recebida', 'Aluno transferido'].map((t, i) => (
+                {rightItems.map((t, i) => (
                   <div key={i} className="flex justify-between text-[10px] sm:text-xs text-slate-600">
                     <span>{t}</span>
                     <span className="text-slate-400">Hoje</span>
@@ -75,21 +224,17 @@ function DashboardMockup() {
             </div>
           </div>
           <div className="bg-white rounded-xl border border-slate-100 shadow-sm overflow-hidden">
-            <p className="text-xs text-slate-500 px-3 py-2 border-b border-slate-100">Turmas ativas</p>
+            <p className="text-xs text-slate-500 px-3 py-2 border-b border-slate-100">{tableTitle}</p>
             <table className="w-full text-[10px] sm:text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-500">
-                  <th className="text-left py-2 px-3 font-medium">Turma</th>
-                  <th className="text-left py-2 px-3 font-medium">Alunos</th>
-                  <th className="text-left py-2 px-3 font-medium">Status</th>
+                  <th className="text-left py-2 px-3 font-medium">Coluna 1</th>
+                  <th className="text-left py-2 px-3 font-medium">Coluna 2</th>
+                  <th className="text-left py-2 px-3 font-medium">Coluna 3</th>
                 </tr>
               </thead>
               <tbody className="text-slate-700">
-                {[
-                  ['Acupuntura 4ª M', '28', 'Ativa'],
-                  ['Reiki Nível I', '15', 'Ativa'],
-                  ['Fitoterapia', '22', 'Ativa'],
-                ].map((row, i) => (
+                {tableRows.map((row, i) => (
                   <tr key={i} className="border-t border-slate-100">
                     <td className="py-2 px-3">{row[0]}</td>
                     <td className="py-2 px-3">{row[1]}</td>
@@ -150,9 +295,7 @@ export default function SistemaVendasPage() {
               </p>
               <div className="flex flex-col sm:flex-row gap-4">
                 <a
-                  href={DEMO_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={getLoginPath()}
                   className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-semibold shadow-lg shadow-indigo-500/30 hover:shadow-indigo-500/40 hover:scale-[1.02] transition-all"
                 >
                   Ver demonstração
@@ -407,7 +550,7 @@ export default function SistemaVendasPage() {
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mb-4">Demonstração do sistema</h2>
           <p className="text-slate-600 mb-8">Teste o DRM School e veja na prática como simplificar a gestão da sua instituição.</p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
-            <a href={DEMO_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-500 transition-colors">
+            <a href={getLoginPath()} className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-500 transition-colors">
               Ver demonstração do sistema
             </a>
             <a href={WHATSAPP_LINK} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl border-2 border-indigo-600 text-indigo-600 font-semibold hover:bg-indigo-50 transition-colors">
