@@ -1,10 +1,22 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { getCourses, getTurmas, type CourseItem, type TurmaItem } from '../lib/supabaseService';
 import {
   computeRiskForAllStudentsBatched,
   type StudentRiskResult,
   type RiskLevel,
 } from '../lib/riskRadarService';
+import { getLatestRiskActionsByStudentIds, saveRiskAction, type ResultStatusValue } from '../lib/riskActionsService';
+import { getCurrentUser } from '../lib/storage';
+
+/** Opções de resultado da ação (visuais, padronizadas). */
+const RESULT_OPTIONS: { value: ResultStatusValue; label: string; color: string }[] = [
+  { value: 'em_andamento', label: 'Em andamento', color: 'bg-blue-100 text-blue-800' },
+  { value: 'concluido', label: 'Concluído com sucesso', color: 'bg-emerald-100 text-emerald-800' },
+  { value: 'sem_retorno', label: 'Sem retorno do aluno', color: 'bg-amber-100 text-amber-800' },
+  { value: 'nao_resolvido', label: 'Não resolvido', color: 'bg-red-100 text-red-800' },
+  { value: 'cancelamento_evitado', label: 'Cancelamento evitado', color: 'bg-green-100 text-green-800' },
+  { value: 'outro', label: 'Outro', color: 'bg-gray-100 text-gray-800' },
+];
 
 const RISCO_LABEL: Record<RiskLevel, string> = {
   alto: 'Alto',
@@ -45,6 +57,22 @@ export default function RiscosCancelamento() {
   const [filterCourseId, setFilterCourseId] = useState('');
   const [filterTurmaId, setFilterTurmaId] = useState('');
   const [filterRisk, setFilterRisk] = useState<RiskLevel | ''>('');
+  const [riskActionsMap, setRiskActionsMap] = useState<
+    Map<
+      string,
+      {
+        actionText: string;
+        performedByName: string;
+        createdAt: string;
+        resultStatus: string | null;
+        resultNotes: string | null;
+      }
+    >
+  >(new Map());
+  const [actionInputs, setActionInputs] = useState<Record<string, string>>({});
+  const [resultSelects, setResultSelects] = useState<Record<string, ResultStatusValue | ''>>({});
+  const [resultNotes, setResultNotes] = useState<Record<string, string>>({});
+  const [savingActionFor, setSavingActionFor] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -79,6 +107,57 @@ export default function RiscosCancelamento() {
     };
   }, []);
 
+  const loadRiskActions = useCallback(async (studentIds: string[]) => {
+    const map = await getLatestRiskActionsByStudentIds(studentIds);
+    setRiskActionsMap(map);
+  }, []);
+
+  useEffect(() => {
+    if (results.length > 0) {
+      loadRiskActions(results.map((r) => r.student.id));
+    }
+  }, [results, loadRiskActions]);
+
+  const handleRegisterAction = async (studentId: string) => {
+    const text = (actionInputs[studentId] || '').trim();
+    if (!text) return;
+    const user = getCurrentUser();
+    const userName = user?.name || 'Usuário';
+    const userId = user?.id || null;
+    const resultStatus = (resultSelects[studentId] || '') as ResultStatusValue | '' | undefined;
+    const resultNotesVal = (resultNotes[studentId] || '').trim() || undefined;
+    setSavingActionFor(studentId);
+    const saved = await saveRiskAction(
+      studentId,
+      userId,
+      userName,
+      text,
+      resultStatus || undefined,
+      resultNotesVal
+    );
+    setSavingActionFor(null);
+    if (saved) {
+      setActionInputs((prev) => ({ ...prev, [studentId]: '' }));
+      setResultSelects((prev) => ({ ...prev, [studentId]: '' }));
+      setResultNotes((prev) => ({ ...prev, [studentId]: '' }));
+      const map = await getLatestRiskActionsByStudentIds([studentId]);
+      setRiskActionsMap((prev) => {
+        const next = new Map(prev);
+        const entry = map.get(studentId);
+        if (entry) next.set(studentId, entry);
+        return next;
+      });
+    }
+  };
+
+  const getResultLabel = (resultStatus: string | null, resultNotes: string | null) => {
+    if (!resultStatus) return null;
+    const opt = RESULT_OPTIONS.find((o) => o.value === resultStatus);
+    const label = opt?.label ?? resultStatus;
+    if (resultNotes) return `${label}: ${resultNotes}`;
+    return label;
+  };
+
   const filtered = useMemo(() => {
     return results.filter((r) => {
       if (searchTerm.trim()) {
@@ -105,14 +184,21 @@ export default function RiscosCancelamento() {
 
   const exportCSV = () => {
     const BOM = '\uFEFF';
-    const headers = ['Nome', 'Email', 'Risco', 'Pontuação', 'Motivos'];
-    const rows = filtered.map((r) => [
-      r.student.name ?? '',
-      r.student.email ?? '',
-      RISCO_LABEL[r.level],
-      String(r.score),
-      r.reasons.join('; '),
-    ]);
+    const headers = ['Nome', 'Email', 'Telefone', 'Risco', 'Pontuação', 'Motivos', 'Ação registrada', 'Resultado da ação'];
+    const rows = filtered.map((r) => {
+      const action = riskActionsMap.get(r.student.id);
+      const resultLabel = action ? getResultLabel(action.resultStatus, action.resultNotes) : '';
+      return [
+        r.student.name ?? '',
+        r.student.email ?? '',
+        r.student.phone ?? '',
+        RISCO_LABEL[r.level],
+        String(r.score),
+        r.reasons.join('; '),
+        action ? `${action.actionText} (por ${action.performedByName})` : '',
+        resultLabel ?? '',
+      ];
+    });
     const csv =
       BOM +
       [headers.join(';'), ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'))].join(
@@ -182,47 +268,57 @@ export default function RiscosCancelamento() {
         )}
       </div>
 
-      {/* Cards de resumo */}
+      {/* Cards de resumo (clicáveis: filtram a lista por nível de risco) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div
-          className={`rounded-xl border-2 p-5 shadow-lg transition-all hover:shadow-xl ${cardRiskColor('alto')}`}
+        <button
+          type="button"
+          onClick={() => setFilterRisk(filterRisk === 'alto' ? '' : 'alto')}
+          className={`rounded-xl border-2 p-5 shadow-lg transition-all hover:shadow-xl text-left cursor-pointer focus:outline-none focus:ring-2 focus:ring-red-400 focus:ring-offset-2 ${cardRiskColor('alto')} ${filterRisk === 'alto' ? 'ring-2 ring-red-400 ring-offset-2' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-red-700">Risco alto</span>
             <span className="w-3 h-3 rounded-full bg-red-500" />
           </div>
           <div className="text-3xl font-extrabold text-red-700 mt-1">{counts.alto}</div>
-          <div className="text-xs text-red-600 mt-0.5">alunos</div>
-        </div>
-        <div
-          className={`rounded-xl border-2 p-5 shadow-lg transition-all hover:shadow-xl ${cardRiskColor('medio')}`}
+          <div className="text-xs text-red-600 mt-0.5">alunos · clique para filtrar</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilterRisk(filterRisk === 'medio' ? '' : 'medio')}
+          className={`rounded-xl border-2 p-5 shadow-lg transition-all hover:shadow-xl text-left cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400 focus:ring-offset-2 ${cardRiskColor('medio')} ${filterRisk === 'medio' ? 'ring-2 ring-amber-400 ring-offset-2' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-amber-700">Risco médio</span>
             <span className="w-3 h-3 rounded-full bg-amber-500" />
           </div>
           <div className="text-3xl font-extrabold text-amber-700 mt-1">{counts.medio}</div>
-          <div className="text-xs text-amber-600 mt-0.5">alunos</div>
-        </div>
-        <div
-          className={`rounded-xl border-2 p-5 shadow-lg transition-all hover:shadow-xl ${cardRiskColor('baixo')}`}
+          <div className="text-xs text-amber-600 mt-0.5">alunos · clique para filtrar</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilterRisk(filterRisk === 'baixo' ? '' : 'baixo')}
+          className={`rounded-xl border-2 p-5 shadow-lg transition-all hover:shadow-xl text-left cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:ring-offset-2 ${cardRiskColor('baixo')} ${filterRisk === 'baixo' ? 'ring-2 ring-emerald-400 ring-offset-2' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-emerald-700">Risco baixo</span>
             <span className="w-3 h-3 rounded-full bg-emerald-500" />
           </div>
           <div className="text-3xl font-extrabold text-emerald-700 mt-1">{counts.baixo}</div>
-          <div className="text-xs text-emerald-600 mt-0.5">alunos</div>
-        </div>
-        <div className="rounded-xl border-2 border-orange-200 bg-white p-5 shadow-lg transition-all hover:shadow-xl">
+          <div className="text-xs text-emerald-600 mt-0.5">alunos · clique para filtrar</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilterRisk('')}
+          className={`rounded-xl border-2 border-orange-200 bg-white p-5 shadow-lg transition-all hover:shadow-xl text-left cursor-pointer focus:outline-none focus:ring-2 focus:ring-orange-400 focus:ring-offset-2 ${filterRisk === '' ? 'ring-2 ring-orange-400 ring-offset-2' : ''}`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-orange-700">Total analisado</span>
           </div>
           <div className="text-3xl font-extrabold bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent mt-1">
             {counts.total}
           </div>
-          <div className="text-xs text-orange-600 mt-0.5">alunos ativos</div>
-        </div>
+          <div className="text-xs text-orange-600 mt-0.5">alunos ativos · ver todos</div>
+        </button>
       </div>
 
       {/* Filtros */}
@@ -320,10 +416,22 @@ export default function RiscosCancelamento() {
                     Nome
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Telefone
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     Curso / Turma
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     Motivos
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Ação registrada
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Resultado da ação
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Registrar ação
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     Pontos
@@ -331,60 +439,147 @@ export default function RiscosCancelamento() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filtered.map((r) => (
-                  <tr key={r.student.id} className="hover:bg-orange-50/50 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`w-3 h-3 rounded-full shrink-0 ${dotColor(r.level)}`}
-                          title={RISCO_LABEL[r.level]}
-                        />
-                        <span className="text-sm font-medium text-gray-800">
-                          {RISCO_LABEL[r.level]}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="font-medium text-gray-900">{r.student.name}</div>
-                      <div className="text-xs text-gray-500">{r.student.email}</div>
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-700">
-                      {getCourseNameById(courses, r.student.course_id)} /{' '}
-                      {getTurmaNameById(turmas, r.student.turma_id)}
-                    </td>
-                    <td className="px-6 py-4">
-                      <p className="text-sm text-gray-700">
-                        {r.reasons.join(' • ')}
-                      </p>
-                      {r.detalhes && (
-                        <p className="text-xs text-gray-500 mt-1">
-                          {r.detalhes.percentualFaltas != null && (
-                            <span>Faltas: {r.detalhes.percentualFaltas}% </span>
-                          )}
-                          {r.detalhes.parcelasEmAtraso != null && r.detalhes.parcelasEmAtraso > 0 && (
-                            <span>Parcelas atrasadas: {r.detalhes.parcelasEmAtraso} </span>
-                          )}
-                          {r.detalhes.diasSemAcesso != null && r.detalhes.diasSemAcesso >= 15 && (
-                            <span>Sem acesso: {r.detalhes.diasSemAcesso} dias</span>
-                          )}
+                {filtered.map((r) => {
+                  const action = riskActionsMap.get(r.student.id);
+                  return (
+                    <tr key={r.student.id} className="hover:bg-orange-50/50 transition-colors">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-3 h-3 rounded-full shrink-0 ${dotColor(r.level)}`}
+                            title={RISCO_LABEL[r.level]}
+                          />
+                          <span className="text-sm font-medium text-gray-800">
+                            {RISCO_LABEL[r.level]}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="font-medium text-gray-900">{r.student.name}</div>
+                        <div className="text-xs text-gray-500">{r.student.email}</div>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {r.student.phone || '—'}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {getCourseNameById(courses, r.student.course_id)} /{' '}
+                        {getTurmaNameById(turmas, r.student.turma_id)}
+                      </td>
+                      <td className="px-6 py-4">
+                        <p className="text-sm text-gray-700">
+                          {r.reasons.join(' • ')}
                         </p>
-                      )}
-                    </td>
-                    <td className="px-6 py-4">
-                      <span
-                        className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                          r.level === 'alto'
-                            ? 'bg-red-100 text-red-800'
-                            : r.level === 'medio'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        {r.score} pts
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                        {r.detalhes && (
+                          <p className="text-xs text-gray-500 mt-1">
+                            {r.detalhes.percentualFaltas != null && (
+                              <span>Faltas: {r.detalhes.percentualFaltas}% </span>
+                            )}
+                            {r.detalhes.parcelasEmAtraso != null && r.detalhes.parcelasEmAtraso > 0 && (
+                              <span>Parcelas atrasadas: {r.detalhes.parcelasEmAtraso} </span>
+                            )}
+                            {r.detalhes.diasSemAcesso != null && r.detalhes.diasSemAcesso >= 15 && (
+                              <span>Sem acesso: {r.detalhes.diasSemAcesso} dias</span>
+                            )}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 max-w-xs">
+                        {action ? (
+                          <div className="text-sm text-gray-700">
+                            <p className="font-medium">{action.actionText}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">
+                              por {action.performedByName}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-gray-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 max-w-xs">
+                        {action && (action.resultStatus || action.resultNotes) ? (
+                          <div className="text-sm">
+                            {action.resultStatus && (
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${
+                                  RESULT_OPTIONS.find((o) => o.value === action.resultStatus)?.color ?? 'bg-gray-100 text-gray-800'
+                                }`}
+                              >
+                                {RESULT_OPTIONS.find((o) => o.value === action.resultStatus)?.label ?? action.resultStatus}
+                              </span>
+                            )}
+                            {action.resultNotes && (
+                              <p className="text-gray-600 mt-1 text-xs">{action.resultNotes}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-gray-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex flex-col gap-2 min-w-[200px]">
+                          <input
+                            type="text"
+                            placeholder="Descreva a ação realizada..."
+                            value={actionInputs[r.student.id] ?? ''}
+                            onChange={(e) =>
+                              setActionInputs((prev) => ({ ...prev, [r.student.id]: e.target.value }))
+                            }
+                            className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                          />
+                          <select
+                            value={resultSelects[r.student.id] ?? ''}
+                            onChange={(e) =>
+                              setResultSelects((prev) => ({
+                                ...prev,
+                                [r.student.id]: (e.target.value || '') as ResultStatusValue | '',
+                              }))
+                            }
+                            className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                          >
+                            <option value="">Resultado da ação (opcional)</option>
+                            {RESULT_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          {resultSelects[r.student.id] && (
+                            <input
+                              type="text"
+                              placeholder="Detalhes do resultado (opcional)"
+                              value={resultNotes[r.student.id] ?? ''}
+                              onChange={(e) =>
+                                setResultNotes((prev) => ({ ...prev, [r.student.id]: e.target.value }))
+                              }
+                              className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRegisterAction(r.student.id)}
+                            disabled={savingActionFor === r.student.id || !(actionInputs[r.student.id] ?? '').trim()}
+                            className="text-xs px-2 py-1 rounded bg-orange-100 text-orange-800 hover:bg-orange-200 disabled:opacity-50 disabled:cursor-not-allowed font-medium"
+                          >
+                            {savingActionFor === r.student.id ? 'Salvando...' : 'Registrar ação'}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4">
+                        <span
+                          className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                            r.level === 'alto'
+                              ? 'bg-red-100 text-red-800'
+                              : r.level === 'medio'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {r.score} pts
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
