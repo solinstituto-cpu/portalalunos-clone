@@ -13,6 +13,8 @@ import {
 import html2pdf from 'html2pdf.js';
 import { useTheme } from '../contexts/ThemeContext';
 import { getCurrentUser } from '../lib/storage';
+import { getStudents } from '../lib/supabaseService';
+import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { 
   getStudentLatestContract, 
   getDocumentDownloadUrl,
@@ -26,6 +28,7 @@ import type { DeclaracaoData } from '../features/documentos/types';
 
 export default function StudentDocumentos() {
   const { theme } = useTheme();
+  const { isPreviewMode, currentStudent } = useStudentPreview();
   const isDark = theme === 'dark';
   
   const [loading, setLoading] = useState(true);
@@ -34,24 +37,44 @@ export default function StudentDocumentos() {
   const [generatingDeclaracao, setGeneratingDeclaracao] = useState(false);
   const [declaracaoData, setDeclaracaoData] = useState<DeclaracaoData | null>(null);
   const [showDeclaracaoPreview, setShowDeclaracaoPreview] = useState(false);
+  const [resolvedStudentId, setResolvedStudentId] = useState<string | null>(null);
+  const [resolvedUserId, setResolvedUserId] = useState<string | null>(null);
   
   const declaracaoRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [isPreviewMode, currentStudent?.id]);
 
   async function loadData() {
-    setLoading(true);
     const user = getCurrentUser();
-    if (!user?.id) {
+    const isPreviewWithStudent = isPreviewMode && currentStudent;
+    if (!isPreviewWithStudent && !user?.id) {
       setLoading(false);
       return;
     }
 
+    setLoading(true);
     try {
-      // Buscar último contrato disponibilizado
-      const latestContract = await getStudentLatestContract(user.id);
+      const effectiveId = isPreviewWithStudent ? currentStudent!.id : user!.id;
+      const studentsData = await getStudents();
+      const student = studentsData.find(
+        (s: { id?: string; user_id?: string }) => s.id === effectiveId || s.user_id === effectiveId
+      );
+
+      if (!student) {
+        setContract(null);
+        setResolvedStudentId(null);
+        setResolvedUserId(null);
+        return;
+      }
+
+      const studentId = student.id;
+      const userId = (student as { user_id?: string }).user_id ?? studentId;
+      setResolvedStudentId(studentId);
+      setResolvedUserId(userId);
+
+      const latestContract = await getStudentLatestContract(studentId);
       setContract(latestContract);
     } catch (error) {
       console.error('Erro ao carregar documentos:', error);
@@ -81,13 +104,15 @@ export default function StudentDocumentos() {
   }
 
   async function handleGenerateDeclaracao() {
-    const user = getCurrentUser();
-    if (!user?.id) return;
+    const userId = resolvedUserId ?? getCurrentUser()?.id;
+    if (!userId) return;
 
     setGeneratingDeclaracao(true);
     try {
-      // Construir dados da declaração
-      const data = await buildDeclaracaoData(user.id);
+      const context = (isPreviewMode && currentStudent?.courseId && currentStudent?.turmaId)
+        ? { course_id: currentStudent.courseId, turma_id: currentStudent.turmaId }
+        : undefined;
+      const data = await buildDeclaracaoData(userId, context);
       setDeclaracaoData(data);
       setShowDeclaracaoPreview(true);
     } catch (error) {
@@ -102,11 +127,11 @@ export default function StudentDocumentos() {
     if (!declaracaoRef.current || !declaracaoData) return;
 
     setGeneratingDeclaracao(true);
-    const user = getCurrentUser();
+    const name = (isPreviewMode && currentStudent) ? currentStudent.name : getCurrentUser()?.name;
     
     const opt = {
       margin: 10,
-      filename: `Declaracao_Matricula_${user?.name?.replace(/\s/g, '_') || 'aluno'}_${Date.now()}.pdf`,
+      filename: `Declaracao_Matricula_${(name || 'aluno').replace(/\s/g, '_')}_${Date.now()}.pdf`,
       image: { type: 'jpeg' as const, quality: 0.98 },
       html2canvas: { 
         scale: 2,
