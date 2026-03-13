@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
-import { getStudents, getEvents, getMaterials, getRecentAccessLogsFromSupabase, getTodayAccessCountFromSupabase } from '../lib/supabaseService';
+import { Link } from 'react-router-dom';
+import { getStudents, getEvents, getMaterials, getRecentAccessLogsFromSupabase, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent } from '../lib/supabaseService';
 import { getRecentAccessLogs, type AccessLogItem } from '../lib/storage';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 
 const ROLE_LABELS: Record<string, string> = {
   admin: 'Administrador',
@@ -15,6 +17,10 @@ function getRoleLabel(role: string): string {
   return ROLE_LABELS[role?.toLowerCase()] || role || '—';
 }
 
+function formatCurrency(value: number): string {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(value);
+}
+
 export default function StaffHome() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
@@ -22,14 +28,71 @@ export default function StaffHome() {
     weeklyClasses: 0,
     todayAccess: 0,
     publishedMaterials: 0,
+    inadimplentesCount: 0,
+    inadimplenciaValor: 0,
+    parcelasVencendo7Dias: 0,
   });
 
   const [recentAccess, setRecentAccess] = useState<AccessLogItem[]>([]);
+  const [financeLoaded, setFinanceLoaded] = useState(false);
 
   useEffect(() => {
     loadStats();
     loadRecentAccess();
-    // O acesso à página é registrado no StaffLayout ao mudar de rota (incluindo Dashboard Principal)
+  }, []);
+
+  // Indicadores financeiros (carregamento em background, não bloqueia a tela)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const enrollmentsAll = await getAllEnrollments();
+        const overridesAll = await getParcelaOverridesBatch(enrollmentsAll.map((e) => e.id));
+        const hoje = new Date().toISOString().slice(0, 10);
+        const daqui7 = new Date();
+        daqui7.setDate(daqui7.getDate() + 7);
+        const hoje7 = daqui7.toISOString().slice(0, 10);
+        const inadSet = new Set<string>();
+        let inadValor = 0;
+        let parcelasVencendo = 0;
+
+        for (const enrollment of enrollmentsAll) {
+          if (cancelled) return;
+          let parcelas = computeParcelasFromEnrollment(enrollment);
+          const overrides = overridesAll.get(enrollment.id);
+          if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+          const payments = await getFinancePaymentsForStudent(enrollment.student_id);
+          const paySet = new Set(
+            payments
+              .filter((p) => !p.enrollment_id || p.enrollment_id === enrollment.id)
+              .map((p) => p.parcela_numero)
+          );
+
+          for (const p of parcelas) {
+            if (paySet.has(p.numero)) continue;
+            if (p.data_vencimento < hoje) {
+              inadValor += p.valor_parcela;
+              inadSet.add(`${enrollment.student_id}-${enrollment.id}`);
+            } else if (p.data_vencimento >= hoje && p.data_vencimento <= hoje7) {
+              parcelasVencendo++;
+            }
+          }
+        }
+
+        if (!cancelled) {
+          setStats((prev) => ({
+            ...prev,
+            inadimplentesCount: inadSet.size,
+            inadimplenciaValor: inadValor,
+            parcelasVencendo7Dias: parcelasVencendo,
+          }));
+          setFinanceLoaded(true);
+        }
+      } catch (e) {
+        if (!cancelled) console.warn('Erro ao carregar indicadores financeiros:', e);
+      }
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   const loadStats = async () => {
@@ -78,12 +141,13 @@ export default function StaffHome() {
         (m: { is_active?: boolean }) => m.is_active !== false
       ).length;
 
-      setStats({
+      setStats((prev) => ({
+        ...prev,
         totalStudents: activeStudents,
         weeklyClasses,
         todayAccess,
         publishedMaterials,
-      });
+      }));
     } catch (e) {
       console.error('Erro ao carregar estatísticas do dashboard:', e);
     } finally {
@@ -155,7 +219,7 @@ export default function StaffHome() {
           </button>
         </div>
         
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
           <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6 hover:shadow-xl transition-all duration-200 hover:scale-105">
             <div className="flex items-center justify-between mb-3">
               <div className="text-2xl">👥</div>
@@ -195,15 +259,43 @@ export default function StaffHome() {
             </div>
             <div className="text-sm font-medium text-orange-700">Materiais Publicados</div>
           </div>
+
+          <Link to="/financeiro/inadimplencia" className="bg-white rounded-xl border border-red-100 shadow-lg p-6 hover:shadow-xl transition-all duration-200 hover:scale-105 hover:border-red-200 block">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-2xl">⚠️</div>
+              <div className="text-3xl font-extrabold text-red-700">
+                {financeLoaded ? stats.inadimplentesCount : '—'}
+              </div>
+            </div>
+            <div className="text-sm font-medium text-red-700">Inadimplentes</div>
+            <div className="text-xs text-red-600 mt-1">{financeLoaded ? `${formatCurrency(stats.inadimplenciaValor)} em atraso` : '—'}</div>
+          </Link>
+
+          <Link to="/financeiro/inadimplencia" className="bg-white rounded-xl border border-amber-100 shadow-lg p-6 hover:shadow-xl transition-all duration-200 hover:scale-105 hover:border-amber-200 block">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-2xl">📅</div>
+              <div className="text-3xl font-extrabold text-amber-700">
+                {financeLoaded ? stats.parcelasVencendo7Dias : '—'}
+              </div>
+            </div>
+            <div className="text-sm font-medium text-amber-700">Parcelas vencendo (7 dias)</div>
+          </Link>
+        </div>
+
+        <div className="flex justify-end mb-4">
+          <Link to="/gestao/indicadores" className="text-sm text-orange-600 hover:text-orange-700 font-medium">
+            📊 Ver indicadores completos →
+          </Link>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto pr-2">
         <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6">
-          <div className="flex items-center gap-2 mb-4">
+          <div className="flex items-center gap-2 mb-2">
             <span className="text-xl">📈</span>
             <div className="font-bold text-xl bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent">Últimos Acessos</div>
           </div>
+          <p className="text-sm text-gray-500 mb-4">Quem acessou o sistema, o que foi acessado e quando</p>
           
           {recentAccess.length > 0 ? (
             <div className="space-y-2">

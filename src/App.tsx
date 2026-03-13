@@ -19,6 +19,7 @@ import Usuarios from './staff/Usuarios';
 import Alunos from './staff/Alunos';
 import ImportarAlunos from './staff/ImportarAlunos';
 import RiscosCancelamento from './staff/RiscosCancelamento';
+import StaffHome from './staff/StaffHome';
 import Indicadores from './staff/Indicadores';
 import Cursos from './staff/Cursos';
 import Disciplinas from './staff/Disciplinas';
@@ -220,7 +221,7 @@ function App() {
           <Route path="/materiais" element={<PrivateRoute allowed={['admin','professor','aluno']}><Materiais /></PrivateRoute>} />
           <Route path="/provas" element={<PrivateRoute allowed={['admin','professor','aluno']}><Provas /></PrivateRoute>} />
           <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador']}><StaffLayout /></PrivateRoute>}>
-            <Route index element={<Indicadores />} />
+            <Route index element={<StaffHome />} />
             <Route path="usuarios" element={<Usuarios />} />
             <Route path="alunos" element={<Alunos />} />
             <Route path="importar-alunos" element={<ImportarAlunos />} />

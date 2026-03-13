@@ -13,10 +13,10 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 ### Portal do Aluno – Cor configurável sem flash
 - **Cor do portal:** Cor configurável em Configurações da Escola (`portal_aluno_primary_color`). Cache em `localStorage` para carregar a cor desde o primeiro frame ao recarregar; tela de loading neutra quando não há cache (primeira visita).
 
-### Dashboard de Indicadores – Página inicial da Gestão
-- **INÍCIO da Gestão:** Ao acessar Gestão Escolar (`/gestao`), a página inicial passou a exibir o **Dashboard de Indicadores** (antes em Gestão → Indicadores).
-- **Novos indicadores financeiros:** Cards de **Inadimplentes** (quantidade e valor em atraso) e **Parcelas vencendo em 7 dias**; ambos com link para Relatório de Inadimplência.
-- **Layout:** Grid de 6 cards principais (alunos ativos, faturamento, taxa de conclusão, turmas/materiais, inadimplentes, parcelas vencendo).
+### Dashboard de Indicadores e INÍCIO da Gestão
+- **INÍCIO da Gestão:** Restaurada a página original com Total de Alunos, Aulas Agendadas (semana), Acessos Hoje, Materiais Publicados e **Últimos Acessos** (quem acessou, o que acessou, quando).
+- **Melhorias no INÍCIO:** Adicionados cards de **Inadimplentes** e **Parcelas vencendo em 7 dias**; link para indicadores completos e para Relatório de Inadimplência.
+- **INDICADORES** (`/gestao/indicadores`): Mantida como página separada com visão geral completa (faturamento, matrículas, turmas, cursos, inadimplência, etc.).
 
 ---
 
