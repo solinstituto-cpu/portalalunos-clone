@@ -27,7 +27,8 @@ export async function POST(req: Request): Promise<Response> {
 
   const auth = requireStaff(req);
   if (!auth.ok) {
-    return jsonResponse(auth.body, auth.status);
+    const fail = auth as { ok: false; status: number; body: { error: string } };
+    return jsonResponse(fail.body, fail.status);
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
