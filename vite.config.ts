@@ -9,5 +9,15 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
-  }
+  },
+  server: {
+    port: 5173,
+    strictPort: false,
+    // HMR: configuração explícita para evitar erro "WebSocket connection to ws://localhost:8881/ failed"
+    // (porta incorreta pode vir de cache ou extensão; forçar host correto)
+    hmr: {
+      host: 'localhost',
+      protocol: 'ws',
+    },
+  },
 })
