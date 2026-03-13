@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, Link, useNavigate } from 'react-router-dom';
 import { useEffect, useState, useMemo } from 'react';
 import { getLoginPath } from '../lib/basePath';
 import { getCourses, getTurmas, getStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem } from '../lib/supabaseService';
@@ -275,6 +275,16 @@ export default function StudentLayout() {
         </div>
 
         <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+          <Link
+            to="/dashboard"
+            onClick={() => setMenuOpen(false)}
+            className={`flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition-all duration-200 mb-2 ${
+              isDark ? 'bg-white/10 hover:bg-white/20 text-blue-200 hover:text-white border border-white/20' : 'bg-orange-100 hover:bg-orange-200 text-orange-700 border border-orange-200'
+            }`}
+          >
+            <span>🏠</span>
+            <span>Voltar ao início</span>
+          </Link>
           {studentMenu.map(item => (
             <NavLink
               key={item.path}

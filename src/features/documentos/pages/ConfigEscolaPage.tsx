@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: SchoolSettings = {
   login_subtitle: '',
   login_primary_color: '',
   login_button_color: '',
+  portal_aluno_primary_color: '',
   director_signature_url: '',
   coordinator_signature_url: '',
   carteirinha_validity_months: 12,
@@ -204,6 +205,7 @@ export default function ConfigEscolaPage() {
             login_subtitle: settings.login_subtitle || null,
             login_primary_color: (settings.login_primary_color || '').trim() || null,
             login_button_color: (settings.login_button_color || '').trim() || null,
+            portal_aluno_primary_color: (settings.portal_aluno_primary_color || '').trim() || null,
             director_signature_url: settings.director_signature_url || null,
             coordinator_signature_url: settings.coordinator_signature_url || null,
             carteirinha_validity_months: settings.carteirinha_validity_months ?? 12,
@@ -644,6 +646,25 @@ export default function ConfigEscolaPage() {
                     placeholder="#d97706"
                     value={settings.login_button_color || ''}
                     onChange={(e) => setSettings({ ...settings, login_button_color: e.target.value })}
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Cor do Portal do Aluno (início)</label>
+                <p className="text-xs text-gray-500 mb-2">Tela inicial que o aluno vê ao fazer login. Hex, ex.: #1e3a8a (azul)</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={settings.portal_aluno_primary_color && /^#[0-9A-Fa-f]{6}$/.test(settings.portal_aluno_primary_color) ? settings.portal_aluno_primary_color : '#1e3a8a'}
+                    onChange={(e) => setSettings({ ...settings, portal_aluno_primary_color: e.target.value })}
+                    className="w-10 h-10 rounded border border-gray-300 cursor-pointer"
+                  />
+                  <input
+                    type="text"
+                    placeholder="#1e3a8a"
+                    value={settings.portal_aluno_primary_color || ''}
+                    onChange={(e) => setSettings({ ...settings, portal_aluno_primary_color: e.target.value })}
                     className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 bg-white text-gray-900"
                   />
                 </div>

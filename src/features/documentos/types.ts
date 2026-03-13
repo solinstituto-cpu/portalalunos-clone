@@ -59,6 +59,8 @@ export interface SchoolSettings {
   login_primary_color?: string;
   /** Cor do botão Entrar no login (hex, ex.: #d97706). Se vazio, usa gradiente laranja padrão. */
   login_button_color?: string;
+  /** Cor principal do portal do aluno - tela inicial (hex, ex.: #1e3a8a). Se vazio, usa azul padrão. */
+  portal_aluno_primary_color?: string;
   /** Modelos de contrato por modalidade (cláusulas editáveis). No Supabase é JSONB. */
   contract_templates?: Record<string, { modality: string; clauses: Array<{ id: string; title: string; body: string }> }>;
   /** Validade da carteirinha de estudante em meses (a partir da data de emissão). Ex.: 12 = 1 ano. Default 12. */

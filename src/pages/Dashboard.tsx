@@ -12,7 +12,11 @@ import {
   getStudentEnrollments,
   getDisciplinas,
   getAttendanceByStudent,
+  getEnrollmentsFromTable,
+  getFinancePaymentsForStudent,
 } from '../lib/supabaseService';
+import { getRecadosUnreadCount } from '../features/recados/recadosService';
+import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
 
 // Início da semana (segunda-feira 00:00) em ms
 function startOfWeekMs(d: Date): number {
@@ -125,7 +129,25 @@ const alunoCards = [
     color: 'from-amber-500 to-yellow-600',
     bgLight: 'from-amber-50 to-yellow-100',
     icon: '💰',
-    description: 'Parcelas e pagamentos'
+    description: 'Parcelas e pagamentos',
+    badgeKey: 'parcelasAtraso',
+  },
+  {
+    label: 'Recados',
+    path: '/aluno/recados',
+    color: 'from-pink-500 to-rose-600',
+    bgLight: 'from-pink-50 to-rose-100',
+    icon: '📢',
+    description: 'Avisos e comunicados',
+    badgeKey: 'recados',
+  },
+  {
+    label: 'Documentos',
+    path: '/aluno/documentos',
+    color: 'from-sky-500 to-blue-600',
+    bgLight: 'from-sky-50 to-blue-100',
+    icon: '📄',
+    description: 'Boletim, declarações e mais',
   },
 ];
 
@@ -149,12 +171,15 @@ export default function Dashboard({ role }: { role?: string | null }) {
   const [courseName, setCourseName] = useState('');
   const [turmaName, setTurmaName] = useState('');
   const [schoolName, setSchoolName] = useState('');
+  const [portalAlunoColor, setPortalAlunoColor] = useState<string>('#1e3a8a');
   const [, setUserRefresh] = useState(0);
 
   // Quick Stats do dashboard do aluno (aulas esta semana, frequência, materiais novos)
   const [statsAulasSemana, setStatsAulasSemana] = useState<number | null>(null);
   const [statsFrequencia, setStatsFrequencia] = useState<{ presentes: number; total: number } | null>(null);
   const [statsMateriaisNovos, setStatsMateriaisNovos] = useState<{ estaSemana: number; esteMes: number } | null>(null);
+  const [statsParcelasAtraso, setStatsParcelasAtraso] = useState<number>(0);
+  const [statsRecados, setStatsRecados] = useState<number>(0);
 
   // Atualizar quando o usuário atual for atualizado (ex.: foto removida)
   useEffect(() => {
@@ -163,11 +188,13 @@ export default function Dashboard({ role }: { role?: string | null }) {
     return () => window.removeEventListener('currentUserUpdated', handler);
   }, []);
 
-  // Carregar nome da instituição (Configurações da Escola) - import dinâmico para evitar dependência circular / "before initialization"
+  // Carregar nome da instituição e cor do portal (Configurações da Escola)
   useEffect(() => {
     import('../features/documentos/services/documentService').then(({ getSchoolSettings }) => {
       getSchoolSettings().then((settings) => {
         if (settings?.name?.trim()) setSchoolName(settings.name.trim());
+        const hex = settings?.portal_aluno_primary_color?.trim();
+        if (hex && /^#[0-9A-Fa-f]{6}$/.test(hex)) setPortalAlunoColor(hex);
       }).catch(() => {});
     }).catch(() => {});
   }, []);
@@ -286,6 +313,41 @@ export default function Dashboard({ role }: { role?: string | null }) {
     return () => { cancelled = true; };
   }, [isStudent, isPreviewMode]);
 
+  // Carrega parcelas em atraso e recados não lidos (para marcadores nos cards)
+  useEffect(() => {
+    if (!isStudent || isPreviewMode) return;
+    const user = getCurrentUser();
+    const userId = user?.id;
+    if (!userId) return;
+    getRecadosUnreadCount('student', userId).then(setStatsRecados).catch(() => {});
+    if (isVercelPortal()) {
+      getEnrollmentsFromTable(undefined, userId).then(async (enrollments) => {
+        const hoje = new Date().toISOString().slice(0, 10);
+        let count = 0;
+        for (const e of enrollments) {
+          const parcelas = computeParcelasFromEnrollment(e);
+          const payments = await getFinancePaymentsForStudent(e.student_id, e.id);
+          const payMap = new Map(payments.map((p) => [p.parcela_numero, true]));
+          for (const p of parcelas) {
+            if (!payMap.has(p.numero) && p.data_vencimento < hoje) count++;
+          }
+        }
+        setStatsParcelasAtraso(count);
+      }).catch(() => {});
+    }
+  }, [isStudent, isPreviewMode]);
+
+  useEffect(() => {
+    const onRead = () => {
+      const user = getCurrentUser();
+      if (user?.id && isStudent && !isPreviewMode) {
+        getRecadosUnreadCount('student', user.id).then(setStatsRecados).catch(() => {});
+      }
+    };
+    window.addEventListener('recados-read', onRead);
+    return () => window.removeEventListener('recados-read', onRead);
+  }, [isStudent, isPreviewMode]);
+
   // Se for professor, redireciona direto para o painel
   useEffect(() => {
     if (effectiveRole === 'professor') {
@@ -323,10 +385,11 @@ export default function Dashboard({ role }: { role?: string | null }) {
   const userPhoto = (currentUser as { photoUrl?: string; photo_url?: string })?.photoUrl ?? (currentUser as { photo_url?: string })?.photo_url;
   const showUserPhoto = userPhoto && String(userPhoto).trim();
 
-  // Dashboard do Aluno - Design Moderno
+  // Dashboard do Aluno - Design Moderno (cor configurável em Configurações da Escola)
   if (isStudent) {
+    const gradientStyle = { background: `linear-gradient(to bottom right, #0f172a 0%, ${portalAlunoColor} 50%, #312e81 100%)` };
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900">
+      <div className="min-h-screen" style={gradientStyle}>
         {/* Header */}
         <header className="bg-white/10 backdrop-blur-lg border-b border-white/10">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
@@ -374,37 +437,36 @@ export default function Dashboard({ role }: { role?: string | null }) {
 
           {/* Menu Grid - alunoCards têm color (string) e icon (emoji) */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4 md:gap-6">
-            {(visibleCards as typeof alunoCards).map((card, index) => (
-              <button
-                key={card.label}
-                onClick={() => navigate(card.path)}
-                className="group relative overflow-hidden rounded-2xl bg-white/10 backdrop-blur-sm border border-white/20 p-6 hover:bg-white/20 transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl"
-                style={{ animationDelay: `${index * 100}ms` }}
-              >
-                {/* Gradient Background on Hover */}
-                <div className={`absolute inset-0 bg-gradient-to-br ${card.color} opacity-0 group-hover:opacity-20 transition-opacity duration-300`} />
-                
-                {/* Icon */}
-                <div className={`w-14 h-14 rounded-xl bg-gradient-to-br ${card.color} flex items-center justify-center text-2xl mb-4 shadow-lg group-hover:scale-110 transition-transform duration-300`}>
-                  {card.icon}
-                </div>
-                
-                {/* Text */}
-                <h3 className="text-white font-semibold text-lg mb-1 text-left">
-                  {card.label}
-                </h3>
-                <p className="text-blue-200 text-sm text-left">
-                  {card.description}
-                </p>
-
-                {/* Arrow */}
-                <div className="absolute top-6 right-6 text-white/40 group-hover:text-white/80 group-hover:translate-x-1 transition-all duration-300">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                  </svg>
-                </div>
-              </button>
-            ))}
+            {(visibleCards as typeof alunoCards).map((card, index) => {
+              const badgeCount = 'badgeKey' in card
+                ? (card.badgeKey === 'parcelasAtraso' ? statsParcelasAtraso : card.badgeKey === 'recados' ? statsRecados : 0)
+                : 0;
+              return (
+                <button
+                  key={card.label}
+                  onClick={() => navigate(card.path)}
+                  className="group relative overflow-hidden rounded-2xl bg-white/10 backdrop-blur-sm border border-white/20 p-6 hover:bg-white/20 transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl"
+                  style={{ animationDelay: `${index * 100}ms` }}
+                >
+                  {badgeCount > 0 && (
+                    <span className="absolute top-4 right-4 min-w-[24px] h-6 px-2 flex items-center justify-center rounded-full bg-red-500 text-white text-xs font-bold shadow-lg">
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  )}
+                  <div className={`absolute inset-0 bg-gradient-to-br ${card.color} opacity-0 group-hover:opacity-20 transition-opacity duration-300`} />
+                  <div className={`w-14 h-14 rounded-xl bg-gradient-to-br ${card.color} flex items-center justify-center text-2xl mb-4 shadow-lg group-hover:scale-110 transition-transform duration-300`}>
+                    {card.icon}
+                  </div>
+                  <h3 className="text-white font-semibold text-lg mb-1 text-left">{card.label}</h3>
+                  <p className="text-blue-200 text-sm text-left">{card.description}</p>
+                  <div className="absolute top-6 right-6 text-white/40 group-hover:text-white/80 group-hover:translate-x-1 transition-all duration-300">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                  </div>
+                </button>
+              );
+            })}
           </div>
 
           {/* Quick Stats */}
