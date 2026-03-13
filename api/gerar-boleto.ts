@@ -203,17 +203,31 @@ export async function POST(req: Request): Promise<Response> {
     );
   }
 
-  let expirationDate: string | undefined;
+  const now = new Date();
+  const minExpDate = new Date(now);
+  minExpDate.setDate(minExpDate.getDate() + 1);
+  const maxExpDate = new Date(now);
+  maxExpDate.setDate(maxExpDate.getDate() + 28);
+
+  let expDate: Date;
   if (dataVencimento) {
-    expirationDate = `${dataVencimento}T23:59:59.000-03:00`;
+    const requested = new Date(dataVencimento + 'T23:59:59');
+    if (requested < minExpDate) {
+      expDate = minExpDate;
+    } else if (requested > maxExpDate) {
+      expDate = maxExpDate;
+    } else {
+      expDate = requested;
+    }
   } else {
-    const d = new Date();
-    d.setDate(d.getDate() + 3);
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    expirationDate = `${yyyy}-${mm}-${dd}T23:59:59.000-03:00`;
+    expDate = new Date(now);
+    expDate.setDate(expDate.getDate() + 3);
   }
+
+  const yyyy = expDate.getFullYear();
+  const mmStr = String(expDate.getMonth() + 1).padStart(2, '0');
+  const dd = String(expDate.getDate()).padStart(2, '0');
+  const expirationDate = `${yyyy}-${mmStr}-${dd}T23:59:59.000-03:00`;
 
   const mpBody: Record<string, unknown> = {
     transaction_amount: amount,

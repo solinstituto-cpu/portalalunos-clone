@@ -120,6 +120,16 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
 
+  let userCpf = '';
+  if (studentUserId) {
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('cpf')
+      .eq('id', studentUserId)
+      .maybeSingle();
+    userCpf = (userRow as any)?.cpf || '';
+  }
+
   // Verificar se já existe cobrança PENDENTE para esta parcela
   const { data: existingList, error: existingError } = await supabase
     .from('pix_charges')
@@ -163,14 +173,25 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
+  const nameParts = (studentName || 'Cliente').trim().split(/\s+/);
+  const firstName = nameParts[0] || 'Cliente';
+  const lastName = nameParts.slice(1).join(' ') || ' ';
+  const cpfClean = userCpf.replace(/\D/g, '');
+
+  const payerObj: Record<string, unknown> = {
+    email: studentEmail,
+    first_name: firstName,
+    last_name: lastName,
+  };
+  if (cpfClean.length >= 11) {
+    payerObj.identification = { type: 'CPF', number: cpfClean.slice(0, 11) };
+  }
+
   const mpBody = {
     transaction_amount: amount,
     description,
     payment_method_id: 'pix',
-    payer: {
-      email: studentEmail,
-      first_name: (studentName || 'Cliente').split(' ')[0] || 'Cliente',
-    },
+    payer: payerObj,
   };
 
   const idempotencyKey = crypto.randomUUID();
