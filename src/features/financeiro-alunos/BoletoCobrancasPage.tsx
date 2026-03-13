@@ -6,7 +6,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { isVercelPortal } from '../../lib/vercelFinance';
 import { supabase } from '../../lib/supabase';
 import { getAuthToken } from '../../lib/authToken';
+import { getCurrentUser } from '../../lib/storage';
 import { cancelarCobrancaViaApi } from './financeService';
+import { gerarCobrancaBoleto } from './boletoService';
 import { useTheme } from '../../hooks/useTheme';
 
 type BoletoStatus = 'pending' | 'paid' | 'expired' | 'cancelled';
@@ -28,6 +30,7 @@ interface BoletoChargeRow {
 
 interface BoletoChargeWithMeta extends BoletoChargeRow {
   student_name?: string;
+  student_email?: string;
 }
 
 function formatCurrency(value: number): string {
@@ -56,6 +59,14 @@ export default function BoletoCobrancasPage() {
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [gerandoSegundaViaId, setGerandoSegundaViaId] = useState<string | null>(null);
+  const [segundaViaModal, setSegundaViaModal] = useState<{
+    digitableLine: string;
+    pdfUrl: string | null;
+    valor: number;
+    parcelaNumero: number;
+    studentName: string;
+  } | null>(null);
 
   const isVercel = isVercelPortal();
   const { isDark } = useTheme();
@@ -88,16 +99,19 @@ export default function BoletoCobrancasPage() {
         return;
       }
       const studentIds = Array.from(new Set(baseCharges.map((c) => c.student_id).filter(Boolean))) as string[];
-      let studentMap = new Map<string, string>();
+      const studentMetaMap = new Map<string, { name: string; email: string }>();
       if (studentIds.length > 0) {
-        const { data: studentsData } = await supabase.from('students').select('id, name').in('id', studentIds);
+        const { data: studentsData } = await supabase.from('students').select('id, name, email').in('id', studentIds);
         if (studentsData) {
-          studentMap = new Map(
-            (studentsData as { id: string; name?: string }[]).map((s) => [s.id, s.name || 'Aluno'])
-          );
+          for (const s of studentsData as { id: string; name?: string; email?: string }[]) {
+            studentMetaMap.set(s.id, { name: s.name || 'Aluno', email: s.email || '' });
+          }
         }
       }
-      setCharges(baseCharges.map((c) => ({ ...c, student_name: studentMap.get(c.student_id) ?? 'Aluno' })));
+      setCharges(baseCharges.map((c) => {
+        const meta = studentMetaMap.get(c.student_id);
+        return { ...c, student_name: meta?.name ?? 'Aluno', student_email: meta?.email ?? '' };
+      }));
     } catch (e) {
       console.error(e);
       setError('Erro inesperado ao carregar boletos.');
@@ -136,6 +150,48 @@ export default function BoletoCobrancasPage() {
       else await loadCharges();
     } finally {
       setCancellingId(null);
+    }
+  }
+
+  async function handleGerarSegundaVia(c: BoletoChargeWithMeta) {
+    if (!getAuthToken()) {
+      alert('Faça login novamente para realizar esta ação.');
+      return;
+    }
+    const email = c.student_email?.trim();
+    if (!email) {
+      alert('Aluno sem e-mail cadastrado. Cadastre o e-mail do aluno antes de gerar a 2ª via.');
+      return;
+    }
+    const uid = getCurrentUser()?.id ?? '';
+    if (!uid) {
+      alert('Sessão inválida. Faça login novamente.');
+      return;
+    }
+    setGerandoSegundaViaId(c.id);
+    try {
+      const result = await gerarCobrancaBoleto({
+        userId: uid,
+        enrollmentId: c.enrollment_id || undefined,
+        studentId: c.student_id,
+        parcelaNumero: c.parcela_numero,
+        valor: c.valor,
+        studentName: c.student_name ?? 'Aluno',
+        studentEmail: email,
+        dataVencimento: c.data_vencimento || undefined,
+      });
+      setSegundaViaModal({
+        digitableLine: result.digitableLine,
+        pdfUrl: result.pdfUrl,
+        valor: c.valor,
+        parcelaNumero: c.parcela_numero,
+        studentName: c.student_name ?? 'Aluno',
+      });
+      await loadCharges();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Erro ao gerar 2ª via do boleto');
+    } finally {
+      setGerandoSegundaViaId(null);
     }
   }
 
@@ -238,17 +294,29 @@ export default function BoletoCobrancasPage() {
                     <td className="px-3 py-2">{formatDateTime(c.created_at)}</td>
                     <td className="px-3 py-2 text-right">
                       {c.status === 'pending' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleCancel(c.id)}
+                            disabled={cancellingId === c.id}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border disabled:opacity-60 ${isDark ? 'border-red-700 text-red-400 hover:bg-red-900/40' : 'border-red-300 text-red-700 hover:bg-red-50'}`}
+                          >
+                            {cancellingId === c.id ? 'Cancelando…' : 'Cancelar'}
+                          </button>
+                          {c.pdf_url && (
+                            <a href={c.pdf_url} target="_blank" rel="noopener noreferrer" className={`ml-2 text-xs hover:underline ${isDark ? 'text-blue-400' : 'text-blue-600'}`}>PDF</a>
+                          )}
+                        </>
+                      )}
+                      {c.status === 'expired' && (
                         <button
                           type="button"
-                          onClick={() => handleCancel(c.id)}
-                          disabled={cancellingId === c.id}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border disabled:opacity-60 ${isDark ? 'border-red-700 text-red-400 hover:bg-red-900/40' : 'border-red-300 text-red-700 hover:bg-red-50'}`}
+                          onClick={() => handleGerarSegundaVia(c)}
+                          disabled={gerandoSegundaViaId === c.id}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-60 ${isDark ? 'bg-amber-700 text-amber-100 hover:bg-amber-600' : 'bg-amber-600 text-white hover:bg-amber-700'}`}
                         >
-                          {cancellingId === c.id ? 'Cancelando…' : 'Cancelar'}
+                          {gerandoSegundaViaId === c.id ? 'Gerando…' : '2ª via'}
                         </button>
-                      )}
-                      {c.pdf_url && c.status === 'pending' && (
-                        <a href={c.pdf_url} target="_blank" rel="noopener noreferrer" className={`ml-2 text-xs hover:underline ${isDark ? 'text-blue-400' : 'text-blue-600'}`}>PDF</a>
                       )}
                     </td>
                   </tr>
@@ -258,6 +326,50 @@ export default function BoletoCobrancasPage() {
           </div>
         )}
       </div>
+
+      {/* Modal 2ª via */}
+      {segundaViaModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setSegundaViaModal(null)}>
+          <div
+            className={`max-w-md w-full rounded-xl shadow-xl p-6 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className={`text-lg font-bold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>2ª via gerada</h3>
+            <p className={`text-sm mb-4 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
+              Parcela #{segundaViaModal.parcelaNumero} · {segundaViaModal.studentName} · {formatCurrency(segundaViaModal.valor)}
+            </p>
+            <div className="space-y-2 mb-4">
+              <button
+                type="button"
+                onClick={() => {
+                  if (segundaViaModal.digitableLine) navigator.clipboard.writeText(segundaViaModal.digitableLine);
+                }}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-mono truncate ${isDark ? 'bg-gray-700 text-gray-200' : 'bg-gray-100 text-gray-800'}`}
+                title="Clique para copiar"
+              >
+                {segundaViaModal.digitableLine || '—'}
+              </button>
+              {segundaViaModal.pdfUrl && (
+                <a
+                  href={segundaViaModal.pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`block w-full text-center py-2 rounded-lg font-medium ${isDark ? 'bg-amber-600 text-white hover:bg-amber-500' : 'bg-amber-500 text-white hover:bg-amber-600'}`}
+                >
+                  Abrir PDF do boleto
+                </a>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSegundaViaModal(null)}
+              className={`w-full py-2 rounded-lg font-medium ${isDark ? 'bg-gray-600 text-gray-100 hover:bg-gray-500' : 'bg-gray-200 text-gray-800 hover:bg-gray-300'}`}
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

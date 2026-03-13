@@ -406,8 +406,9 @@ export default function MinhasParcelasPage() {
                           type="button"
                           onClick={() => handleGerarBoleto(p)}
                           className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-semibold text-sm transition-colors"
+                          title={p.status === 'em_atraso' ? 'Gera novo boleto se o anterior expirou (2ª via)' : undefined}
                         >
-                          Gerar boleto
+                          {p.status === 'em_atraso' ? 'Gerar boleto / 2ª via' : 'Gerar boleto'}
                         </button>
                       </div>
                     )}
