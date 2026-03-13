@@ -9,11 +9,15 @@ import {
   getDisciplinas,
   getEnrollmentStatuses,
   getMaterials,
+  getAllEnrollments,
+  getFinancePaymentsForStudent,
   type StudentItem,
   type CourseItem,
   type DisciplinaItem,
   type EnrollmentStatus,
+  type StudentEnrollment,
 } from './supabaseService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 
 const PAGE_SIZE = 1000;
 
@@ -37,6 +41,10 @@ export interface IndicadoresData {
   // Turmas
   turmasComPoucosAlunos: { turmaId: string; turmaName: string; total: number }[];
   turmasLotadas: { turmaId: string; turmaName: string; total: number; max: number }[];
+  // Financeiro
+  inadimplentesCount: number;
+  inadimplenciaValor: number;
+  parcelasVencendo7Dias: number;
 }
 
 /** Busca todos os registros de uma tabela com paginação. */
@@ -212,6 +220,45 @@ export async function getIndicadores(): Promise<IndicadoresData> {
     .filter(({ total, max }) => max != null && Number(max) > 0 && total >= Number(max))
     .map(({ turmaId, total, max }) => ({ turmaId, turmaName: turmaNameById.get(turmaId) ?? '—', total, max: Number(max) }));
 
+  // Indicadores financeiros: inadimplência e parcelas vencendo
+  let inadimplentesCount = 0;
+  let inadimplenciaValor = 0;
+  let parcelasVencendo7Dias = 0;
+  try {
+    const enrollmentsAll = await getAllEnrollments();
+    const overridesAll = await getParcelaOverridesBatch(enrollmentsAll.map((e) => e.id));
+    const hoje = new Date().toISOString().slice(0, 10);
+    const daqui7 = new Date();
+    daqui7.setDate(daqui7.getDate() + 7);
+    const hoje7 = daqui7.toISOString().slice(0, 10);
+    const inadSet = new Set<string>();
+
+    for (const enrollment of enrollmentsAll) {
+      let parcelas = computeParcelasFromEnrollment(enrollment);
+      const overrides = overridesAll.get(enrollment.id);
+      if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+      const payments = await getFinancePaymentsForStudent(enrollment.student_id);
+      const paySet = new Set(
+        payments
+          .filter((p) => !p.enrollment_id || p.enrollment_id === enrollment.id)
+          .map((p) => p.parcela_numero)
+      );
+
+      for (const p of parcelas) {
+        if (paySet.has(p.numero)) continue;
+        if (p.data_vencimento < hoje) {
+          inadimplenciaValor += p.valor_parcela;
+          inadSet.add(`${enrollment.student_id}-${enrollment.id}`);
+        } else if (p.data_vencimento >= hoje && p.data_vencimento <= hoje7) {
+          parcelasVencendo7Dias++;
+        }
+      }
+    }
+    inadimplentesCount = inadSet.size;
+  } catch (e) {
+    console.warn('Erro ao carregar indicadores financeiros:', e);
+  }
+
   return {
     alunosAtivos: activeStudents.length,
     faturamentoTotal,
@@ -230,5 +277,8 @@ export async function getIndicadores(): Promise<IndicadoresData> {
     turmasMaisCheias,
     turmasComPoucosAlunos,
     turmasLotadas,
+    inadimplentesCount,
+    inadimplenciaValor,
+    parcelasVencendo7Dias,
   };
 }

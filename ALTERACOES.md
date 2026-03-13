@@ -4,6 +4,22 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 
 ---
 
+## 2026-02-11
+
+### Verificação de status e configurações
+- **Segurança do módulo financeiro (item 2):** Já implementada. APIs protegidas (dar-baixa, cancelar-cobranca, gerar-pix, gerar-boleto), login com JWT, RLS nas tabelas financeiras e senha em hash PBKDF2 conforme documentado nas seções "Segurança do módulo financeiro e login com JWT" e "Últimos ajustes de segurança" abaixo.
+- **Configurações já feitas pelo usuário:** E-mail (Resend) e PIX (Mercado Pago) configurados e em uso.
+
+### Portal do Aluno – Cor configurável sem flash
+- **Cor do portal:** Cor configurável em Configurações da Escola (`portal_aluno_primary_color`). Cache em `localStorage` para carregar a cor desde o primeiro frame ao recarregar; tela de loading neutra quando não há cache (primeira visita).
+
+### Dashboard de Indicadores – Página inicial da Gestão
+- **INÍCIO da Gestão:** Ao acessar Gestão Escolar (`/gestao`), a página inicial passou a exibir o **Dashboard de Indicadores** (antes em Gestão → Indicadores).
+- **Novos indicadores financeiros:** Cards de **Inadimplentes** (quantidade e valor em atraso) e **Parcelas vencendo em 7 dias**; ambos com link para Relatório de Inadimplência.
+- **Layout:** Grid de 6 cards principais (alunos ativos, faturamento, taxa de conclusão, turmas/materiais, inadimplentes, parcelas vencendo).
+
+---
+
 ## 2025-02-11 (e sessões anteriores)
 
 ### Financeiro – Lembretes por e-mail (integrado aos Notificadores)

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { getIndicadores, type IndicadoresData } from '../lib/indicadoresService';
 
 function formatCurrency(value: number): string {
@@ -99,7 +100,7 @@ export default function Indicadores() {
       </div>
 
       {/* Cards principais (topo) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6 hover:shadow-xl transition-shadow">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-medium text-orange-700">Alunos ativos</span>
@@ -146,6 +147,32 @@ export default function Indicadores() {
             {data.materiaisPublicados} materiais publicados
           </div>
         </div>
+
+        <Link to="/financeiro/inadimplencia" className="bg-white rounded-xl border border-red-100 shadow-lg p-6 hover:shadow-xl transition-shadow hover:border-red-200 block">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-red-700">Inadimplentes</span>
+            <span className="text-2xl">⚠️</span>
+          </div>
+          <div className="text-3xl font-extrabold text-red-700">
+            {data.inadimplentesCount}
+          </div>
+          <div className="text-xs text-red-600 mt-1">
+            {formatCurrency(data.inadimplenciaValor)} em atraso
+          </div>
+        </Link>
+
+        <Link to="/financeiro/inadimplencia" className="bg-white rounded-xl border border-amber-100 shadow-lg p-6 hover:shadow-xl transition-shadow hover:border-amber-200 block">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-amber-700">Vencendo em 7 dias</span>
+            <span className="text-2xl">📅</span>
+          </div>
+          <div className="text-3xl font-extrabold text-amber-700">
+            {data.parcelasVencendo7Dias}
+          </div>
+          <div className="text-xs text-amber-600 mt-1">
+            parcelas
+          </div>
+        </Link>
       </div>
 
       {/* Matrículas e Turmas */}
