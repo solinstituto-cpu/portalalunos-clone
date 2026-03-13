@@ -121,6 +121,9 @@ export default function Usuarios() {
     cpf: string;
     rg: string;
     address: string;
+    streetNumber: string;
+    complement: string;
+    neighborhood: string;
     city: string;
     state: string;
     zipCode: string;
@@ -154,6 +157,9 @@ export default function Usuarios() {
     cpf: '',
     rg: '',
     address: '',
+    streetNumber: '',
+    complement: '',
+    neighborhood: '',
     city: '',
     state: '',
     zipCode: '',
@@ -227,6 +233,9 @@ export default function Usuarios() {
           cpf: user.cpf || '',
           rg: user.rg || '',
           address: user.address || '',
+          streetNumber: (user as any).street_number || (user as any).streetNumber || '',
+          complement: (user as any).complement || '',
+          neighborhood: (user as any).neighborhood || '',
           city: user.city || '',
           state: user.state || '',
           zipCode: user.zipCode || '',
@@ -317,6 +326,9 @@ export default function Usuarios() {
         cpf: u.cpf || '',
         rg: u.rg || '',
         address: u.address || '',
+        streetNumber: (u as any).street_number || '',
+        complement: (u as any).complement || '',
+        neighborhood: (u as any).neighborhood || '',
         city: u.city || '',
         state: u.state || '',
         zipCode: u.zip_code || '',
@@ -417,6 +429,9 @@ export default function Usuarios() {
           cpf: formData.cpf.trim() || null,
           rg: formData.rg.trim() || null,
           address: formData.address.trim() || null,
+          street_number: formData.streetNumber.trim() || null,
+          complement: formData.complement.trim() || null,
+          neighborhood: formData.neighborhood.trim() || null,
           city: formData.city.trim() || null,
           state: formData.state.trim() || null,
           zip_code: formData.zipCode.trim() || null,
@@ -562,6 +577,9 @@ export default function Usuarios() {
           cpf: formData.cpf.trim() || null,
           rg: formData.rg.trim() || null,
           address: formData.address.trim() || null,
+          street_number: formData.streetNumber.trim() || null,
+          complement: formData.complement.trim() || null,
+          neighborhood: formData.neighborhood.trim() || null,
           city: formData.city.trim() || null,
           state: formData.state.trim() || null,
           zip_code: formData.zipCode.trim() || null,
@@ -700,6 +718,9 @@ export default function Usuarios() {
       cpf: '',
       rg: '',
       address: '',
+      streetNumber: '',
+      complement: '',
+      neighborhood: '',
       city: '',
       state: '',
       zipCode: '',
@@ -738,6 +759,9 @@ export default function Usuarios() {
       cpf: user.cpf || '',
       rg: user.rg || '',
       address: user.address || '',
+      streetNumber: (user as any).street_number || (user as any).streetNumber || '',
+      complement: (user as any).complement || '',
+      neighborhood: (user as any).neighborhood || '',
       city: user.city || '',
       state: user.state || '',
       zipCode: user.zipCode || '',
@@ -1140,60 +1164,85 @@ export default function Usuarios() {
 
                 {/* CAMPOS DE ENDEREÇO - CEP primeiro para busca automática */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    CEP
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={formData.zipCode}
-                      onChange={async (e) => {
-                        // Máscara de CEP: 00000-000
-                        let value = e.target.value.replace(/\D/g, '');
-                        if (value.length > 8) value = value.slice(0, 8);
-                        if (value.length > 5) {
-                          value = value.replace(/(\d{5})(\d{1,3})/, '$1-$2');
-                        }
-                        setFormData(prev => ({ ...prev, zipCode: value }));
-                        
-                        // Buscar endereço automaticamente quando CEP completo
-                        const cepClean = value.replace(/\D/g, '');
-                        if (cepClean.length === 8) {
-                          try {
-                            const response = await fetch(`https://viacep.com.br/ws/${cepClean}/json/`);
-                            const data = await response.json();
-                            if (!data.erro) {
-                              setFormData(prev => ({
-                                ...prev,
-                                zipCode: value,
-                                address: data.logradouro ? `${data.logradouro}${data.bairro ? ', ' + data.bairro : ''}` : prev.address,
-                                city: data.localidade || prev.city,
-                                state: data.uf || prev.state
-                              }));
-                            }
-                          } catch (err) {
-                            console.log('Erro ao buscar CEP:', err);
+                  <label className="block text-sm font-medium text-gray-700 mb-1">CEP</label>
+                  <input
+                    type="text"
+                    value={formData.zipCode}
+                    onChange={async (e) => {
+                      let value = e.target.value.replace(/\D/g, '');
+                      if (value.length > 8) value = value.slice(0, 8);
+                      if (value.length > 5) value = value.replace(/(\d{5})(\d{1,3})/, '$1-$2');
+                      setFormData(prev => ({ ...prev, zipCode: value }));
+                      const cepClean = value.replace(/\D/g, '');
+                      if (cepClean.length === 8) {
+                        try {
+                          const response = await fetch(`https://viacep.com.br/ws/${cepClean}/json/`);
+                          const data = await response.json();
+                          if (!data.erro) {
+                            setFormData(prev => ({
+                              ...prev,
+                              zipCode: value,
+                              address: data.logradouro || prev.address,
+                              neighborhood: data.bairro || prev.neighborhood,
+                              city: data.localidade || prev.city,
+                              state: data.uf || prev.state,
+                              complement: data.complemento || prev.complement,
+                            }));
                           }
+                        } catch (err) {
+                          console.log('Erro ao buscar CEP:', err);
                         }
-                      }}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
-                      placeholder="00000-000"
-                      maxLength={9}
-                    />
-                  </div>
-                  <p className="text-xs text-gray-500 mt-0.5">Digite o CEP para preencher o endereço automaticamente</p>
+                      }
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="00000-000"
+                    maxLength={9}
+                  />
+                  <p className="text-xs text-gray-500 mt-0.5">Digite o CEP para preencher automaticamente</p>
                 </div>
 
-                <div className="md:col-span-1">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Endereço
-                  </label>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Rua / Logradouro</label>
                   <input
                     type="text"
                     value={formData.address}
                     onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
-                    placeholder="Rua, número, complemento, bairro"
+                    placeholder="Rua, Avenida, etc."
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Número</label>
+                    <input
+                      type="text"
+                      value={formData.streetNumber}
+                      onChange={(e) => setFormData({ ...formData, streetNumber: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                      placeholder="123"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Complemento</label>
+                    <input
+                      type="text"
+                      value={formData.complement}
+                      onChange={(e) => setFormData({ ...formData, complement: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                      placeholder="Apto, Bloco, Sala..."
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Bairro</label>
+                  <input
+                    type="text"
+                    value={formData.neighborhood}
+                    onChange={(e) => setFormData({ ...formData, neighborhood: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
+                    placeholder="Bairro"
                   />
                 </div>
 

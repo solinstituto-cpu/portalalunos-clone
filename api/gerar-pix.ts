@@ -173,11 +173,13 @@ export async function POST(req: Request): Promise<Response> {
     },
   };
 
+  const idempotencyKey = crypto.randomUUID();
   const mpRes = await fetch(MP_API, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${mpToken}`,
       'Content-Type': 'application/json',
+      'X-Idempotency-Key': idempotencyKey,
     },
     body: JSON.stringify(mpBody),
   });

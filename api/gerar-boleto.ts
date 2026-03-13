@@ -130,33 +130,14 @@ export async function POST(req: Request): Promise<Response> {
   const firstName = nameParts[0] || 'Cliente';
   const lastName = nameParts.slice(1).join(' ') || ' ';
 
-  const cpf = onlyDigits(studentCpf || '');
-  const payer: Record<string, unknown> = {
-    email: studentEmail,
-    first_name: firstName,
-    last_name: lastName,
-    identification: cpf.length >= 11 ? { type: 'CPF', number: cpf.slice(0, 11) } : undefined,
-  };
-
-  const zip = onlyDigits(zipCode || '');
-  if (zip.length >= 8 || streetName || city || state) {
-    payer.address = {
-      zip_code: zip.slice(0, 8) || '00000000',
-      street_name: streetName || 'Não informado',
-      street_number: String(streetNumber || 'S/N').slice(0, 20),
-      neighborhood: neighborhood || 'Não informado',
-      city: city || 'Não informado',
-      federal_unit: (state || 'SP').slice(0, 2),
-    };
-  }
-
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   const { data: studentRow, error: studentError } = await supabase
     .from('students')
-    .select('id, user_id')
+    .select('id, user_id, cpf, zip_code, street, street_number, neighborhood, city, state')
     .eq('id', studentId)
     .maybeSingle();
+
   if (studentError || !studentRow) {
     return new Response(JSON.stringify({ error: 'Aluno não encontrado' }), {
       status: 404,
@@ -170,6 +151,26 @@ export async function POST(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json' },
     });
   }
+
+  const cpf = onlyDigits(studentCpf || (studentRow as any)?.cpf || '');
+  const payer: Record<string, unknown> = {
+    email: studentEmail,
+    first_name: firstName,
+    last_name: lastName,
+  };
+  if (cpf.length >= 11) {
+    payer.identification = { type: 'CPF', number: cpf.slice(0, 11) };
+  }
+
+  const zip = onlyDigits(zipCode || (studentRow as any)?.zip_code || '');
+  payer.address = {
+    zip_code: zip.slice(0, 8) || '00000000',
+    street_name: streetName || (studentRow as any)?.street || 'Não informado',
+    street_number: String(streetNumber || (studentRow as any)?.street_number || 'S/N').slice(0, 20),
+    neighborhood: neighborhood || (studentRow as any)?.neighborhood || 'Não informado',
+    city: city || (studentRow as any)?.city || 'Não informado',
+    federal_unit: ((state || (studentRow as any)?.state || 'SP') as string).slice(0, 2),
+  };
 
   const { data: existingList } = await supabase
     .from('boleto_charges')
@@ -193,19 +194,31 @@ export async function POST(req: Request): Promise<Response> {
     );
   }
 
-  const mpBody = {
+  let expirationDate: string | undefined;
+  if (dataVencimento) {
+    const d = new Date(dataVencimento + 'T23:59:59-03:00');
+    expirationDate = d.toISOString().replace('Z', '.000-03:00');
+  } else {
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    expirationDate = d.toISOString().replace('Z', '.000-03:00');
+  }
+
+  const mpBody: Record<string, unknown> = {
     transaction_amount: amount,
     description,
     payment_method_id: 'bolbradesco',
     payer,
-    date_of_expiration: dataVencimento ? new Date(dataVencimento + 'T23:59:59').toISOString().slice(0, 19) + '.000-03:00' : undefined,
   };
+  if (expirationDate) mpBody.date_of_expiration = expirationDate;
 
+  const idempotencyKey = crypto.randomUUID();
   const mpRes = await fetch(MP_API, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${mpToken}`,
       'Content-Type': 'application/json',
+      'X-Idempotency-Key': idempotencyKey,
     },
     body: JSON.stringify(mpBody),
   });
