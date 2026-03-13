@@ -171,7 +171,14 @@ export default function Dashboard({ role }: { role?: string | null }) {
   const [courseName, setCourseName] = useState('');
   const [turmaName, setTurmaName] = useState('');
   const [schoolName, setSchoolName] = useState('');
-  const [portalAlunoColor, setPortalAlunoColor] = useState<string>('#1e3a8a');
+  const [portalAlunoColor, setPortalAlunoColor] = useState<string | null>(() => {
+    try {
+      const c = localStorage.getItem('school_portal_aluno_primary_color');
+      return c && /^#[0-9A-Fa-f]{6}$/.test(c) ? c : null;
+    } catch {
+      return null;
+    }
+  });
   const [, setUserRefresh] = useState(0);
 
   // Quick Stats do dashboard do aluno (aulas esta semana, frequência, materiais novos)
@@ -188,15 +195,26 @@ export default function Dashboard({ role }: { role?: string | null }) {
     return () => window.removeEventListener('currentUserUpdated', handler);
   }, []);
 
-  // Carregar nome da instituição e cor do portal (Configurações da Escola)
+  // Carregar nome da instituição e cor do portal (Configurações da Escola) - carrega antes de exibir para evitar flash
   useEffect(() => {
     import('../features/documentos/services/documentService').then(({ getSchoolSettings }) => {
       getSchoolSettings().then((settings) => {
         if (settings?.name?.trim()) setSchoolName(settings.name.trim());
         const hex = settings?.portal_aluno_primary_color?.trim();
-        if (hex && /^#[0-9A-Fa-f]{6}$/.test(hex)) setPortalAlunoColor(hex);
-      }).catch(() => {});
-    }).catch(() => {});
+        const color = (hex && /^#[0-9A-Fa-f]{6}$/.test(hex)) ? hex : '#1e3a8a';
+        try {
+          if (hex && /^#[0-9A-Fa-f]{6}$/.test(hex)) {
+            localStorage.setItem('school_portal_aluno_primary_color', hex);
+          } else {
+            localStorage.removeItem('school_portal_aluno_primary_color');
+          }
+        } catch { /* ignore */ }
+        setPortalAlunoColor(color);
+      }).catch(() => {
+        const fallback = '#1e3a8a';
+        setPortalAlunoColor(fallback);
+      });
+    }).catch(() => setPortalAlunoColor('#1e3a8a'));
   }, []);
 
   // Normaliza o role e aplica modo preview (evita crash se role for undefined)
@@ -387,6 +405,17 @@ export default function Dashboard({ role }: { role?: string | null }) {
 
   // Dashboard do Aluno - Design Moderno (cor configurável em Configurações da Escola)
   if (isStudent) {
+    // Aguarda a cor do banco para evitar flash azul; mostra loading neutro até carregar
+    if (portalAlunoColor === null) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-900">
+          <div className="flex flex-col items-center gap-4">
+            <div className="w-10 h-10 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            <span className="text-white/70 text-sm">Carregando...</span>
+          </div>
+        </div>
+      );
+    }
     const gradientStyle = { background: `linear-gradient(to bottom right, #0f172a 0%, ${portalAlunoColor} 50%, #312e81 100%)` };
     return (
       <div className="min-h-screen" style={gradientStyle}>

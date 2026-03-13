@@ -138,6 +138,12 @@ export default function ConfigEscolaPage() {
         if (merged.period_label == null) merged.period_label = 'Semestre';
         if (merged.period_count == null) merged.period_count = 2;
         setSettings(merged);
+        try {
+          const hex = merged.portal_aluno_primary_color?.trim();
+          if (hex && /^#[0-9A-Fa-f]{6}$/.test(hex)) {
+            localStorage.setItem('school_portal_aluno_primary_color', hex);
+          }
+        } catch { /* ignore */ }
       } else {
         setSettings({ ...DEFAULT_SETTINGS });
       }
@@ -246,6 +252,11 @@ export default function ConfigEscolaPage() {
           localStorage.setItem('school_login_button_color', settings.login_button_color.trim());
         } else {
           localStorage.removeItem('school_login_button_color');
+        }
+        if (settings.portal_aluno_primary_color && /^#[0-9A-Fa-f]{6}$/i.test(settings.portal_aluno_primary_color.trim())) {
+          localStorage.setItem('school_portal_aluno_primary_color', settings.portal_aluno_primary_color.trim());
+        } else {
+          localStorage.removeItem('school_portal_aluno_primary_color');
         }
       } catch (_) { /* ignore */ }
       setTimeout(() => setSaved(false), 3000);
