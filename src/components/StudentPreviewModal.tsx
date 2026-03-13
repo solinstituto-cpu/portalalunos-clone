@@ -232,7 +232,7 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
   const renderStepContent = () => {
     if (loading && step === 'course' && courses.length === 0) {
       return (
-        <div className="py-8 text-center text-gray-500">
+        <div className="py-8 text-center text-gray-500 dark:text-gray-400">
           Carregando cursos...
         </div>
       );
@@ -241,11 +241,11 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
     if (error) {
       return (
         <div className="py-4">
-          <p className="text-red-600 mb-4">{error}</p>
+          <p className="text-red-600 dark:text-red-400 mb-4">{error}</p>
           <button
             type="button"
             onClick={handleClose}
-            className="px-4 py-2 bg-gray-100 rounded-lg hover:bg-gray-200"
+            className="px-4 py-2 bg-gray-100 dark:bg-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600"
           >
             Fechar
           </button>
@@ -257,23 +257,23 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
       return (
         <>
           <div className="mb-6">
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">Visualizar como Aluno</h2>
-            <p className="text-gray-600">Primeiro, selecione o curso para filtrar os alunos</p>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Visualizar como Aluno</h2>
+            <p className="text-gray-600 dark:text-gray-300">Primeiro, selecione o curso para filtrar os alunos</p>
           </div>
           <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Buscar curso</label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Buscar curso</label>
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Digite o nome do curso..."
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
               autoFocus
             />
           </div>
-          <div className="max-h-64 overflow-y-auto border border-gray-200 rounded-lg">
+          <div className="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700/50">
             {filteredItems.length === 0 ? (
-              <div className="p-4 text-center text-gray-500">
+              <div className="p-4 text-center text-gray-500 dark:text-gray-400">
                 {searchTerm ? 'Nenhum curso encontrado' : 'Nenhum curso ativo disponível'}
               </div>
             ) : (
@@ -282,11 +282,11 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                   key={course.id}
                   type="button"
                   onClick={() => handleCourseSelect(course)}
-                  className="w-full text-left p-4 border-b border-gray-100 hover:bg-orange-50 transition-colors duration-200"
+                  className="w-full text-left p-4 border-b border-gray-100 dark:border-gray-600 hover:bg-orange-50 dark:hover:bg-gray-600 transition-colors duration-200"
                 >
-                  <div className="font-medium text-gray-900">{course.name}</div>
+                  <div className="font-medium text-gray-900 dark:text-white">{course.name}</div>
                   {course.description && (
-                    <div className="text-sm text-gray-500 mt-1">{course.description}</div>
+                    <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{course.description}</div>
                   )}
                 </button>
               ))
@@ -303,32 +303,32 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
             <button
               type="button"
               onClick={() => setStep('course')}
-              className="text-orange-600 hover:text-orange-700 text-sm font-medium mb-2 flex items-center"
+              className="text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 text-sm font-medium mb-2 flex items-center"
             >
               ← Voltar para seleção de curso
             </button>
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">Selecionar Turma</h2>
-            <p className="text-gray-600">
-              Curso: <span className="font-medium text-orange-600">{selectedCourse?.name}</span>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Selecionar Turma</h2>
+            <p className="text-gray-600 dark:text-gray-300">
+              Curso: <span className="font-medium text-orange-600 dark:text-orange-400">{selectedCourse?.name}</span>
             </p>
-            <p className="text-gray-500 text-sm mt-1">Agora escolha uma turma para filtrar os alunos</p>
+            <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Agora escolha uma turma para filtrar os alunos</p>
           </div>
           <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Buscar turma</label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Buscar turma</label>
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Digite o nome da turma..."
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
               autoFocus
             />
           </div>
-          <div className="max-h-64 overflow-y-auto border border-gray-200 rounded-lg">
+          <div className="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700/50">
             {loading && turmas.length === 0 ? (
-              <div className="p-4 text-center text-gray-500">Carregando turmas...</div>
+              <div className="p-4 text-center text-gray-500 dark:text-gray-400">Carregando turmas...</div>
             ) : filteredItems.length === 0 ? (
-              <div className="p-4 text-center text-gray-500">
+              <div className="p-4 text-center text-gray-500 dark:text-gray-400">
                 {searchTerm ? 'Nenhuma turma encontrada' : 'Nenhuma turma ativa para este curso'}
               </div>
             ) : (
@@ -337,13 +337,13 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                   key={turma.id}
                   type="button"
                   onClick={() => handleTurmaSelect(turma)}
-                  className="w-full text-left p-4 border-b border-gray-100 hover:bg-orange-50 transition-colors duration-200"
+                  className="w-full text-left p-4 border-b border-gray-100 dark:border-gray-600 hover:bg-orange-50 dark:hover:bg-gray-600 transition-colors duration-200"
                 >
-                  <div className="font-medium text-gray-900">{turma.name}</div>
+                  <div className="font-medium text-gray-900 dark:text-white">{turma.name}</div>
                   {turma.description && (
-                    <div className="text-sm text-gray-500 mt-1">{turma.description}</div>
+                    <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{turma.description}</div>
                   )}
-                  <div className="text-xs text-orange-600 mt-1">
+                  <div className="text-xs text-orange-600 dark:text-orange-400 mt-1">
                     {turma.studentIds?.length ?? 0} aluno(s) matriculado(s)
                   </div>
                 </button>
@@ -361,34 +361,34 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
           <button
             type="button"
             onClick={() => setStep('turma')}
-            className="text-orange-600 hover:text-orange-700 text-sm font-medium mb-2 flex items-center"
+            className="text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 text-sm font-medium mb-2 flex items-center"
           >
             ← Voltar para seleção de turma
           </button>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Selecionar Aluno</h2>
-          <p className="text-gray-600">
-            Turma: <span className="font-medium text-orange-600">{selectedTurma?.name}</span>
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Selecionar Aluno</h2>
+          <p className="text-gray-600 dark:text-gray-300">
+            Turma: <span className="font-medium text-orange-600 dark:text-orange-400">{selectedTurma?.name}</span>
           </p>
-          <p className="text-gray-500 text-sm mt-1">
+          <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">
             Escolha o aluno para visualizar o portal exatamente como ele vê
           </p>
         </div>
         <div className="mb-4">
-          <label className="block text-sm font-medium text-gray-700 mb-2">Buscar aluno</label>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Buscar aluno</label>
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Digite o nome ou email do aluno..."
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
             autoFocus
           />
         </div>
-        <div className="max-h-64 overflow-y-auto border border-gray-200 rounded-lg mb-6">
+        <div className="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg mb-6 bg-white dark:bg-gray-700/50">
           {loading && students.length === 0 ? (
-            <div className="p-4 text-center text-gray-500">Carregando alunos...</div>
+            <div className="p-4 text-center text-gray-500 dark:text-gray-400">Carregando alunos...</div>
           ) : filteredItems.length === 0 ? (
-            <div className="p-4 text-center text-gray-500">
+            <div className="p-4 text-center text-gray-500 dark:text-gray-400">
               {searchTerm ? 'Nenhum aluno encontrado' : 'Nenhum aluno ativo nesta turma'}
             </div>
           ) : (
@@ -397,8 +397,10 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                 key={student.id}
                 type="button"
                 onClick={() => handleStudentSelect(student)}
-                className={`w-full text-left p-4 border-b border-gray-100 transition-colors duration-200 ${
-                  selectedStudent?.id === student.id ? 'bg-orange-100 border-orange-200' : 'hover:bg-orange-50'
+                className={`w-full text-left p-4 border-b border-gray-100 dark:border-gray-600 transition-colors duration-200 ${
+                  selectedStudent?.id === student.id
+                    ? 'bg-orange-100 dark:bg-orange-900/40 border-orange-200 dark:border-orange-700'
+                    : 'hover:bg-orange-50 dark:hover:bg-gray-600'
                 }`}
               >
                 <div className="flex items-center">
@@ -411,12 +413,14 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                       .slice(0, 2)}
                   </div>
                   <div className="ml-3">
-                    <div className="font-medium text-gray-900">{student.name}</div>
-                    <div className="text-sm text-gray-500">{student.email}</div>
+                    <div className="font-medium text-gray-900 dark:text-white">{student.name}</div>
+                    <div className="text-sm text-gray-500 dark:text-gray-400">{student.email}</div>
                     <div className="flex items-center mt-1">
                       <span
                         className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                          student.status === 'ativo' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
+                          student.status === 'ativo'
+                            ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
+                            : 'bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-300'
                         }`}
                       >
                         {student.status}
@@ -425,7 +429,7 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                   </div>
                 </div>
                 {selectedStudent?.id === student.id && (
-                  <div className="mt-2 text-sm text-orange-700 font-medium">✓ Aluno selecionado</div>
+                  <div className="mt-2 text-sm text-orange-700 dark:text-orange-400 font-medium">✓ Aluno selecionado</div>
                 )}
               </button>
             ))
@@ -436,7 +440,7 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
             <button
               type="button"
               onClick={handleClose}
-              className="flex-1 px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors duration-200"
+              className="flex-1 px-4 py-2 text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors duration-200"
             >
               Cancelar
             </button>

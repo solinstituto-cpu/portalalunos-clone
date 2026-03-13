@@ -211,7 +211,7 @@ export default function StaffLayout() {
                   exitStudentMode();
                   setOpen(false);
                 }}
-                className="w-full text-left px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 text-red-600 hover:bg-red-50 hover:text-red-700 border border-red-200 hover:border-red-300"
+                className={`w-full text-left px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 ${isDark ? 'text-red-400 hover:bg-gray-700 border border-gray-600 hover:border-gray-500' : 'text-red-600 hover:bg-red-50 hover:text-red-700 border border-red-200 hover:border-red-300'}`}
               >
                 🚪 Sair do Modo Aluno
               </button>
@@ -221,7 +221,7 @@ export default function StaffLayout() {
                   setShowPreviewModal(true);
                   setOpen(false);
                 }}
-                className="w-full text-left px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 text-blue-600 hover:bg-blue-50 hover:text-blue-700 border border-blue-200 hover:border-blue-300"
+                className={`w-full text-left px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 ${isDark ? 'text-blue-300 hover:bg-gray-700 border border-gray-600 hover:border-gray-500' : 'text-blue-600 hover:bg-blue-50 hover:text-blue-700 border border-blue-200 hover:border-blue-300'}`}
               >
                 👁️ Visualizar como Aluno
               </button>
