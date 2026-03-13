@@ -37,6 +37,12 @@ export default function HistoricoFinanceiroPage() {
   const [transacoes, setTransacoes] = useState<Transacao[]>([]);
   const [filterTipo, setFilterTipo] = useState('');
   const [search, setSearch] = useState('');
+  const [dateStart, setDateStart] = useState(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [dateEnd, setDateEnd] = useState(() => new Date().toISOString().slice(0, 10));
 
   useEffect(() => { loadData(); }, []);
 
@@ -71,14 +77,15 @@ export default function HistoricoFinanceiroPage() {
         .order('created_at', { ascending: false });
 
       for (const c of (pixCharges || [])) {
+        const valor = Number((c as { valor?: number; amount?: number }).valor ?? (c as { amount?: number }).amount ?? 0);
         all.push({
           id: `pix-${c.id}`,
           tipo: c.status === 'paid' ? 'baixa_pix' : c.status === 'cancelled' ? 'cancelamento' : 'cobranca_pix',
           studentName: studentMap.get(c.student_id) || 'Aluno',
           parcela: c.parcela_numero,
-          valor: Number(c.amount),
+          valor,
           data: c.paid_at || c.created_at || '',
-          detalhes: `PIX #${c.parcela_numero} — Status: ${c.status}${c.mp_payment_id ? ` (MP: ${c.mp_payment_id})` : ''}`,
+          detalhes: `PIX #${c.parcela_numero} — Status: ${c.status}`,
         });
       }
 
@@ -88,14 +95,15 @@ export default function HistoricoFinanceiroPage() {
         .order('created_at', { ascending: false });
 
       for (const c of (boletoCharges || [])) {
+        const valor = Number((c as { valor?: number; amount?: number }).valor ?? (c as { amount?: number }).amount ?? 0);
         all.push({
           id: `boleto-${c.id}`,
           tipo: c.status === 'paid' ? 'baixa_boleto' : c.status === 'cancelled' ? 'cancelamento' : 'cobranca_boleto',
           studentName: studentMap.get(c.student_id) || 'Aluno',
           parcela: c.parcela_numero,
-          valor: Number(c.amount),
+          valor,
           data: c.paid_at || c.created_at || '',
-          detalhes: `Boleto #${c.parcela_numero} — Status: ${c.status}${c.mp_payment_id ? ` (MP: ${c.mp_payment_id})` : ''}`,
+          detalhes: `Boleto #${c.parcela_numero} — Status: ${c.status}`,
         });
       }
 
@@ -115,9 +123,34 @@ export default function HistoricoFinanceiroPage() {
         const q = search.toLowerCase();
         if (!t.studentName.toLowerCase().includes(q) && !t.detalhes.toLowerCase().includes(q)) return false;
       }
+      if (dateStart || dateEnd) {
+        const dataStr = t.data ? t.data.slice(0, 10) : '';
+        if (dateStart && dataStr < dateStart) return false;
+        if (dateEnd && dataStr > dateEnd) return false;
+      }
       return true;
     });
-  }, [transacoes, filterTipo, search]);
+  }, [transacoes, filterTipo, search, dateStart, dateEnd]);
+
+  const exportCSV = () => {
+    const BOM = '\uFEFF';
+    const headers = ['Data/Hora', 'Tipo', 'Aluno', 'Parcela', 'Valor', 'Detalhes'];
+    const rows = filtered.map(t => [
+      formatDateTime(t.data),
+      (tipoConfig[t.tipo]?.label ?? t.tipo),
+      t.studentName,
+      `#${t.parcela}`,
+      t.valor.toFixed(2).replace('.', ','),
+      t.detalhes,
+    ]);
+    const csv = BOM + [headers.join(';'), ...rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';'))].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `historico_transacoes_${dateStart}_${dateEnd}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
 
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-500" /></div>;
@@ -125,15 +158,25 @@ export default function HistoricoFinanceiroPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Histórico de Transações</h1>
-        <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-          {filtered.length} transações registradas
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Histórico de Transações</h1>
+          <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+            {filtered.length} transações (filtradas)
+          </p>
+        </div>
+        {filtered.length > 0 && (
+          <button
+            onClick={exportCSV}
+            className={`px-4 py-2 rounded-lg font-medium text-sm ${isDark ? 'bg-green-600 hover:bg-green-500 text-white' : 'bg-green-600 hover:bg-green-700 text-white'}`}
+          >
+            Exportar CSV
+          </button>
+        )}
       </div>
 
       <div className={`rounded-xl p-4 border ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
           <input
             type="text"
             placeholder="Buscar por aluno ou detalhes..."
@@ -151,6 +194,20 @@ export default function HistoricoFinanceiroPage() {
               <option key={key} value={key}>{label}</option>
             ))}
           </select>
+          <input
+            type="date"
+            value={dateStart}
+            onChange={e => setDateStart(e.target.value)}
+            className={`px-3 py-2 border rounded-lg text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}
+            title="Data inicial"
+          />
+          <input
+            type="date"
+            value={dateEnd}
+            onChange={e => setDateEnd(e.target.value)}
+            className={`px-3 py-2 border rounded-lg text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}
+            title="Data final"
+          />
         </div>
       </div>
 

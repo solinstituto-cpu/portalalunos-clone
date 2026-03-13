@@ -7,7 +7,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { isVercelPortal } from '../../lib/vercelFinance';
 import { supabase } from '../../lib/supabase';
 import { getAuthToken } from '../../lib/authToken';
+import { getCurrentUser } from '../../lib/storage';
 import { cancelarCobrancaViaApi } from './financeService';
+import { gerarCobrancaPix } from './pixService';
 import { useTheme } from '../../hooks/useTheme';
 
 type PixStatus = 'pending' | 'paid' | 'expired' | 'cancelled';
@@ -30,6 +32,7 @@ interface PixChargeRow {
 
 interface PixChargeWithMeta extends PixChargeRow {
   student_name?: string;
+  student_email?: string;
 }
 
 function formatCurrency(value: number): string {
@@ -58,6 +61,14 @@ export default function PixCobrancasPage() {
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [gerandoSegundaViaId, setGerandoSegundaViaId] = useState<string | null>(null);
+  const [segundaViaModal, setSegundaViaModal] = useState<{
+    qrCode: string;
+    qrCodeText: string;
+    valor: number;
+    parcelaNumero: number;
+    studentName: string;
+  } | null>(null);
 
   const isVercel = isVercelPortal();
   const { isDark } = useTheme();
@@ -125,30 +136,29 @@ export default function PixCobrancasPage() {
         )
       );
 
-      let studentMap = new Map<string, string>();
+      const studentMetaMap = new Map<string, { name: string; email: string }>();
       if (studentIds.length > 0) {
-        const { data: studentsData, error: studentsError } = await supabase
+        const { data: studentsData } = await supabase
           .from('students')
-          .select('id, name')
+          .select('id, name, email')
           // eslint-disable-next-line @typescript-eslint/ban-ts-comment
           // @ts-expect-error supabase-js aceita array em in()
           .in('id', studentIds);
-        if (studentsError) {
-          console.error('Erro ao carregar alunos para PIX:', studentsError);
-        } else if (studentsData) {
-          studentMap = new Map<string, string>(
-            (studentsData as { id: string; name?: string }[]).map((s) => [
-              s.id,
-              s.name || 'Aluno',
-            ])
-          );
+        if (studentsData) {
+          for (const s of studentsData as { id: string; name?: string; email?: string }[]) {
+            studentMetaMap.set(s.id, { name: s.name || 'Aluno', email: s.email || '' });
+          }
         }
       }
 
-      const withMeta: PixChargeWithMeta[] = baseCharges.map((c) => ({
-        ...c,
-        student_name: studentMap.get(c.student_id) ?? 'Aluno',
-      }));
+      const withMeta: PixChargeWithMeta[] = baseCharges.map((c) => {
+        const meta = studentMetaMap.get(c.student_id);
+        return {
+          ...c,
+          student_name: meta?.name ?? 'Aluno',
+          student_email: meta?.email ?? '',
+        };
+      });
       setCharges(withMeta);
     } catch (e) {
       console.error(e);
@@ -203,6 +213,48 @@ export default function PixCobrancasPage() {
       }
     } finally {
       setCancellingId(null);
+    }
+  }
+
+  async function handleGerarSegundaVia(c: PixChargeWithMeta) {
+    if (!getAuthToken()) {
+      alert('Faça login novamente para realizar esta ação.');
+      return;
+    }
+    const email = c.student_email?.trim();
+    if (!email) {
+      alert('Aluno sem e-mail cadastrado. Cadastre o e-mail do aluno antes de gerar a 2ª via.');
+      return;
+    }
+    const uid = getCurrentUser()?.id ?? '';
+    if (!uid) {
+      alert('Sessão inválida. Faça login novamente.');
+      return;
+    }
+    setGerandoSegundaViaId(c.id);
+    try {
+      const result = await gerarCobrancaPix({
+        userId: uid,
+        enrollmentId: c.enrollment_id || undefined,
+        studentId: c.student_id,
+        parcelaNumero: c.parcela_numero,
+        valor: c.valor,
+        studentName: c.student_name ?? 'Aluno',
+        studentEmail: email,
+        dataVencimento: c.data_vencimento || undefined,
+      });
+      setSegundaViaModal({
+        qrCode: result.qrCode,
+        qrCodeText: result.qrCodeText,
+        valor: c.valor,
+        parcelaNumero: c.parcela_numero,
+        studentName: c.student_name ?? 'Aluno',
+      });
+      await loadCharges();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Erro ao gerar 2ª via do PIX');
+    } finally {
+      setGerandoSegundaViaId(null);
     }
   }
 
@@ -362,7 +414,7 @@ export default function PixCobrancasPage() {
                       {c.paid_at ? formatDateTime(c.paid_at) : '—'}
                     </td>
                     <td className="px-3 py-2 text-right">
-                      {c.status === 'pending' ? (
+                      {c.status === 'pending' && (
                         <button
                           type="button"
                           onClick={() => handleCancel(c.id)}
@@ -371,7 +423,18 @@ export default function PixCobrancasPage() {
                         >
                           {cancellingId === c.id ? 'Cancelando…' : 'Cancelar cobrança'}
                         </button>
-                      ) : (
+                      )}
+                      {c.status === 'expired' && (
+                        <button
+                          type="button"
+                          onClick={() => handleGerarSegundaVia(c)}
+                          disabled={gerandoSegundaViaId === c.id}
+                          className={`inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-60 ${isDark ? 'bg-cyan-700 text-cyan-100 hover:bg-cyan-600' : 'bg-cyan-600 text-white hover:bg-cyan-700'}`}
+                        >
+                          {gerandoSegundaViaId === c.id ? 'Gerando…' : '2ª via'}
+                        </button>
+                      )}
+                      {c.status !== 'pending' && c.status !== 'expired' && (
                         <span className={`text-xs ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>—</span>
                       )}
                     </td>
@@ -382,6 +445,45 @@ export default function PixCobrancasPage() {
           </div>
         )}
       </div>
+
+      {/* Modal 2ª via PIX */}
+      {segundaViaModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setSegundaViaModal(null)}>
+          <div
+            className={`max-w-md w-full rounded-xl shadow-xl p-6 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className={`text-lg font-bold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>2ª via PIX gerada</h3>
+            <p className={`text-sm mb-4 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
+              Parcela #{segundaViaModal.parcelaNumero} · {segundaViaModal.studentName} · {formatCurrency(segundaViaModal.valor)}
+            </p>
+            <div className="space-y-2 mb-4">
+              {segundaViaModal.qrCode && (
+                <div className="flex justify-center p-2 bg-white rounded-lg">
+                  <img src={segundaViaModal.qrCode} alt="QR Code PIX" className="w-40 h-40" />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (segundaViaModal.qrCodeText) navigator.clipboard.writeText(segundaViaModal.qrCodeText);
+                }}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-mono truncate ${isDark ? 'bg-gray-700 text-gray-200' : 'bg-gray-100 text-gray-800'}`}
+                title="Clique para copiar"
+              >
+                {segundaViaModal.qrCodeText || '—'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSegundaViaModal(null)}
+              className={`w-full py-2 rounded-lg font-medium ${isDark ? 'bg-gray-600 text-gray-100 hover:bg-gray-500' : 'bg-gray-200 text-gray-800 hover:bg-gray-300'}`}
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

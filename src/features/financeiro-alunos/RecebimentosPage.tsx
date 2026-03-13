@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, type StudentItem, type CourseItem } from '../../lib/supabaseService';
+import { getStudents, getCourses, getAllEnrollments, type StudentItem, type CourseItem } from '../../lib/supabaseService';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -42,10 +42,11 @@ export default function RecebimentosPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [students, coursesData] = await Promise.all([getStudents(), getCourses()]);
+      const [students, coursesData, enrollments] = await Promise.all([getStudents(), getCourses(), getAllEnrollments()]);
       setCourses(coursesData);
       const studentMap = new Map(students.map(s => [s.id, s]));
       const courseMap = new Map(coursesData.map(c => [c.id, c.name]));
+      const enrollmentToCourse = new Map(enrollments.map(e => [e.id, e.course_id || '']));
 
       const { data: payments } = await supabase
         .from('student_finance_payments')
@@ -62,11 +63,13 @@ export default function RecebimentosPage() {
         const student = studentMap.get(p.student_id);
         const key = `${p.student_id}-${p.parcela_numero}`;
         const forma = pixMap.get(key) || boletoMap.get(key) || 'Manual';
+        const courseId = p.enrollment_id ? enrollmentToCourse.get(p.enrollment_id) : (student as any)?.course_id;
+        const courseName = courseId ? (courseMap.get(courseId) || '-') : '-';
         return {
           id: p.id,
           studentId: p.student_id,
           studentName: student?.name || 'Aluno',
-          courseName: courseMap.get(student?.course_id || p.enrollment_id || '') || '-',
+          courseName,
           parcela: p.parcela_numero,
           valorParcela: Number(p.valor_parcela),
           valorPago: Number(p.valor_pago),

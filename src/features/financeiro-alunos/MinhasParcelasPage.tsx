@@ -10,7 +10,7 @@ import { getCurrentUser } from '../../lib/storage';
 import { useStudentPreviewStore } from '../../stores/studentPreviewStore';
 import { useStudentPreview } from '../../contexts/StudentPreviewContext';
 import { getStudents, getCourses, getStudent, getEnrollmentsFromTable, type StudentEnrollment, type CourseItem } from '../../lib/supabaseService';
-import { gerarReciboPDF } from './reciboService';
+import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import {
   getParcelasWithStatusByEnrollment,
   type ParcelasSummary,
@@ -51,6 +51,7 @@ export default function MinhasParcelasPage() {
   const [boletoLoading, setBoletoLoading] = useState(false);
   const [boletoError, setBoletoError] = useState<string | null>(null);
   const [boletoData, setBoletoData] = useState<{ digitableLine: string; pdfUrl: string | null; valor: number; parcelaNumero: number } | null>(null);
+  const [enviandoRecibo, setEnviandoRecibo] = useState<string | null>(null);
   const isPreviewActive = useStudentPreviewStore((x) => x.isActive);
   const currentStudentPreview = useStudentPreview().currentStudent;
 
@@ -371,7 +372,7 @@ export default function MinhasParcelasPage() {
                       )}
                     </div>
                     {p.status === 'pago' && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="bg-green-100 text-green-700 px-4 py-2 rounded-lg font-semibold text-sm">
                           Pago
                         </span>
@@ -390,6 +391,33 @@ export default function MinhasParcelasPage() {
                           className="bg-blue-100 text-blue-700 hover:bg-blue-200 px-3 py-2 rounded-lg font-medium text-xs transition-colors"
                         >
                           Recibo
+                        </button>
+                        <button
+                          type="button"
+                          disabled={enviandoRecibo === `recibo-${p.numero}` || !(getCurrentUser()?.email || student?.email)}
+                          onClick={async () => {
+                            const key = `recibo-${p.numero}`;
+                            setEnviandoRecibo(key);
+                            const reciboData = {
+                              studentName: student?.name || 'Aluno',
+                              studentCpf: (student as any)?.cpf as string | undefined,
+                              courseName: selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id)?.name : undefined,
+                              parcelaNumero: p.numero,
+                              valorParcela: p.valor_parcela,
+                              valorPago: p.valor_pago ?? p.valor_parcela,
+                              dataPagamento: p.data_pagamento || '',
+                              dataVencimento: p.data_vencimento,
+                            };
+                            const destEmail = getCurrentUser()?.email || student?.email || '';
+                            const r = await enviarReciboPorEmail(reciboData, destEmail);
+                            setEnviandoRecibo(null);
+                            if (r.ok) alert('Recibo enviado por e-mail com sucesso!');
+                            else alert(r.error || 'Erro ao enviar recibo.');
+                          }}
+                          className="bg-emerald-100 text-emerald-700 hover:bg-emerald-200 px-3 py-2 rounded-lg font-medium text-xs transition-colors disabled:opacity-50"
+                          title={!(getCurrentUser()?.email || student?.email) ? 'Cadastre seu e-mail para receber o recibo' : 'Enviar recibo para seu e-mail'}
+                        >
+                          {enviandoRecibo === `recibo-${p.numero}` ? 'Enviando…' : 'Enviar por e-mail'}
                         </button>
                       </div>
                     )}

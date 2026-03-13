@@ -21,7 +21,7 @@ import {
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
-import { gerarReciboPDF } from './reciboService';
+import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
@@ -74,6 +74,7 @@ export default function FinanceiroAlunosPage() {
   const [summary, setSummary] = useState<ParcelasSummary | null>(null);
   const [baixaModal, setBaixaModal] = useState<{ parcela: ParcelaItem } | null>(null);
   const [cancelarModal, setCancelarModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [enviandoRecibo, setEnviandoRecibo] = useState<string | null>(null);
   const [valorPago, setValorPago] = useState('');
   const [dataPagamento, setDataPagamento] = useState(new Date().toISOString().slice(0, 10));
   const [importFile, setImportFile] = useState<File | null>(null);
@@ -781,6 +782,33 @@ export default function FinanceiroAlunosPage() {
                           className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-medium hover:bg-blue-200 text-sm border border-blue-200"
                         >
                           Recibo
+                        </button>
+                        <button
+                          type="button"
+                          disabled={enviandoRecibo === `recibo-${p.numero}` || !selectedStudent?.email}
+                          onClick={async () => {
+                            const key = `recibo-${p.numero}`;
+                            setEnviandoRecibo(key);
+                            const reciboData = {
+                              studentName: selectedStudent?.name || 'Aluno',
+                              studentCpf: (selectedStudent as any)?.cpf as string | undefined,
+                              courseName: selectedCourse?.name,
+                              parcelaNumero: p.numero,
+                              valorParcela: p.valor_parcela,
+                              valorPago: p.valor_pago ?? p.valor_parcela,
+                              dataPagamento: p.data_pagamento || '',
+                              dataVencimento: p.data_vencimento,
+                              responsavel: getCurrentUser()?.name,
+                            };
+                            const r = await enviarReciboPorEmail(reciboData, selectedStudent?.email || '');
+                            setEnviandoRecibo(null);
+                            if (r.ok) alert('Recibo enviado por e-mail com sucesso!');
+                            else alert(r.error || 'Erro ao enviar recibo.');
+                          }}
+                          className="px-4 py-2 rounded-lg bg-emerald-100 text-emerald-700 font-medium hover:bg-emerald-200 text-sm border border-emerald-200 disabled:opacity-50"
+                          title={!selectedStudent?.email ? 'Aluno sem e-mail cadastrado' : 'Enviar recibo por e-mail'}
+                        >
+                          {enviandoRecibo === `recibo-${p.numero}` ? 'Enviando…' : 'Enviar por e-mail'}
                         </button>
                         <button
                           type="button"

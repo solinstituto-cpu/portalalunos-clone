@@ -19,6 +19,8 @@ const menu = [
   { label: '📊 INADIMPLÊNCIA', path: '/financeiro/inadimplencia' },
   { label: '📈 RECEBIMENTOS', path: '/financeiro/recebimentos' },
   { label: '📋 HISTÓRICO', path: '/financeiro/historico' },
+  { label: '📅 PREVISÃO RECEITA', path: '/financeiro/previsao' },
+  { label: '💵 FLUXO DE CAIXA', path: '/financeiro/fluxo-caixa' },
 ];
 
 export default function FinanceLayout() {

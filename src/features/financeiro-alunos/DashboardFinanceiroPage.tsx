@@ -39,10 +39,14 @@ export default function DashboardFinanceiroPage() {
   const [totalAlunos, setTotalAlunos] = useState(0);
   const [totalCobrancasPix, setTotalCobrancasPix] = useState(0);
   const [totalCobrancasBoleto, setTotalCobrancasBoleto] = useState(0);
+  const [filterMes, setFilterMes] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
 
   useEffect(() => {
     loadDashboard();
-  }, []);
+  }, [filterMes]);
 
   const loadDashboard = async () => {
     setLoading(true);
@@ -54,7 +58,7 @@ export default function DashboardFinanceiroPage() {
       ]);
 
       const hoje = new Date().toISOString().slice(0, 10);
-      const mesAtual = hoje.slice(0, 7);
+      const mesAtual = filterMes || hoje.slice(0, 7);
 
       let allParcelas: (ParcelaItem & { studentId: string; studentName: string; studentEmail: string; studentPhone: string })[] = [];
 
@@ -124,10 +128,11 @@ export default function DashboardFinanceiroPage() {
       }
       setInadimplentes(Array.from(inadMap.values()).sort((a, b) => b.totalDevido - a.totalDevido).slice(0, 10));
 
+      const [fy, fm] = (mesAtual || '').split('-').map(Number);
+      const refDate = new Date(fy, (fm || 1) - 1, 1);
       const months: MonthData[] = [];
       for (let i = 5; i >= 0; i--) {
-        const d = new Date();
-        d.setMonth(d.getMonth() - i);
+        const d = new Date(refDate.getFullYear(), refDate.getMonth() - i, 1);
         const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
         const label = d.toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' });
         const previsto = allParcelas.filter(p => p.data_vencimento.startsWith(ym)).reduce((s, p) => s + p.valor_parcela, 0);
@@ -166,11 +171,36 @@ export default function DashboardFinanceiroPage() {
     </div>
   );
 
+  const mesesDisponiveis = useMemo(() => {
+    const list: { value: string; label: string }[] = [];
+    const d = new Date();
+    for (let i = 11; i >= 0; i--) {
+      const m = new Date(d.getFullYear(), d.getMonth() - i, 1);
+      const value = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}`;
+      list.push({ value, label: m.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) });
+    }
+    return list;
+  }, []);
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Dashboard Financeiro</h1>
-        <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Visao geral das finanças dos alunos</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Dashboard Financeiro</h1>
+          <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Visão geral das finanças dos alunos</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className={`text-sm font-medium ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Período:</label>
+          <select
+            value={filterMes}
+            onChange={(e) => setFilterMes(e.target.value)}
+            className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+          >
+            {mesesDisponiveis.map((m) => (
+              <option key={m.value} value={m.value}>{m.label}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

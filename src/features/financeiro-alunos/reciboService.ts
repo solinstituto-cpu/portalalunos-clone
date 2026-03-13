@@ -1,6 +1,8 @@
 import { getSchoolSettings } from '../documentos/services/documentService';
+import { getBasePath } from '../../lib/basePath';
+import { getAuthToken } from '../../lib/authToken';
 
-interface ReciboData {
+export interface ReciboData {
   studentName: string;
   studentCpf?: string;
   courseName?: string;
@@ -98,4 +100,47 @@ export async function gerarReciboPDF(data: ReciboData) {
   } finally {
     document.body.removeChild(container);
   }
+}
+
+function getApiUrl(path: string): string {
+  const base = getBasePath();
+  const prefix = typeof window !== 'undefined' ? window.location.origin + (base || '') : '';
+  return `${prefix}/api${path}`;
+}
+
+/** Envia recibo por e-mail. Requer RESEND_API_KEY no backend. */
+export async function enviarReciboPorEmail(data: ReciboData, toEmail: string): Promise<{ ok: boolean; error?: string }> {
+  const email = (toEmail || '').trim();
+  if (!email || !email.includes('@')) {
+    return { ok: false, error: 'E-mail do destinatário inválido.' };
+  }
+  const token = getAuthToken();
+  if (!token) {
+    return { ok: false, error: 'Faça login novamente para enviar o recibo.' };
+  }
+  const url = getApiUrl('/financeiro/enviar-recibo');
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      toEmail: email,
+      studentName: data.studentName,
+      studentCpf: data.studentCpf,
+      courseName: data.courseName,
+      parcelaNumero: data.parcelaNumero,
+      valorParcela: data.valorParcela,
+      valorPago: data.valorPago,
+      dataPagamento: data.dataPagamento,
+      dataVencimento: data.dataVencimento,
+      responsavel: data.responsavel,
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ok: false, error: json.error || `Erro ao enviar (${res.status})` };
+  }
+  return { ok: true };
 }

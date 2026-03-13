@@ -7,6 +7,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { getAuthPayload } from './lib/requireAuth.js';
 
+const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
+
 const MP_API = 'https://api.mercadopago.com/v1/payments';
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://drmschool.com.br,https://portalalunos.vercel.app,http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
@@ -113,7 +115,9 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
   const studentUserId = (studentRow as { user_id?: string }).user_id;
-  if (studentUserId !== userId.trim() && studentRow.id !== userId.trim()) {
+  const isStaff = authPayload?.role && STAFF_ROLES.includes(String(authPayload.role).toLowerCase());
+  const isOwner = studentUserId === userId.trim() || studentRow.id === userId.trim();
+  if (!isStaff && !isOwner) {
     return new Response(JSON.stringify({ error: 'Sem permissão para gerar cobrança para este aluno' }), {
       status: 403,
       headers: { 'Content-Type': 'application/json' },

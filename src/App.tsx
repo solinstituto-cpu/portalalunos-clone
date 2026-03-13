@@ -83,6 +83,8 @@ import DashboardFinanceiroPage from './features/financeiro-alunos/DashboardFinan
 import InadimplenciaPage from './features/financeiro-alunos/InadimplenciaPage';
 import RecebimentosPage from './features/financeiro-alunos/RecebimentosPage';
 import HistoricoFinanceiroPage from './features/financeiro-alunos/HistoricoFinanceiroPage';
+import PrevisaoReceitaPage from './features/financeiro-alunos/PrevisaoReceitaPage';
+import FluxoCaixaPage from './features/financeiro-alunos/FluxoCaixaPage';
 import { currentUserHasPermission } from './lib/storage';
 import './App.css';
 
@@ -183,6 +185,8 @@ function App() {
             <Route path="inadimplencia" element={<InadimplenciaPage />} />
             <Route path="recebimentos" element={<RecebimentosPage />} />
             <Route path="historico" element={<HistoricoFinanceiroPage />} />
+            <Route path="previsao" element={<PrevisaoReceitaPage />} />
+            <Route path="fluxo-caixa" element={<FluxoCaixaPage />} />
           </Route>
           
           {/* Rotas específicas primeiro */}
