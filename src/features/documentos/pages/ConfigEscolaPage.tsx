@@ -139,9 +139,13 @@ export default function ConfigEscolaPage() {
         if (merged.period_count == null) merged.period_count = 2;
         setSettings(merged);
         try {
-          const hex = merged.portal_aluno_primary_color?.trim();
-          if (hex && /^#[0-9A-Fa-f]{6}$/.test(hex)) {
-            localStorage.setItem('school_portal_aluno_primary_color', hex);
+          const hexPortal = merged.portal_aluno_primary_color?.trim();
+          if (hexPortal && /^#[0-9A-Fa-f]{6}$/.test(hexPortal)) {
+            localStorage.setItem('school_portal_aluno_primary_color', hexPortal);
+          }
+          const hexMenu = merged.login_primary_color?.trim();
+          if (hexMenu && /^#[0-9A-Fa-f]{6}$/.test(hexMenu)) {
+            localStorage.setItem('school_login_primary_color', hexMenu);
           }
         } catch { /* ignore */ }
       } else {
@@ -624,8 +628,8 @@ export default function ConfigEscolaPage() {
             </div>
             <div className="mt-4 pt-4 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Cor principal do login</label>
-                <p className="text-xs text-gray-500 mb-2">Fundo do painel esquerdo (laranja grande). Hex, ex.: #ea580c</p>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Cor principal (login, menu e início do portal)</label>
+                <p className="text-xs text-gray-500 mb-2">Usada no login, na tela &quot;Selecione o módulo&quot; e nos menus de Gestão, Secretaria e Financeiro. Hex, ex.: #ea580c</p>
                 <div className="flex items-center gap-2">
                   <input
                     type="color"

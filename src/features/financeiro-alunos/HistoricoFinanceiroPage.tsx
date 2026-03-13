@@ -22,13 +22,13 @@ interface Transacao {
   detalhes: string;
 }
 
-const tipoConfig: Record<string, { label: string; color: string }> = {
-  baixa_manual: { label: 'Baixa manual', color: 'bg-green-100 text-green-800' },
-  baixa_pix: { label: 'Pagamento PIX', color: 'bg-cyan-100 text-cyan-800' },
-  baixa_boleto: { label: 'Pagamento Boleto', color: 'bg-indigo-100 text-indigo-800' },
-  cancelamento: { label: 'Cancelamento', color: 'bg-red-100 text-red-800' },
-  cobranca_pix: { label: 'Cobrança PIX', color: 'bg-blue-100 text-blue-800' },
-  cobranca_boleto: { label: 'Cobrança Boleto', color: 'bg-purple-100 text-purple-800' },
+const tipoConfig: Record<string, { label: string; color: string; colorDark: string }> = {
+  baixa_manual: { label: 'Baixa manual', color: 'bg-green-100 text-green-800', colorDark: 'bg-green-900/60 text-green-200' },
+  baixa_pix: { label: 'Pagamento PIX', color: 'bg-cyan-100 text-cyan-800', colorDark: 'bg-cyan-900/60 text-cyan-200' },
+  baixa_boleto: { label: 'Pagamento Boleto', color: 'bg-indigo-100 text-indigo-800', colorDark: 'bg-indigo-900/60 text-indigo-200' },
+  cancelamento: { label: 'Cancelamento', color: 'bg-red-100 text-red-800', colorDark: 'bg-red-900/60 text-red-200' },
+  cobranca_pix: { label: 'Cobrança PIX', color: 'bg-blue-100 text-blue-800', colorDark: 'bg-blue-900/60 text-blue-200' },
+  cobranca_boleto: { label: 'Cobrança Boleto', color: 'bg-purple-100 text-purple-800', colorDark: 'bg-purple-900/60 text-purple-200' },
 };
 
 export default function HistoricoFinanceiroPage() {
@@ -213,37 +213,37 @@ export default function HistoricoFinanceiroPage() {
 
       <div className={`rounded-xl shadow-sm border overflow-hidden ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
         {filtered.length === 0 ? (
-          <div className="p-8 text-center text-gray-400">Nenhuma transação encontrada</div>
+          <div className={`p-8 text-center ${isDark ? 'text-gray-300' : 'text-gray-400'}`}>Nenhuma transação encontrada</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className={isDark ? 'bg-gray-700/50' : 'bg-gray-50'}>
-                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Data/Hora</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Tipo</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Aluno</th>
-                  <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Parcela</th>
-                  <th className={`px-4 py-3 text-right text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Valor</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Detalhes</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Data/Hora</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Tipo</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Aluno</th>
+                  <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Parcela</th>
+                  <th className={`px-4 py-3 text-right text-xs font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Valor</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Detalhes</th>
                 </tr>
               </thead>
               <tbody className={`divide-y ${isDark ? 'divide-gray-700' : 'divide-gray-100'}`}>
                 {filtered.slice(0, 200).map(t => {
-                  const cfg = tipoConfig[t.tipo] || { label: t.tipo, color: 'bg-gray-100 text-gray-800' };
+                  const cfg = tipoConfig[t.tipo] || { label: t.tipo, color: 'bg-gray-100 text-gray-800', colorDark: 'bg-gray-700 text-gray-200' };
                   return (
                     <tr key={t.id} className={isDark ? 'hover:bg-gray-700/50' : 'hover:bg-gray-50'}>
-                      <td className={`px-4 py-3 text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>{formatDateTime(t.data)}</td>
+                      <td className={`px-4 py-3 text-xs ${isDark ? 'text-gray-100' : 'text-gray-500'}`}>{formatDateTime(t.data)}</td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${cfg.color}`}>{cfg.label}</span>
+                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${isDark ? cfg.colorDark : cfg.color}`}>{cfg.label}</span>
                       </td>
-                      <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>{t.studentName}</td>
-                      <td className="px-4 py-3 text-center text-sm">#{t.parcela}</td>
+                      <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{t.studentName}</td>
+                      <td className={`px-4 py-3 text-center text-sm ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>#{t.parcela}</td>
                       <td className={`px-4 py-3 text-right text-sm font-bold ${
-                        t.tipo.startsWith('baixa') ? 'text-green-600' : t.tipo === 'cancelamento' ? 'text-red-500' : (isDark ? 'text-gray-300' : 'text-gray-700')
+                        t.tipo.startsWith('baixa') ? (isDark ? 'text-green-400' : 'text-green-600') : t.tipo === 'cancelamento' ? (isDark ? 'text-red-400' : 'text-red-500') : (isDark ? 'text-gray-100' : 'text-gray-700')
                       }`}>
                         {formatCurrency(t.valor)}
                       </td>
-                      <td className={`px-4 py-3 text-xs max-w-xs truncate ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>{t.detalhes}</td>
+                      <td className={`px-4 py-3 text-xs max-w-xs truncate ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>{t.detalhes}</td>
                     </tr>
                   );
                 })}

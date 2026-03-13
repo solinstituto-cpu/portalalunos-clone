@@ -140,16 +140,16 @@ export default function PrevisaoReceitaPage() {
         <table className="w-full text-sm">
           <thead className={isDark ? 'bg-gray-700/50' : 'bg-gray-50'}>
             <tr>
-              <th className={`px-4 py-3 text-left font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Mês</th>
-              <th className={`px-4 py-3 text-center font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Parcelas</th>
-              <th className={`px-4 py-3 text-right font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Valor previsto</th>
+              <th className={`px-4 py-3 text-left font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Mês</th>
+              <th className={`px-4 py-3 text-center font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Parcelas</th>
+              <th className={`px-4 py-3 text-right font-medium ${isDark ? 'text-gray-200' : 'text-gray-500'}`}>Valor previsto</th>
             </tr>
           </thead>
           <tbody className={`divide-y ${isDark ? 'divide-gray-700' : 'divide-gray-100'}`}>
             {mesesPrevisao.map((m) => (
               <tr key={m.mes} className={isDark ? 'hover:bg-gray-700/50' : 'hover:bg-gray-50'}>
-                <td className={`px-4 py-3 font-medium ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>{m.label}</td>
-                <td className="px-4 py-3 text-center">{m.parcelas}</td>
+                <td className={`px-4 py-3 font-medium ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{m.label}</td>
+                <td className={`px-4 py-3 text-center ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{m.parcelas}</td>
                 <td className={`px-4 py-3 text-right font-bold ${isDark ? 'text-green-400' : 'text-green-600'}`}>
                   {formatCurrency(m.previsto)}
                 </td>

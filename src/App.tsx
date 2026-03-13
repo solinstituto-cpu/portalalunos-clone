@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useContext } from 'react';
 import type { ReactNode } from 'react';
+import { ThemeContext } from './contexts/ThemeContext';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 // import { initializeSampleData } from './lib/storage'; // 🛑 DESATIVADO
 import { StudentPreviewProvider } from './contexts/StudentPreviewContext';
@@ -140,15 +141,23 @@ function ConfigEscolaRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function LayoutInner({ children }: { children: ReactNode }) {
+  const ctx = useContext(ThemeContext);
+  const isDark = ctx?.theme === 'dark';
+  return (
+    <StudentPreviewProvider>
+      <div className={`fixed inset-0 w-full h-full min-h-screen min-w-screen flex flex-col transition-colors duration-300 ${isDark ? 'bg-gray-900' : 'bg-gradient-to-br from-blue-100 via-white to-pink-100'}`}>
+        <StudentPreviewBanner />
+        <div className="flex-1 flex flex-col w-full h-full">{children}</div>
+      </div>
+    </StudentPreviewProvider>
+  );
+}
+
 function Layout({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider>
-      <StudentPreviewProvider>
-        <div className="fixed inset-0 w-full h-full min-h-screen min-w-screen bg-gradient-to-br from-blue-100 via-white to-pink-100 flex flex-col">
-          <StudentPreviewBanner />
-          <div className="flex-1 flex flex-col w-full h-full">{children}</div>
-        </div>
-      </StudentPreviewProvider>
+      <LayoutInner>{children}</LayoutInner>
     </ThemeProvider>
   );
 }

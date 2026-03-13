@@ -2,7 +2,9 @@ import { Outlet, Link, useLocation } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { useStudentPreviewStore } from '../../stores/studentPreviewStore';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useMenuPrimaryColor } from '../../hooks/useMenuPrimaryColor';
 import { getCurrentUser } from '../../lib/storage';
+import { hexToRgba } from '../../lib/menuColor';
 
 export default function SecretariaLayout() {
   const location = useLocation();
@@ -10,6 +12,7 @@ export default function SecretariaLayout() {
   const [, setRefresh] = useState(0);
   const { isActive: isPreviewActive } = useStudentPreviewStore();
   const { theme, toggleTheme } = useTheme();
+  const menuColor = useMenuPrimaryColor();
   const isDark = theme === 'dark';
 
   useEffect(() => {
@@ -60,7 +63,10 @@ export default function SecretariaLayout() {
             {/* Usuário logado + botão Voltar — sempre à esquerda, não quebra */}
             <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0 min-w-0">
               <div className="hidden sm:flex items-center gap-2 min-w-0 max-w-[140px] lg:max-w-[180px]">
-                <div className={`w-9 h-9 rounded-full flex-shrink-0 overflow-hidden flex items-center justify-center text-sm font-bold ${isDark ? 'bg-orange-500/30 text-orange-200' : 'bg-orange-100 text-orange-700'}`}>
+                <div
+                  className="w-9 h-9 rounded-full flex-shrink-0 overflow-hidden flex items-center justify-center text-sm font-bold"
+                  style={{ backgroundColor: isDark ? hexToRgba(menuColor, 0.3) : hexToRgba(menuColor, 0.2), color: menuColor }}
+                >
                   {showUserPhoto ? (
                     <img src={userPhoto} alt="" className="w-full h-full object-cover" />
                   ) : (
@@ -74,9 +80,12 @@ export default function SecretariaLayout() {
               </div>
               <Link
                 to="/dashboard"
-                className={`inline-flex items-center gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap flex-shrink-0 ${
-                  isDark ? 'bg-orange-500/20 text-orange-300 hover:bg-orange-500/30 border border-orange-500/40' : 'bg-orange-50 text-orange-700 hover:bg-orange-100 border border-orange-200'
-                }`}
+                className="inline-flex items-center gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap flex-shrink-0 border"
+                style={{
+                  backgroundColor: isDark ? hexToRgba(menuColor, 0.2) : hexToRgba(menuColor, 0.15),
+                  color: menuColor,
+                  borderColor: isDark ? hexToRgba(menuColor, 0.4) : hexToRgba(menuColor, 0.4),
+                }}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
@@ -95,9 +104,14 @@ export default function SecretariaLayout() {
                     to={item.path}
                     className={`inline-flex items-center justify-center px-2 lg:px-3 xl:px-4 h-full border-b-2 text-xs lg:text-sm xl:text-base font-medium transition-colors duration-200 whitespace-nowrap flex-shrink-0 ${
                       isActive(item.path)
-                        ? isDark ? 'border-orange-500 text-white bg-orange-500/20' : 'border-orange-500 text-gray-900 bg-orange-50'
+                        ? ''
                         : isDark ? 'border-transparent text-gray-300 hover:text-white hover:bg-gray-700' : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300 hover:bg-gray-50'
                     }`}
+                    style={isActive(item.path) ? {
+                      borderColor: menuColor,
+                      backgroundColor: isDark ? hexToRgba(menuColor, 0.2) : hexToRgba(menuColor, 0.15),
+                      color: isDark ? '#fff' : menuColor,
+                    } : undefined}
                   >
                     <span className="mr-1 lg:mr-2 text-sm lg:text-base">{item.icon}</span>
                     <span className="hidden lg:inline">{item.label}</span>
@@ -112,7 +126,8 @@ export default function SecretariaLayout() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className={`px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${isDark ? 'text-orange-300 hover:bg-gray-700' : 'text-gray-600 hover:bg-gray-100'}`}
+                className={`px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${isDark ? 'hover:bg-gray-700' : 'text-gray-600 hover:bg-gray-100'}`}
+                style={isDark ? { color: hexToRgba(menuColor, 0.9) } : undefined}
                 title={isDark ? 'Tema escuro' : 'Tema claro'}
               >
                 {isDark ? '☀️ Claro' : '🌙 Escuro'}
@@ -147,10 +162,12 @@ export default function SecretariaLayout() {
                 to={item.path}
                 onClick={() => setIsMobileMenuOpen(false)}
                 className={`flex items-center px-3 py-2 rounded-md text-sm font-medium transition-colors duration-200 ${
-                  isActive(item.path)
-                    ? isDark ? 'bg-orange-500/20 text-orange-300' : 'bg-orange-100 text-orange-700'
-                    : isDark ? 'text-gray-300 hover:bg-gray-700 hover:text-white' : 'text-gray-600 hover:text-gray-900 hover:bg-white'
+                  isActive(item.path) ? '' : isDark ? 'text-gray-300 hover:bg-gray-700 hover:text-white' : 'text-gray-600 hover:text-gray-900 hover:bg-white'
                 }`}
+                style={isActive(item.path) ? {
+                  backgroundColor: isDark ? hexToRgba(menuColor, 0.2) : hexToRgba(menuColor, 0.15),
+                  color: menuColor,
+                } : undefined}
               >
                 <span className="mr-3 text-base">{item.icon}</span>
                 {item.label}

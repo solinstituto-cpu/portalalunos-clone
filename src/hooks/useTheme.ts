@@ -1,47 +1,19 @@
-import { useState, useEffect, useCallback } from 'react';
-
-type Theme = 'light' | 'dark';
-
-const STORAGE_KEY = 'portal_theme';
-
-function getStoredTheme(): Theme {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored === 'dark' || stored === 'light') return stored;
-  } catch {
-    // ignore
-  }
-  return 'light';
-}
+/**
+ * Hook de tema - usa ThemeContext para garantir tema unificado em todos os módulos
+ * (Gestão, Secretaria, Financeiro). Alterar em qualquer lugar altera em todos.
+ */
+import { useContext } from 'react';
+import { ThemeContext } from '../contexts/ThemeContext';
 
 export function useTheme() {
-  const [theme, setThemeState] = useState<Theme>(getStoredTheme);
-
-  useEffect(() => {
-    // Sincronizar com outros componentes/abas
-    const handler = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && (e.newValue === 'dark' || e.newValue === 'light')) {
-        setThemeState(e.newValue);
-      }
-    };
-    window.addEventListener('storage', handler);
-    return () => window.removeEventListener('storage', handler);
-  }, []);
-
-  const setTheme = useCallback((newTheme: Theme) => {
-    setThemeState(newTheme);
-    try {
-      localStorage.setItem(STORAGE_KEY, newTheme);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setTheme(theme === 'dark' ? 'light' : 'dark');
-  }, [theme, setTheme]);
-
-  const isDark = theme === 'dark';
-
-  return { theme, isDark, setTheme, toggleTheme };
+  const context = useContext(ThemeContext);
+  if (!context) {
+    throw new Error('useTheme must be used within a ThemeProvider');
+  }
+  return {
+    theme: context.theme,
+    isDark: context.isDark,
+    setTheme: context.setTheme,
+    toggleTheme: context.toggleTheme,
+  };
 }

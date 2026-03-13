@@ -376,41 +376,41 @@ export default function PixCobrancasPage() {
                         </div>
                       )}
                     </td>
-                    <td className="px-3 py-2">
-                      <span className={`font-semibold ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>#{c.parcela_numero}</span>
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
+                      <span className="font-semibold">#{c.parcela_numero}</span>
                     </td>
-                    <td className="px-3 py-2">
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
                       {formatCurrency(c.valor || 0)}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
                       {formatDate(c.data_vencimento ?? null)}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : ''}`}>
                       {c.status === 'pending' && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${isDark ? 'bg-amber-900/60 text-amber-200 border-amber-700' : 'bg-amber-100 text-amber-800 border-amber-200'}`}>
                           Pendente
                         </span>
                       )}
                       {c.status === 'paid' && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${isDark ? 'bg-emerald-900/60 text-emerald-200 border-emerald-700' : 'bg-emerald-100 text-emerald-800 border-emerald-200'}`}>
                           Pago
                         </span>
                       )}
                       {c.status === 'expired' && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-200 text-gray-700 border border-gray-300">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${isDark ? 'bg-gray-700 text-gray-200 border-gray-600' : 'bg-gray-200 text-gray-700 border-gray-300'}`}>
                           Expirado
                         </span>
                       )}
                       {c.status === 'cancelled' && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700 border border-red-200">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${isDark ? 'bg-red-900/60 text-red-200 border-red-700' : 'bg-red-100 text-red-700 border-red-200'}`}>
                           Cancelado
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
                       {formatDateTime(c.created_at ?? null)}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
                       {c.paid_at ? formatDateTime(c.paid_at) : '—'}
                     </td>
                     <td className="px-3 py-2 text-right">

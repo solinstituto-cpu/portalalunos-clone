@@ -1,7 +1,7 @@
 /**
  * Layout do Portal Pagamentos (módulo financeiro).
  * Estilo parecido com a Gestão Escolar: sidebar + área de conteúdo.
- * Modo escuro aplicado em todo o módulo (layout + páginas).
+ * Cor do menu vem de Configurações da Escola (login_primary_color).
  */
 import { useState } from 'react';
 import { NavLink, Outlet, Link } from 'react-router-dom';
@@ -10,6 +10,8 @@ import { getLoginPath } from '../../lib/basePath';
 import { getCurrentUser } from '../../lib/storage';
 import { clearSession } from '../../lib/authToken';
 import { useTheme } from '../../hooks/useTheme';
+import { useMenuPrimaryColor } from '../../hooks/useMenuPrimaryColor';
+import { hexToRgba } from '../../lib/menuColor';
 
 const menu = [
   { label: 'DASHBOARD', path: '/financeiro' },
@@ -27,6 +29,7 @@ const menu = [
 export default function FinanceLayout() {
   const [open, setOpen] = useState(false);
   const { isDark, toggleTheme } = useTheme();
+  const menuColor = useMenuPrimaryColor();
   const currentUser = getCurrentUser();
   const roleLabels: Record<string, string> = {
     admin: 'Administrador',
@@ -39,14 +42,15 @@ export default function FinanceLayout() {
   const showUserPhoto = userPhoto && String(userPhoto).trim();
 
   return (
-    <div className={`w-full h-full min-h-screen flex transition-colors duration-300 ${isDark ? 'bg-gray-900' : 'bg-gradient-to-br from-green-50 via-white to-blue-50'}`}>
+    <div className={`w-full h-full min-h-screen flex transition-colors duration-300 ${isDark ? 'bg-gray-900' : 'bg-gray-50'}`}>
       {/* Sidebar */}
       <aside
         className={`fixed z-40 top-0 left-0 h-full border-r shadow-lg transition-all duration-200 ease-in-out w-64 ${open ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 flex flex-col ${
-          isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-green-200'
+          isDark ? 'bg-gray-800 border-gray-700' : 'bg-white'
         }`}
+        style={!isDark ? { borderColor: hexToRgba(menuColor, 0.3) } : undefined}
       >
-        <div className={`shrink-0 border-b border-white/20 p-3 ${isDark ? 'bg-gray-800' : 'bg-gradient-to-br from-green-600 to-blue-600'}`}>
+        <div className="shrink-0 border-b border-white/20 p-3" style={{ backgroundColor: menuColor }}>
           <div className="flex items-center gap-3 mb-2">
             <div className="w-10 h-10 rounded-full bg-white/20 flex-shrink-0 overflow-hidden flex items-center justify-center text-white font-bold text-sm">
               {showUserPhoto ? (
@@ -57,12 +61,13 @@ export default function FinanceLayout() {
             </div>
             <div className="min-w-0 flex-1">
               <div className={`font-semibold text-sm truncate ${isDark ? 'text-gray-100' : 'text-white'}`}>{currentUser?.name ?? 'Usuário'}</div>
-              <div className={`text-xs truncate ${isDark ? 'text-gray-400' : 'text-green-100'}`}>{userRoleLabel}</div>
+              <div className="text-xs truncate text-white/80">{userRoleLabel}</div>
             </div>
           </div>
           <Link
             to="/dashboard"
-            className={`flex items-center justify-center gap-2 w-full py-2 rounded-lg text-sm font-medium transition-colors ${isDark ? 'bg-gray-700 hover:bg-gray-600 text-gray-100' : 'bg-white/20 hover:bg-white/30 text-white'}`}
+            className="flex items-center justify-center gap-2 w-full py-2 rounded-lg text-sm font-medium transition-colors text-white"
+            style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
@@ -81,13 +86,18 @@ export default function FinanceLayout() {
                   `block px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 ${
                     isActive
                       ? isDark
-                        ? 'bg-gray-700 text-green-300 border border-gray-600'
-                        : 'bg-gradient-to-r from-green-100 to-blue-100 text-green-800 border border-green-200'
+                        ? 'bg-gray-700 border border-gray-600'
+                        : 'border'
                       : isDark
                         ? 'text-gray-300 hover:bg-gray-700 hover:text-gray-100'
-                        : 'text-gray-700 hover:bg-green-50 hover:text-green-700'
+                        : 'text-gray-700 hover:bg-gray-50'
                   }`
                 }
+                style={({ isActive }) => (isActive && !isDark ? {
+                  backgroundColor: hexToRgba(menuColor, 0.15),
+                  color: menuColor,
+                  borderColor: hexToRgba(menuColor, 0.4),
+                } : isActive && isDark ? { color: hexToRgba(menuColor, 0.9) } : undefined)}
                 onClick={() => setOpen(false)}
               >
                 {item.label}
@@ -95,7 +105,7 @@ export default function FinanceLayout() {
             ))}
           </nav>
         </div>
-        <div className={`shrink-0 p-3 border-t ${isDark ? 'border-gray-700 bg-gray-800' : 'border-green-200 bg-white'}`}>
+        <div className={`shrink-0 p-3 border-t ${isDark ? 'border-gray-700 bg-gray-800' : 'bg-white'}`} style={!isDark ? { borderColor: hexToRgba(menuColor, 0.2) } : undefined}>
           <button
             onClick={() => {
               clearSession();
@@ -113,10 +123,13 @@ export default function FinanceLayout() {
       {/* Conteúdo */}
       <div className="flex-1 min-h-screen md:ml-64 w-full flex flex-col">
         <header className={`sticky top-0 z-30 h-16 shrink-0 backdrop-blur border-b flex items-center px-4 gap-2 shadow-sm ${
-          isDark ? 'bg-gray-800/90 border-gray-700' : 'bg-white/90 border-green-200'
-        }`}>
+          isDark ? 'bg-gray-800/90 border-gray-700' : 'bg-white/90'
+        }`}
+          style={!isDark ? { borderColor: hexToRgba(menuColor, 0.2) } : undefined}
+        >
           <button
-            className={`md:hidden p-2 rounded-lg border ${isDark ? 'border-gray-600 hover:bg-gray-700 text-green-400' : 'border-green-200 hover:bg-green-50 text-green-600'}`}
+            className={`md:hidden p-2 rounded-lg border ${isDark ? 'border-gray-600 hover:bg-gray-700' : ''}`}
+            style={!isDark ? { borderColor: hexToRgba(menuColor, 0.3), color: menuColor } : { color: menuColor }}
             onClick={() => setOpen((o) => !o)}
             aria-label="Abrir menu"
           >
@@ -124,13 +137,14 @@ export default function FinanceLayout() {
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <div className={`font-bold ${isDark ? 'text-green-400' : 'bg-gradient-to-r from-green-600 to-blue-600 bg-clip-text text-transparent'}`}>
+          <div className="font-bold" style={{ color: menuColor }}>
             Portal Pagamentos
           </div>
           <button
             type="button"
             onClick={toggleTheme}
-            className={`ml-auto p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : 'border-green-200 hover:bg-green-100 text-gray-600'}`}
+            className={`ml-auto p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : ''}`}
+            style={!isDark ? { borderColor: hexToRgba(menuColor, 0.3) } : undefined}
             title={isDark ? 'Modo claro' : 'Modo escuro'}
           >
             {isDark ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}

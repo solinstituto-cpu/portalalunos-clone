@@ -282,16 +282,16 @@ export default function BoletoCobrancasPage() {
                 {filteredCharges.map((c) => (
                   <tr key={c.id} className={isDark ? 'border-b border-gray-600 hover:bg-gray-700/50' : 'border-b border-gray-100 hover:bg-gray-50'}>
                     <td className={`px-3 py-2 font-medium ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{c.student_name ?? 'Aluno'}</td>
-                    <td className="px-3 py-2">#{c.parcela_numero}</td>
-                    <td className="px-3 py-2">{formatCurrency(c.valor || 0)}</td>
-                    <td className="px-3 py-2">{formatDate(c.data_vencimento)}</td>
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>#{c.parcela_numero}</td>
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{formatCurrency(c.valor || 0)}</td>
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{formatDate(c.data_vencimento)}</td>
                     <td className="px-3 py-2">
                       {c.status === 'pending' && <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${isDark ? 'bg-amber-900/60 text-amber-300' : 'bg-amber-100 text-amber-800'}`}>Pendente</span>}
                       {c.status === 'paid' && <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${isDark ? 'bg-emerald-900/60 text-emerald-300' : 'bg-emerald-100 text-emerald-800'}`}>Pago</span>}
                       {c.status === 'expired' && <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${isDark ? 'bg-gray-700 text-gray-400' : 'bg-gray-200 text-gray-700'}`}>Expirado</span>}
                       {c.status === 'cancelled' && <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${isDark ? 'bg-red-900/50 text-red-400' : 'bg-red-100 text-red-700'}`}>Cancelado</span>}
                     </td>
-                    <td className="px-3 py-2">{formatDateTime(c.created_at)}</td>
+                    <td className={`px-3 py-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{formatDateTime(c.created_at)}</td>
                     <td className="px-3 py-2 text-right">
                       {c.status === 'pending' && (
                         <>

@@ -6,6 +6,11 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 
 ## 2026-02-11
 
+### Modo escuro unificado e legibilidade
+- **Tema unificado:** O modo escuro passou a ser compartilhado entre os três módulos (Gestão, Secretaria, Financeiro). Alterar em qualquer lugar altera em todos; a preferência é salva em `localStorage` (`portal_theme`).
+- **Legibilidade no módulo financeiro:** Corrigido contraste de texto em dark mode nas tabelas de PIX, Boletos, Histórico e Previsão de Receita. Células e cabeçalhos agora usam `text-gray-100` ou `text-gray-200` em modo escuro; badges de status com variantes escuras legíveis.
+- **Tela "Selecione o módulo":** Modo escuro aplicado na tela de escolha de módulos; botão de alternar tema (sol/lua) no header; cards destacados em dark mode com borda e hover visíveis.
+
 ### Verificação de status e configurações
 - **Segurança do módulo financeiro (item 2):** Já implementada. APIs protegidas (dar-baixa, cancelar-cobranca, gerar-pix, gerar-boleto), login com JWT, RLS nas tabelas financeiras e senha em hash PBKDF2 conforme documentado nas seções "Segurança do módulo financeiro e login com JWT" e "Últimos ajustes de segurança" abaixo.
 - **Configurações já feitas pelo usuário:** E-mail (Resend) e PIX (Mercado Pago) configurados e em uso.

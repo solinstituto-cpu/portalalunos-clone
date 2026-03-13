@@ -9,6 +9,8 @@ import { getSchoolSettings } from '../features/documentos/services/documentServi
 import { getCurrentUser, logAccess, currentUserHasPermission } from '../lib/storage';
 import { clearSession } from '../lib/authToken';
 import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
+import { getCachedMenuPrimary } from '../lib/menuColor';
+import { hexToRgba } from '../lib/menuColor';
 
 const menu = [
   { label: 'INÍCIO', path: '/gestao', roles: ['admin', 'funcionario', 'coordenador'] },
@@ -78,21 +80,11 @@ function getResourceNameForPath(pathname: string): string | null {
 }
 
 const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
-const STORAGE_MENU_PRIMARY = 'school_login_primary_color';
-
-function getCachedMenuPrimary(): string | null {
-  try {
-    const c = localStorage.getItem(STORAGE_MENU_PRIMARY);
-    return (c && HEX_COLOR.test(c)) ? c : null;
-  } catch {
-    return null;
-  }
-}
 
 export default function StaffLayout() {
   const [open, setOpen] = useState(false);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
-  const [menuPrimaryColor, setMenuPrimaryColor] = useState<string | null>(getCachedMenuPrimary);
+  const [menuPrimaryColor, setMenuPrimaryColor] = useState<string | null>(getCachedMenuPrimary());
   const [, setCurrentUserRefresh] = useState(0);
   const { isActive: isPreviewMode, exitStudentMode } = useStudentPreviewStore();
   const location = useLocation();
@@ -102,7 +94,7 @@ export default function StaffLayout() {
     getSchoolSettings().then((s) => {
       const hex = s?.login_primary_color?.trim();
       if (hex && HEX_COLOR.test(hex)) {
-        localStorage.setItem(STORAGE_MENU_PRIMARY, hex);
+        localStorage.setItem('school_login_primary_color', hex);
         setMenuPrimaryColor(hex);
       }
     }).catch(() => {});
@@ -161,7 +153,10 @@ export default function StaffLayout() {
   return (
     <div className={`w-full h-full min-h-screen flex transition-colors duration-300 ${isDark ? 'dark bg-gray-900' : 'bg-gradient-to-br from-orange-50 to-amber-50'}`}>
       {/* Sidebar */}
-      <aside className={`fixed z-40 top-0 left-0 h-full shadow-lg transition-transform duration-200 ease-in-out w-64 ${open ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 flex flex-col ${isDark ? 'bg-gray-800 border-r border-gray-700' : 'bg-white border-r border-orange-200'}`}>
+      <aside
+        className={`fixed z-40 top-0 left-0 h-full shadow-lg transition-transform duration-200 ease-in-out w-64 ${open ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 flex flex-col ${isDark ? 'bg-gray-800 border-r border-gray-700' : 'bg-white'}`}
+        style={!isDark && menuPrimaryColor ? { borderColor: hexToRgba(menuPrimaryColor, 0.3) } : undefined}
+      >
         <div
           className="shrink-0 border-b border-white/20 p-3"
           style={menuPrimaryColor ? { backgroundColor: menuPrimaryColor } : { background: 'linear-gradient(to right, #f97316, #f59e0b)' }}
@@ -197,8 +192,11 @@ export default function StaffLayout() {
                 to={item.path}
                 end={item.path === '/gestao'}
                 className={({ isActive }) => `block px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 ${isActive 
-                  ? (isDark ? 'bg-gray-700 text-orange-400 border border-gray-600' : 'bg-gradient-to-r from-orange-100 to-amber-100 text-orange-800 border border-orange-200') 
-                  : (isDark ? 'text-gray-300 hover:bg-gray-700 hover:text-orange-400' : 'text-gray-700 hover:bg-orange-50 hover:text-orange-700')}`}
+                  ? (isDark ? 'bg-gray-700 border border-gray-600' : 'border')
+                  : (isDark ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50')}`}
+                style={({ isActive }) => (isActive && menuPrimaryColor
+                  ? (isDark ? { color: hexToRgba(menuPrimaryColor, 0.9) } : { backgroundColor: hexToRgba(menuPrimaryColor, 0.15), color: menuPrimaryColor, borderColor: hexToRgba(menuPrimaryColor, 0.4) })
+                  : undefined)}
                 onClick={() => setOpen(false)}
               >
                 {item.label}
@@ -230,7 +228,10 @@ export default function StaffLayout() {
             )
           )}
         </div>
-        <div className={`shrink-0 p-3 border-t ${isDark ? 'border-gray-700 bg-gray-800' : 'border-orange-200 bg-white'}`}>
+        <div
+          className={`shrink-0 p-3 border-t ${isDark ? 'border-gray-700 bg-gray-800' : 'bg-white'}`}
+          style={!isDark && menuPrimaryColor ? { borderColor: hexToRgba(menuPrimaryColor, 0.3) } : undefined}
+        >
           <button
             onClick={() => {
               clearSession();
@@ -245,17 +246,26 @@ export default function StaffLayout() {
 
       {/* Content */}
       <div className="flex-1 min-h-screen md:ml-64 w-full flex flex-col">
-        <header className={`sticky top-0 z-30 h-16 shrink-0 backdrop-blur flex items-center px-4 gap-2 shadow-sm ${isDark ? 'bg-gray-800/90 border-b border-gray-700' : 'bg-white/90 border-b border-orange-200'}`}>
-          <button className={`md:hidden p-2 rounded-lg border ${isDark ? 'border-gray-600 hover:bg-gray-700 text-orange-400' : 'border-orange-200 hover:bg-orange-50 text-orange-600'}`} onClick={() => setOpen(o => !o)} aria-label="Abrir menu">
+        <header
+          className={`sticky top-0 z-30 h-16 shrink-0 backdrop-blur flex items-center px-4 gap-2 shadow-sm border-b ${isDark ? 'bg-gray-800/90 border-gray-700' : 'bg-white/90'}`}
+          style={!isDark && menuPrimaryColor ? { borderColor: hexToRgba(menuPrimaryColor, 0.3) } : undefined}
+        >
+          <button
+            className={`md:hidden p-2 rounded-lg border ${isDark ? 'border-gray-600 hover:bg-gray-700' : ''}`}
+            style={menuPrimaryColor ? (isDark ? { color: menuPrimaryColor } : { borderColor: hexToRgba(menuPrimaryColor, 0.4), color: menuPrimaryColor }) : undefined}
+            onClick={() => setOpen(o => !o)}
+            aria-label="Abrir menu"
+          >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5">
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <div className={`font-bold ${isDark ? 'text-orange-400' : 'bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent'}`}>Painel de Gestão</div>
+          <div className="font-bold" style={menuPrimaryColor ? { color: menuPrimaryColor } : undefined}>Painel de Gestão</div>
           <div className="flex-1" />
           <button
             onClick={toggleTheme}
-            className={`p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : 'border-orange-200 hover:bg-orange-50 text-gray-600'}`}
+            className={`p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : ''}`}
+            style={!isDark && menuPrimaryColor ? { borderColor: hexToRgba(menuPrimaryColor, 0.3) } : undefined}
             title={isDark ? 'Modo claro' : 'Modo escuro'}
           >
             {isDark ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}

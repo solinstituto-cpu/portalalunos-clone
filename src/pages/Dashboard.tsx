@@ -1,5 +1,9 @@
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
+import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
+import { useTheme } from '../contexts/ThemeContext';
+import { useMenuPrimaryColor } from '../hooks/useMenuPrimaryColor';
+import { hexToRgba } from '../lib/menuColor';
 import { getLoginPath } from '../lib/basePath';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { getCurrentUser } from '../lib/storage';
@@ -538,12 +542,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
     );
   }
 
-  // Cores por accent (para os cards que podem vir de adminCards com nova estrutura)
-  const accentStyles: Record<string, { bg: string; icon: string; border: string; hover: string }> = {
-    blue: { bg: 'bg-blue-500', icon: 'text-blue-500', border: 'border-blue-200', hover: 'hover:border-blue-300 hover:shadow-lg' },
-    orange: { bg: 'bg-orange-500', icon: 'text-orange-500', border: 'border-orange-200', hover: 'hover:border-orange-300 hover:shadow-lg' },
-    emerald: { bg: 'bg-emerald-500', icon: 'text-emerald-500', border: 'border-emerald-200', hover: 'hover:border-emerald-300 hover:shadow-lg' },
-  };
+  // Cor única dos cards (Configurações da Escola - login_primary_color)
 
   const roleLabel: Record<string, string> = {
     admin: 'Administrador',
@@ -552,15 +551,18 @@ export default function Dashboard({ role }: { role?: string | null }) {
     coordenador: 'Coordenador',
   };
 
-  // Dashboard Admin/Staff - Redesign moderno
+  const { isDark, toggleTheme } = useTheme();
+  const menuColor = useMenuPrimaryColor();
+
+  // Dashboard Admin/Staff - Redesign moderno (cor de Configurações da Escola)
   return (
-    <div className="min-h-screen bg-[#f8fafc]">
+    <div className={`min-h-screen transition-colors duration-300 ${isDark ? 'bg-gray-900' : 'bg-[#f8fafc]'}`}>
       {/* Header minimalista */}
-      <header className="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-slate-200/80">
+      <header className={`sticky top-0 z-10 backdrop-blur-md border-b ${isDark ? 'bg-gray-800/90 border-gray-700' : 'bg-white/80 border-slate-200/80'}`}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
-              <div className="w-11 h-11 rounded-full overflow-hidden bg-gradient-to-br from-orange-400 to-amber-500 flex items-center justify-center text-white font-semibold text-lg shadow-sm ring-2 ring-white">
+              <div className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center text-white font-semibold text-lg shadow-sm ring-2 ring-white" style={{ backgroundColor: menuColor }}>
                 {showUserPhoto ? (
                   <img src={userPhoto} alt="" className="w-full h-full object-cover" />
                 ) : (
@@ -568,18 +570,29 @@ export default function Dashboard({ role }: { role?: string | null }) {
                 )}
               </div>
               <div>
-                <h2 className="text-slate-800 font-semibold text-base tracking-tight">{userName || 'Usuário'}</h2>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-orange-50 text-orange-600">
+                <h2 className={`font-semibold text-base tracking-tight ${isDark ? 'text-gray-100' : 'text-slate-800'}`}>{userName || 'Usuário'}</h2>
+                <span
+                  className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium"
+                  style={{ backgroundColor: isDark ? hexToRgba(menuColor, 0.3) : hexToRgba(menuColor, 0.15), color: menuColor }}
+                >
                   {roleLabel[effectiveRole] || effectiveRole}
                 </span>
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className={`p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : 'border-slate-200 hover:bg-slate-100 text-slate-600'}`}
+                title={isDark ? 'Modo claro' : 'Modo escuro'}
+              >
+                {isDark ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}
+              </button>
               {effectiveRole === 'admin' && (
                 <button
                   type="button"
                   onClick={() => navigate('/gestao/documentos/config-escola')}
-                  className="p-2 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+                  className={`p-2 rounded-lg transition-colors ${isDark ? 'text-gray-400 hover:text-gray-200 hover:bg-gray-700' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'}`}
                   aria-label="Configurações"
                   title="Configurações da Escola"
                 >
@@ -591,7 +604,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
               )}
               <button
                 onClick={handleLogout}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-all duration-200 text-sm font-medium"
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all duration-200 text-sm font-medium ${isDark ? 'text-gray-300 hover:text-white hover:bg-gray-700' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
               >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
@@ -606,34 +619,39 @@ export default function Dashboard({ role }: { role?: string | null }) {
       {/* Conteúdo */}
       <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
         <div className="text-center mb-14">
-          <h1 className="text-3xl md:text-4xl font-bold text-slate-800 tracking-tight">
+          <h1 className={`text-3xl md:text-4xl font-bold tracking-tight ${isDark ? 'text-gray-100' : 'text-slate-800'}`}>
             Selecione o módulo
           </h1>
-          <p className="text-slate-500 mt-2 text-base">Escolha a área que deseja acessar</p>
+          <p className={`mt-2 text-base ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>Escolha a área que deseja acessar</p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
           {visibleCards.map((card) => {
-            const accent = 'accent' in card ? card.accent as string : 'orange';
-            const styles = accentStyles[accent] || accentStyles.orange;
             const IconComponent = 'icon' in card && typeof card.icon === 'function' ? card.icon : CardIconGestao;
             return (
               <button
                 key={card.label}
                 onClick={() => navigate(card.path)}
                 type="button"
-                className={`group relative flex flex-col items-start text-left rounded-2xl bg-white p-6 md:p-8 border border-slate-200/90 shadow-sm hover:shadow-lg ${styles.hover} transition-all duration-300 hover:-translate-y-0.5`}
+                className={`group relative flex flex-col items-start text-left rounded-2xl p-6 md:p-8 border shadow-sm transition-all duration-300 hover:-translate-y-0.5 ${
+                  isDark
+                    ? 'bg-gray-800 border-gray-600 hover:border-gray-500 hover:shadow-lg hover:shadow-gray-900/50'
+                    : 'bg-white border-slate-200/90 hover:shadow-lg'
+                }`}
               >
-                <div className={`w-14 h-14 rounded-2xl ${styles.bg} flex items-center justify-center mb-5 shadow-sm group-hover:scale-105 transition-transform duration-300 text-white`}>
+                <div
+                  className="w-14 h-14 rounded-2xl flex items-center justify-center mb-5 shadow-sm group-hover:scale-105 transition-transform duration-300 text-white"
+                  style={{ backgroundColor: menuColor }}
+                >
                   <IconComponent />
                 </div>
-                <h3 className="text-slate-800 font-semibold text-lg mb-1.5 tracking-tight">
+                <h3 className={`font-semibold text-lg mb-1.5 tracking-tight ${isDark ? 'text-gray-100' : 'text-slate-800'}`}>
                   {card.label}
                 </h3>
-                <p className="text-slate-500 text-sm leading-relaxed">
+                <p className={`text-sm leading-relaxed ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>
                   {card.description}
                 </p>
-                <span className={`mt-4 inline-flex items-center gap-1.5 text-sm font-medium ${styles.icon}`}>
+                <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium" style={{ color: menuColor }}>
                   Acessar
                   <svg className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -644,7 +662,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
           })}
         </div>
 
-        <p className="text-center text-slate-400 text-sm mt-12">
+        <p className={`text-center text-sm mt-12 ${isDark ? 'text-gray-500' : 'text-slate-400'}`}>
           {schoolName ? `${schoolName} · Portal de Módulos` : 'Portal de Módulos'}
         </p>
       </main>
