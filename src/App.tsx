@@ -6,6 +6,7 @@ import { StudentPreviewProvider } from './contexts/StudentPreviewContext';
 import { useStudentPreviewStore } from './stores/studentPreviewStore';
 import { ThemeProvider } from './contexts/ThemeContext';
 import StudentPreviewBanner from './components/StudentPreviewBanner';
+import ErrorBoundary from './components/ErrorBoundary';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import SistemaVendasPage from './pages/SistemaVendasPage';
@@ -176,9 +177,9 @@ function App() {
         <Routes>
           <Route path="/" element={<Navigate to={role ? "/dashboard" : "/login"} replace />} />
           <Route path="/login" element={<Login onLogin={handleLogin} role={role} />} />
-          <Route path="/dashboard" element={role ? <Dashboard role={role} /> : <Navigate to="/login" replace />} />
+          <Route path="/dashboard" element={role ? <ErrorBoundary><Dashboard role={role} /></ErrorBoundary> : <Navigate to="/login" replace />} />
           {/* Portal Pagamentos: aluno vê Minhas Parcelas; staff vê layout com menu lateral */}
-          <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador']}><FinancePortalWrapper /></PrivateRoute>}>
+          <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador']}><ErrorBoundary><FinancePortalWrapper /></ErrorBoundary></PrivateRoute>}>
             <Route index element={<DashboardFinanceiroPage />} />
             <Route path="alunos" element={<FinanceiroAlunosPage />} />
             <Route path="pix" element={<PixCobrancasPage />} />
@@ -260,7 +261,7 @@ function App() {
             <Route path="recados" element={<TeacherRecados />} />
             <Route path="perfil" element={<TeacherPerfil />} />
           </Route>
-          <Route path="/secretaria" element={<PrivateRoute allowed={['admin', 'secretaria']}><SecretariaLayout /></PrivateRoute>}>
+          <Route path="/secretaria" element={<PrivateRoute allowed={['admin', 'secretaria']}><ErrorBoundary><SecretariaLayout /></ErrorBoundary></PrivateRoute>}>
             <Route index element={<SecretariaDashboard />} />
             <Route path="caixa" element={<CashboxPage />} />
             <Route path="caixa-cofre" element={<CaixaCofrePage />} />
