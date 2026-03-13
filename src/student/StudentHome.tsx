@@ -1,10 +1,11 @@
 import { getCurrentUser } from '../lib/storage';
-import { getCourses, getTurmas, getDisciplinas, getStudentEnrollments, getEvents, type DisciplinaItem, type EventItem } from '../lib/supabaseService';
+import { getCourses, getTurmas, getDisciplinas, getStudentEnrollments, getEvents, getEnrollmentsFromTable, getFinancePaymentsForStudent, type DisciplinaItem, type EventItem } from '../lib/supabaseService';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { isVercelPortal } from '../lib/vercelFinance';
+import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
 import { VideoCameraIcon, PlayIcon } from '@heroicons/react/24/solid';
 
 function isStudentRole(role: string): boolean {
@@ -18,9 +19,11 @@ export default function StudentHome() {
   const [studentInfo, setStudentInfo] = useState<any>(null);
   const [nextClasses, setNextClasses] = useState<(EventItem & { disciplinaName?: string; turmaName?: string })[]>([]);
   const [now, setNow] = useState(Date.now());
+  const [financeAlerts, setFinanceAlerts] = useState<{ emAtraso: number; proxVencer: number; totalAtraso: number }>({ emAtraso: 0, proxVencer: 0, totalAtraso: 0 });
 
   useEffect(() => {
     loadData();
+    if (isVercelPortal()) loadFinanceAlerts();
   }, [isPreviewMode, currentStudent?.id]);
 
   // Atualizar 'now' a cada 30 segundos para verificar aulas ao vivo
@@ -45,6 +48,34 @@ export default function StudentHome() {
   const formatTime = (dateStr: string) => {
     const date = new Date(dateStr);
     return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const loadFinanceAlerts = async () => {
+    try {
+      const user = getCurrentUser();
+      if (!user?.id) return;
+      const enrollments = await getEnrollmentsFromTable();
+      const myEnrollments = enrollments.filter(e => e.student_id === user.id || (e as any).user_id === user.id);
+      const hoje = new Date().toISOString().slice(0, 10);
+      const em5dias = new Date();
+      em5dias.setDate(em5dias.getDate() + 5);
+      const limiteProx = em5dias.toISOString().slice(0, 10);
+
+      let emAtraso = 0, proxVencer = 0, totalAtraso = 0;
+      for (const enrollment of myEnrollments) {
+        const parcelas = computeParcelasFromEnrollment(enrollment);
+        const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
+        const payMap = new Map(payments.map(p => [p.parcela_numero, true]));
+        for (const p of parcelas) {
+          if (payMap.has(p.numero)) continue;
+          if (p.data_vencimento < hoje) { emAtraso++; totalAtraso += p.valor_parcela; }
+          else if (p.data_vencimento <= limiteProx) { proxVencer++; }
+        }
+      }
+      setFinanceAlerts({ emAtraso, proxVencer, totalAtraso });
+    } catch (err) {
+      console.error('Erro ao carregar alertas financeiros:', err);
+    }
   };
 
   const loadData = async () => {
@@ -210,6 +241,39 @@ export default function StudentHome() {
           </div>
         </div>
       </div>
+
+      {/* Alertas financeiros */}
+      {isVercelPortal() && (financeAlerts.emAtraso > 0 || financeAlerts.proxVencer > 0) && (
+        <Link to="/aluno/parcelas" className="block">
+          <div className={`rounded-2xl p-5 border transition-all hover:scale-[1.01] ${
+            financeAlerts.emAtraso > 0
+              ? (isDark ? 'bg-red-500/20 border-red-400/30' : 'bg-red-50 border-red-200')
+              : (isDark ? 'bg-yellow-500/20 border-yellow-400/30' : 'bg-yellow-50 border-yellow-200')
+          }`}>
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-full flex items-center justify-center text-lg ${
+                financeAlerts.emAtraso > 0 ? 'bg-red-100 text-red-600' : 'bg-yellow-100 text-yellow-600'
+              }`}>
+                {financeAlerts.emAtraso > 0 ? '!' : '⏰'}
+              </div>
+              <div className="flex-1">
+                {financeAlerts.emAtraso > 0 && (
+                  <p className={`font-semibold text-sm ${isDark ? 'text-red-300' : 'text-red-700'}`}>
+                    {financeAlerts.emAtraso} parcela{financeAlerts.emAtraso > 1 ? 's' : ''} em atraso
+                    {' '}({new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(financeAlerts.totalAtraso)})
+                  </p>
+                )}
+                {financeAlerts.proxVencer > 0 && (
+                  <p className={`text-sm ${isDark ? 'text-yellow-300' : 'text-yellow-700'}`}>
+                    {financeAlerts.proxVencer} parcela{financeAlerts.proxVencer > 1 ? 's' : ''} vencendo nos próximos 5 dias
+                  </p>
+                )}
+              </div>
+              <span className={`text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Ver parcelas →</span>
+            </div>
+          </div>
+        </Link>
+      )}
 
       {/* Próximas Aulas */}
       <div className={`rounded-2xl p-6 border ${isDark ? 'bg-white/10 backdrop-blur-xl border-white/20' : 'bg-white border-[#FEE7B6] shadow'}`}>

@@ -21,6 +21,7 @@ import {
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
+import { gerarReciboPDF } from './reciboService';
 import { getAuthToken } from '../../lib/authToken';
 import { supabase } from '../../lib/supabase';
 import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
@@ -762,13 +763,31 @@ export default function FinanceiroAlunosPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     {p.status === 'pago' && (
-                      <button
-                        type="button"
-                        onClick={() => setCancelarModal({ parcela: p })}
-                        className="px-4 py-2 rounded-lg bg-red-100 text-red-700 font-medium hover:bg-red-200 text-sm border border-red-200"
-                      >
-                        Cancelar pagamento
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => gerarReciboPDF({
+                            studentName: selectedStudent?.name || 'Aluno',
+                            studentCpf: (selectedStudent as any)?.cpf || undefined,
+                            courseName: selectedCourse?.name,
+                            parcelaNumero: p.numero,
+                            valorParcela: p.valor_parcela,
+                            valorPago: p.valor_pago ?? p.valor_parcela,
+                            dataPagamento: p.data_pagamento || '',
+                            dataVencimento: p.data_vencimento,
+                          })}
+                          className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-medium hover:bg-blue-200 text-sm border border-blue-200"
+                        >
+                          Recibo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelarModal({ parcela: p })}
+                          className="px-4 py-2 rounded-lg bg-red-100 text-red-700 font-medium hover:bg-red-200 text-sm border border-red-200"
+                        >
+                          Cancelar pagamento
+                        </button>
+                      </>
                     )}
                     {(p.status === 'pendente' || p.status === 'em_atraso') && (
                       <button

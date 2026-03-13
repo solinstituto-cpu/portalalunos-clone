@@ -10,6 +10,7 @@ import { getCurrentUser } from '../../lib/storage';
 import { useStudentPreviewStore } from '../../stores/studentPreviewStore';
 import { useStudentPreview } from '../../contexts/StudentPreviewContext';
 import { getStudents, getCourses, getStudent, getEnrollmentsFromTable, type StudentEnrollment, type CourseItem } from '../../lib/supabaseService';
+import { gerarReciboPDF } from './reciboService';
 import {
   getParcelasWithStatusByEnrollment,
   type ParcelasSummary,
@@ -370,9 +371,27 @@ export default function MinhasParcelasPage() {
                       )}
                     </div>
                     {p.status === 'pago' && (
-                      <span className="bg-green-100 text-green-700 px-4 py-2 rounded-lg font-semibold text-sm">
-                        ✅ Pago
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="bg-green-100 text-green-700 px-4 py-2 rounded-lg font-semibold text-sm">
+                          Pago
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => gerarReciboPDF({
+                            studentName: student?.name || 'Aluno',
+                            studentCpf: (student as any)?.cpf || undefined,
+                            courseName: selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id)?.name : undefined,
+                            parcelaNumero: p.numero,
+                            valorParcela: p.valor_parcela,
+                            valorPago: p.valor_pago ?? p.valor_parcela,
+                            dataPagamento: p.data_pagamento || '',
+                            dataVencimento: p.data_vencimento,
+                          })}
+                          className="bg-blue-100 text-blue-700 hover:bg-blue-200 px-3 py-2 rounded-lg font-medium text-xs transition-colors"
+                        >
+                          Recibo
+                        </button>
+                      </div>
                     )}
                     {(p.status === 'pendente' || p.status === 'em_atraso') && (
                       <div className="flex flex-wrap items-center gap-2">

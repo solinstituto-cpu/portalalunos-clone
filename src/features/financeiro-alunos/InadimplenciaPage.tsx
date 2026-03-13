@@ -1,0 +1,217 @@
+import { useState, useEffect, useMemo } from 'react';
+import { useTheme } from '../../hooks/useTheme';
+import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { computeParcelasFromEnrollment } from './financeService';
+
+function formatCurrency(v: number) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+}
+
+interface Inadimplente {
+  studentId: string;
+  name: string;
+  email: string;
+  phone: string;
+  courseName: string;
+  totalDevido: number;
+  parcelasAtraso: number;
+  diasAtraso: number;
+  primeiraVencida: string;
+}
+
+export default function InadimplenciaPage() {
+  const { isDark } = useTheme();
+  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<Inadimplente[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [filterCourse, setFilterCourse] = useState('');
+  const [filterFaixa, setFilterFaixa] = useState('');
+  const [search, setSearch] = useState('');
+
+  useEffect(() => { loadData(); }, []);
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [students, enrollments, coursesData] = await Promise.all([
+        getStudents(),
+        getEnrollmentsFromTable(),
+        getCourses(),
+      ]);
+      setCourses(coursesData);
+
+      const hoje = new Date().toISOString().slice(0, 10);
+      const studentMap = new Map(students.map(s => [s.id, s]));
+      const courseMap = new Map(coursesData.map(c => [c.id, c.name]));
+      const inadMap = new Map<string, Inadimplente>();
+
+      for (const enrollment of enrollments) {
+        const parcelas = computeParcelasFromEnrollment(enrollment);
+        const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
+        const payMap = new Map(payments.map(p => [p.parcela_numero, p]));
+        const student = studentMap.get(enrollment.student_id);
+
+        for (const p of parcelas) {
+          if (payMap.has(p.numero)) continue;
+          if (p.data_vencimento >= hoje) continue;
+
+          const dias = Math.floor((new Date(hoje).getTime() - new Date(p.data_vencimento).getTime()) / 86400000);
+          const key = `${enrollment.student_id}-${enrollment.id}`;
+          const existing = inadMap.get(key);
+
+          if (existing) {
+            existing.totalDevido += p.valor_parcela;
+            existing.parcelasAtraso++;
+            existing.diasAtraso = Math.max(existing.diasAtraso, dias);
+            if (p.data_vencimento < existing.primeiraVencida) existing.primeiraVencida = p.data_vencimento;
+          } else {
+            inadMap.set(key, {
+              studentId: enrollment.student_id,
+              name: student?.name || 'Aluno',
+              email: student?.email || '',
+              phone: (student as any)?.phone || '',
+              courseName: courseMap.get(enrollment.course_id || '') || '-',
+              totalDevido: p.valor_parcela,
+              parcelasAtraso: 1,
+              diasAtraso: dias,
+              primeiraVencida: p.data_vencimento,
+            });
+          }
+        }
+      }
+
+      setData(Array.from(inadMap.values()).sort((a, b) => b.diasAtraso - a.diasAtraso));
+    } catch (err) {
+      console.error('Erro ao carregar inadimplência:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const filtered = useMemo(() => {
+    return data.filter(a => {
+      if (filterCourse && a.courseName !== filterCourse) return false;
+      if (filterFaixa === '30' && a.diasAtraso < 30) return false;
+      if (filterFaixa === '60' && a.diasAtraso < 60) return false;
+      if (filterFaixa === '90' && a.diasAtraso < 90) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        if (!a.name.toLowerCase().includes(q) && !a.email.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+  }, [data, filterCourse, filterFaixa, search]);
+
+  const totalDevido = filtered.reduce((s, a) => s + a.totalDevido, 0);
+  const totalParcelas = filtered.reduce((s, a) => s + a.parcelasAtraso, 0);
+
+  const exportCSV = () => {
+    const BOM = '\uFEFF';
+    const headers = ['Aluno', 'Email', 'Telefone', 'Curso', 'Parcelas em atraso', 'Dias atraso', 'Total devido', 'Primeira vencida'];
+    const rows = filtered.map(a => [
+      a.name, a.email, a.phone, a.courseName,
+      String(a.parcelasAtraso), String(a.diasAtraso),
+      a.totalDevido.toFixed(2).replace('.', ','),
+      new Date(a.primeiraVencida + 'T12:00:00').toLocaleDateString('pt-BR'),
+    ]);
+    const csv = BOM + [headers.join(';'), ...rows.map(r => r.map(c => `"${c}"`).join(';'))].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `inadimplencia_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
+  if (loading) {
+    return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-500" /></div>;
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Relatório de Inadimplência</h1>
+          <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+            {filtered.length} alunos inadimplentes · {totalParcelas} parcelas · {formatCurrency(totalDevido)} em atraso
+          </p>
+        </div>
+        {filtered.length > 0 && (
+          <button onClick={exportCSV} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium">
+            Exportar CSV
+          </button>
+        )}
+      </div>
+
+      <div className={`rounded-xl p-4 border ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <input
+            type="text"
+            placeholder="Buscar por nome ou email..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className={`px-3 py-2 border rounded-lg text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}
+          />
+          <select
+            value={filterCourse}
+            onChange={e => setFilterCourse(e.target.value)}
+            className={`px-3 py-2 border rounded-lg text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}
+          >
+            <option value="">Todos os cursos</option>
+            {courses.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+          </select>
+          <select
+            value={filterFaixa}
+            onChange={e => setFilterFaixa(e.target.value)}
+            className={`px-3 py-2 border rounded-lg text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}
+          >
+            <option value="">Qualquer atraso</option>
+            <option value="30">30+ dias</option>
+            <option value="60">60+ dias</option>
+            <option value="90">90+ dias</option>
+          </select>
+        </div>
+      </div>
+
+      <div className={`rounded-xl shadow-sm border overflow-hidden ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
+        {filtered.length === 0 ? (
+          <div className="p-8 text-center text-gray-400">Nenhum aluno inadimplente encontrado</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className={isDark ? 'bg-gray-700/50' : 'bg-gray-50'}>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Aluno</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Contato</th>
+                  <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Parcelas</th>
+                  <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Dias atraso</th>
+                  <th className={`px-4 py-3 text-right text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Total devido</th>
+                </tr>
+              </thead>
+              <tbody className={`divide-y ${isDark ? 'divide-gray-700' : 'divide-gray-100'}`}>
+                {filtered.map((a, i) => (
+                  <tr key={i} className={isDark ? 'hover:bg-gray-700/50' : 'hover:bg-gray-50'}>
+                    <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>{a.name}</td>
+                    <td className={`px-4 py-3 text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{a.courseName}</td>
+                    <td className={`px-4 py-3 text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                      {a.email && <div>{a.email}</div>}
+                      {a.phone && <div>{a.phone}</div>}
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">{a.parcelasAtraso}</span>
+                    </td>
+                    <td className={`px-4 py-3 text-center text-sm font-bold ${a.diasAtraso > 60 ? 'text-red-500' : a.diasAtraso > 30 ? 'text-orange-500' : 'text-yellow-500'}`}>
+                      {a.diasAtraso}d
+                    </td>
+                    <td className="px-4 py-3 text-right text-sm font-bold text-red-500">{formatCurrency(a.totalDevido)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

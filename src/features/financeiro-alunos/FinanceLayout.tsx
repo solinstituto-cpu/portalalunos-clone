@@ -12,10 +12,13 @@ import { clearSession } from '../../lib/authToken';
 import { useTheme } from '../../hooks/useTheme';
 
 const menu = [
-  { label: 'INÍCIO', path: '/financeiro' },
+  { label: 'DASHBOARD', path: '/financeiro' },
   { label: '💰 FINANCEIRO ALUNOS', path: '/financeiro/alunos' },
   { label: 'PIX · COBRANÇAS', path: '/financeiro/pix' },
   { label: 'BOLETOS', path: '/financeiro/boletos' },
+  { label: '📊 INADIMPLÊNCIA', path: '/financeiro/inadimplencia' },
+  { label: '📈 RECEBIMENTOS', path: '/financeiro/recebimentos' },
+  { label: '📋 HISTÓRICO', path: '/financeiro/historico' },
 ];
 
 export default function FinanceLayout() {

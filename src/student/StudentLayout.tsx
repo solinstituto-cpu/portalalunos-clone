@@ -1,7 +1,8 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useEffect, useState, useMemo } from 'react';
 import { getLoginPath } from '../lib/basePath';
-import { getCourses, getTurmas, getStudentEnrollments, type CourseItem, type TurmaItem } from '../lib/supabaseService';
+import { getCourses, getTurmas, getStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem } from '../lib/supabaseService';
+import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
 import { getCurrentUser } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
 import { useStudentPreviewStore } from '../stores/studentPreviewStore';
@@ -43,6 +44,7 @@ export default function StudentLayout() {
   const [turma, setTurma] = useState<TurmaItem | null>(null);
   const [enrollmentsList, setEnrollmentsList] = useState<{ course: CourseItem; turma: TurmaItem }[]>([]);
   const [recadosCount, setRecadosCount] = useState(0);
+  const [parcelasAtrasoCount, setParcelasAtrasoCount] = useState(0);
   const [schoolName, setSchoolName] = useState<string | null>(null);
 
   const isDark = theme === 'dark';
@@ -56,6 +58,22 @@ export default function StudentLayout() {
   useEffect(() => {
     if (student?.id && !isPreviewActive) {
       getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
+      if (isVercelPortal()) {
+        getEnrollmentsFromTable().then(async (enrollments) => {
+          const myEnrollments = enrollments.filter(e => e.student_id === student.id);
+          const hoje = new Date().toISOString().slice(0, 10);
+          let count = 0;
+          for (const enrollment of myEnrollments) {
+            const parcelas = computeParcelasFromEnrollment(enrollment);
+            const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
+            const payMap = new Map(payments.map(p => [p.parcela_numero, true]));
+            for (const p of parcelas) {
+              if (!payMap.has(p.numero) && p.data_vencimento < hoje) count++;
+            }
+          }
+          setParcelasAtrasoCount(count);
+        }).catch(() => {});
+      }
     }
   }, [student?.id, isPreviewActive]);
 
@@ -274,6 +292,11 @@ export default function StudentLayout() {
               {item.path === '/aluno/recados' && recadosCount > 0 && (
                 <span className="min-w-[1.25rem] h-5 px-1.5 flex items-center justify-center rounded-full text-xs font-bold bg-red-500 text-white">
                   {recadosCount > 99 ? '99+' : recadosCount}
+                </span>
+              )}
+              {item.path === '/aluno/parcelas' && parcelasAtrasoCount > 0 && (
+                <span className="min-w-[1.25rem] h-5 px-1.5 flex items-center justify-center rounded-full text-xs font-bold bg-red-500 text-white">
+                  {parcelasAtrasoCount}
                 </span>
               )}
             </NavLink>

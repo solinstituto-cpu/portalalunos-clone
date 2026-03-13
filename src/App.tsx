@@ -79,6 +79,10 @@ import FinanceiroAlunosPage from './features/financeiro-alunos/FinanceiroAlunosP
 import FinancePortalWrapper from './features/financeiro-alunos/FinancePortalWrapper';
 import PixCobrancasPage from './features/financeiro-alunos/PixCobrancasPage';
 import BoletoCobrancasPage from './features/financeiro-alunos/BoletoCobrancasPage';
+import DashboardFinanceiroPage from './features/financeiro-alunos/DashboardFinanceiroPage';
+import InadimplenciaPage from './features/financeiro-alunos/InadimplenciaPage';
+import RecebimentosPage from './features/financeiro-alunos/RecebimentosPage';
+import HistoricoFinanceiroPage from './features/financeiro-alunos/HistoricoFinanceiroPage';
 import { currentUserHasPermission } from './lib/storage';
 import './App.css';
 
@@ -172,10 +176,13 @@ function App() {
           <Route path="/dashboard" element={role ? <Dashboard role={role} /> : <Navigate to="/login" replace />} />
           {/* Portal Pagamentos: aluno vê Minhas Parcelas; staff vê layout com menu lateral */}
           <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador']}><FinancePortalWrapper /></PrivateRoute>}>
-            <Route index element={<Navigate to="alunos" replace />} />
+            <Route index element={<DashboardFinanceiroPage />} />
             <Route path="alunos" element={<FinanceiroAlunosPage />} />
             <Route path="pix" element={<PixCobrancasPage />} />
             <Route path="boletos" element={<BoletoCobrancasPage />} />
+            <Route path="inadimplencia" element={<InadimplenciaPage />} />
+            <Route path="recebimentos" element={<RecebimentosPage />} />
+            <Route path="historico" element={<HistoricoFinanceiroPage />} />
           </Route>
           
           {/* Rotas específicas primeiro */}

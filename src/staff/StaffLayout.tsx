@@ -25,6 +25,7 @@ const menu = [
   { label: 'AGENDA', path: '/gestao/agenda', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: 'FREQUÊNCIA', path: '/gestao/frequencia', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: 'PLANEJAMENTO', path: '/gestao/planejamento', roles: ['admin', 'coordenador'] },
+  { label: '💰 FINANCEIRO ALUNOS', path: '/financeiro', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: '💰 PLANEJAMENTO FINANCEIRO', path: '/gestao/planejamento-financeiro', roles: ['admin', 'coordenador'] },
   { label: 'FÉRIAS E FERIADOS', path: '/gestao/ferias-feriados', roles: ['admin', 'coordenador'] },
   { label: 'MATERIAIS', path: '/gestao/materiais', roles: ['admin', 'coordenador'] },
