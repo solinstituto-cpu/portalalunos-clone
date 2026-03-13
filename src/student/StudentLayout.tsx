@@ -56,34 +56,32 @@ export default function StudentLayout() {
   }, []);
 
   useEffect(() => {
-    if (student?.id && !isPreviewActive) {
-      getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
-      if (isVercelPortal()) {
-        getEnrollmentsFromTable(student.id).then(async (enrollments) => {
-          const myEnrollments = enrollments;
-          const hoje = new Date().toISOString().slice(0, 10);
-          let count = 0;
-          for (const enrollment of myEnrollments) {
-            const parcelas = computeParcelasFromEnrollment(enrollment);
-            const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
-            const payMap = new Map(payments.map(p => [p.parcela_numero, true]));
-            for (const p of parcelas) {
-              if (!payMap.has(p.numero) && p.data_vencimento < hoje) count++;
-            }
+    if (!student?.id) return;
+    getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
+    if (isVercelPortal()) {
+      getEnrollmentsFromTable(student.id, (student as { user_id?: string }).user_id ?? student.id).then(async (enrollments) => {
+        const hoje = new Date().toISOString().slice(0, 10);
+        let count = 0;
+        for (const enrollment of enrollments) {
+          const parcelas = computeParcelasFromEnrollment(enrollment);
+          const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
+          const payMap = new Map(payments.map(p => [p.parcela_numero, true]));
+          for (const p of parcelas) {
+            if (!payMap.has(p.numero) && p.data_vencimento < hoje) count++;
           }
-          setParcelasAtrasoCount(count);
-        }).catch(() => {});
-      }
+        }
+        setParcelasAtrasoCount(count);
+      }).catch(() => {});
     }
   }, [student?.id, isPreviewActive]);
 
   useEffect(() => {
     const onRead = () => {
-      if (student?.id && !isPreviewActive) getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
+      if (student?.id) getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
     };
     window.addEventListener('recados-read', onRead);
     return () => window.removeEventListener('recados-read', onRead);
-  }, [student?.id, isPreviewActive]);
+  }, [student?.id]);
 
   useEffect(() => {
     loadData();
@@ -109,7 +107,7 @@ export default function StudentLayout() {
   }, []);
 
   const loadData = async () => {
-    // Modo "Visualizar como Aluno": usar dados do contexto, não redirecionar para login
+    // Modo "Visualizar como Aluno": usar dados do contexto e carregar enrollments
     if (isPreviewActive && currentStudent) {
       setStudent({
         id: currentStudent.id,
@@ -118,10 +116,30 @@ export default function StudentLayout() {
         courseId: currentStudent.courseId,
         turmaId: currentStudent.turmaId,
         status: 'ativo',
-        photoUrl: null
+        photoUrl: (currentStudent as { photoUrl?: string }).photoUrl ?? null,
+        user_id: (currentStudent as { user_id?: string }).user_id,
       });
       setCourse(previewCourse ? { id: previewCourse.id, name: previewCourse.name } as CourseItem : null);
       setTurma(previewTurma ? { id: previewTurma.id, name: previewTurma.name } as TurmaItem : null);
+      getEnrollmentsFromTable(currentStudent.id, (currentStudent as { user_id?: string }).user_id ?? currentStudent.id)
+        .then((enrollments) => {
+          if (enrollments.length > 0) {
+            getCourses().then((courses) => {
+              getTurmas().then((turmas) => {
+                const list: { course: CourseItem; turma: TurmaItem }[] = [];
+                for (const e of enrollments) {
+                  const c = courses.find((x) => x.id === e.course_id);
+                  const t = turmas.find((x) => x.id === e.turma_id);
+                  if (c && t) list.push({ course: c, turma: t });
+                }
+                setEnrollmentsList(list);
+              });
+            });
+          } else {
+            setEnrollmentsList([]);
+          }
+        })
+        .catch(() => setEnrollmentsList([]));
       return;
     }
 

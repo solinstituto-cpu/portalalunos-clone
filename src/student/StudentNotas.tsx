@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
   getGrades, getExams, getDisciplinas, getCourses, getStudents, getEvents, getStudentEnrollments,
-  getTurmaExamsFromSupabase, getStudentAttemptsForExam,
+  getEnrollmentsFromTable, getTurmaExamsFromSupabase, getStudentAttemptsForExam,
   type GradeItem, type DisciplinaItem, type CourseItem 
 } from '../lib/supabaseService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import { useTheme } from '../contexts/ThemeContext';
+import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { 
   getPracticalGrades, 
   getStudentBonuses,
@@ -53,56 +54,55 @@ export default function StudentNotas() {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
 
+  const { isPreviewMode, currentStudent } = useStudentPreview();
+
   useEffect(() => {
     loadData();
-  }, []);
+  }, [isPreviewMode, currentStudent?.id]);
 
   const loadData = async () => {
     const user = getCurrentUser();
-    if (!user || !isStudentRole(user.role)) {
+    const isPreviewWithStudent = isPreviewMode && currentStudent;
+    if (!isPreviewWithStudent && (!user || !isStudentRole(user.role))) {
       setLoading(false);
       return;
     }
 
-    setStudentName(user.name || 'Aluno');
+    setStudentName(isPreviewWithStudent ? currentStudent!.name : (user?.name || 'Aluno'));
 
     try {
-      // Buscar configurações da escola para critérios de aprovação
       const schoolSettings = await getSchoolSettings();
-      // Converter nota de aprovação de escala 0-10 para percentual 0-100
       const minAvgPct = schoolSettings ? (schoolSettings.min_average_approval ?? 7.0) * 10 : 60;
       const minFrequency = schoolSettings?.min_frequency_approval ?? 75;
-      
       if (schoolSettings) {
-        setApprovalCriteria({
-          minAverage: minAvgPct,
-          minFrequency: minFrequency,
-        });
+        setApprovalCriteria({ minAverage: minAvgPct, minFrequency });
       }
 
-      // Buscar o StudentItem pelo user_id
       const studentsData = await getStudents();
-      const student = studentsData.find(s => s.user_id === user.id);
+      const student = isPreviewWithStudent
+        ? studentsData.find((s: { id?: string; user_id?: string }) => s.id === currentStudent!.id || s.user_id === currentStudent!.id)
+        : studentsData.find((s: { user_id?: string }) => s.user_id === user!.id);
 
+      const effectiveId = isPreviewWithStudent ? currentStudent!.id : user!.id;
       const [allGrades, allExams, disciplinas, courses, events, enrollments] = await Promise.all([
         getGrades(),
         getExams(),
         getDisciplinas(),
         getCourses(),
         getEvents(),
-        getStudentEnrollments(user.id)
+        isPreviewWithStudent ? getEnrollmentsFromTable(currentStudent!.id, currentStudent!.id) : getStudentEnrollments(effectiveId),
       ]);
 
       const enrolledCourseIds = enrollments.length > 0
         ? [...new Set(enrollments.map((e) => e.course_id).filter(Boolean))]
-        : (user.courseId ? [user.courseId] : []);
+        : (isPreviewWithStudent ? (currentStudent!.courseId ? [currentStudent!.courseId] : []) : (user!.courseId ? [user!.courseId] : []));
       const enrolledTurmaIds = enrollments.length > 0
         ? new Set(enrollments.map((e) => e.turma_id).filter(Boolean))
-        : (user.turmaId ? new Set([user.turmaId]) : new Set<string>());
+        : (isPreviewWithStudent ? (currentStudent!.turmaId ? new Set([currentStudent!.turmaId]) : new Set<string>()) : (user!.turmaId ? new Set([user!.turmaId]) : new Set<string>()));
 
       const userCourse = enrolledCourseIds.length > 0
         ? courses.find((c) => c.id === enrolledCourseIds[0])
-        : courses.find((c) => c.id === user.courseId);
+        : courses.find((c) => c.id === (isPreviewWithStudent ? currentStudent!.courseId : user!.courseId));
       setCourse(userCourse || null);
 
       const courseDisciplinas = disciplinas.filter((d) => d.course_id && enrolledCourseIds.includes(d.course_id));
@@ -154,8 +154,8 @@ export default function StudentNotas() {
 
         for (const event of disciplinaEvents) {
           const attendanceList = event.attendance_list || [];
-          const studentAttendance = attendanceList.find(a => 
-            a.studentId === student?.id || a.studentId === user.id
+          const studentAttendance = attendanceList.find((a: { studentId?: string }) => 
+            a.studentId === student?.id || a.studentId === (isPreviewWithStudent ? currentStudent!.id : user!.id)
           );
           if (studentAttendance?.present) {
             present++;

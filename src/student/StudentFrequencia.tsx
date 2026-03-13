@@ -1,7 +1,8 @@
 import { useEffect, useState, useMemo } from 'react';
-import { getEvents, getDisciplinas, getStudents, getStudentEnrollments, getAttendanceByStudent, type EventItem, type DisciplinaItem, type AttendanceItem } from '../lib/supabaseService';
+import { getEvents, getDisciplinas, getStudents, getStudentEnrollments, getEnrollmentsFromTable, getAttendanceByStudent, type EventItem, type DisciplinaItem, type AttendanceItem } from '../lib/supabaseService';
 import { getCurrentUser } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
+import { useStudentPreview } from '../contexts/StudentPreviewContext';
 
 // Verifica se é role de aluno (aceita variações)
 function isStudentRole(role: string): boolean {
@@ -31,27 +32,31 @@ export default function StudentFrequencia() {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
 
+  const { isPreviewMode, currentStudent } = useStudentPreview();
+
   useEffect(() => {
     loadData();
-  }, []);
+  }, [isPreviewMode, currentStudent?.id]);
 
   const loadData = async () => {
     const user = getCurrentUser();
-    if (!user || !isStudentRole(user.role)) {
+    const isPreviewWithStudent = isPreviewMode && currentStudent;
+    if (!isPreviewWithStudent && (!user || !isStudentRole(user.role))) {
       setLoading(false);
       return;
     }
 
+    const effectiveId = isPreviewWithStudent ? currentStudent!.id : user!.id;
     try {
       const [disciplinasData, studentsData, allEvents, enrollments] = await Promise.all([
         getDisciplinas(),
         getStudents(),
         getEvents(),
-        getStudentEnrollments(user.id)
+        isPreviewWithStudent ? getEnrollmentsFromTable(currentStudent!.id, currentStudent!.id) : getStudentEnrollments(effectiveId),
       ]);
       setDisciplinas(disciplinasData);
 
-      const student = studentsData.find((s) => s.user_id === user.id);
+      const student = studentsData.find((s: { user_id?: string; id?: string }) => s.user_id === effectiveId || s.id === effectiveId);
       if (!student) {
         setLoading(false);
         return;
@@ -75,7 +80,9 @@ export default function StudentFrequencia() {
         if (enrolledTurmaIds?.size && event.turma_id && enrolledTurmaIds.has(event.turma_id)) return true;
         if (enrolledCourseIds?.size && event.course_id && enrolledCourseIds.has(event.course_id)) return true;
         if (!enrolledTurmaIds?.size) {
-          return event.turma_id === user.turmaId || event.course_id === user.courseId;
+          const turmaId = isPreviewWithStudent ? currentStudent!.turmaId : user!.turmaId;
+          const courseId = isPreviewWithStudent ? currentStudent!.courseId : user!.courseId;
+          return event.turma_id === turmaId || event.course_id === courseId;
         }
         return false;
       });

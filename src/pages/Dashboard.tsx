@@ -259,21 +259,22 @@ export default function Dashboard({ role }: { role?: string | null }) {
 
   // Carrega os números dos cards de resumo (aulas esta semana, frequência, materiais novos)
   useEffect(() => {
-    if (!isStudent || isPreviewMode) return;
-    const user = getCurrentUser();
-    const userId = user?.id;
-    if (!userId) return;
+    const effectiveUserId = isPreviewMode && currentStudent ? currentStudent.id : getCurrentUser()?.id;
+    if (!isStudent || !effectiveUserId) return;
 
     let cancelled = false;
     (async () => {
       try {
+        const user = getCurrentUser();
         const [events, materials, enrollments, disciplinas, courses, attendance] = await Promise.all([
           getEvents(),
           getMaterials(),
-          getStudentEnrollments(userId),
+          isPreviewMode && currentStudent
+            ? getEnrollmentsFromTable(currentStudent.id, currentStudent.id)
+            : getStudentEnrollments(effectiveUserId),
           getDisciplinas(),
           getCourses(),
-          getAttendanceByStudent(userId).catch(() => []),
+          getAttendanceByStudent(effectiveUserId).catch(() => []),
         ]);
 
         if (cancelled) return;
@@ -283,6 +284,8 @@ export default function Dashboard({ role }: { role?: string | null }) {
         const weekEnd = endOfWeekMs(now);
         const enrolledTurmaIds = new Set(enrollments.map((e: { turma_id: string }) => e.turma_id));
         const enrolledCourseIds = new Set(enrollments.map((e: { course_id: string }) => e.course_id));
+        if (currentStudent?.turmaId) enrolledTurmaIds.add(currentStudent.turmaId);
+        if (currentStudent?.courseId) enrolledCourseIds.add(currentStudent.courseId);
         if (user?.turmaId) enrolledTurmaIds.add(user.turmaId);
         if (user?.courseId) enrolledCourseIds.add(user.courseId);
 
@@ -333,17 +336,15 @@ export default function Dashboard({ role }: { role?: string | null }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [isStudent, isPreviewMode]);
+  }, [isStudent, isPreviewMode, currentStudent?.id]);
 
   // Carrega parcelas em atraso e recados não lidos (para marcadores nos cards)
   useEffect(() => {
-    if (!isStudent || isPreviewMode) return;
-    const user = getCurrentUser();
-    const userId = user?.id;
-    if (!userId) return;
-    getRecadosUnreadCount('student', userId).then(setStatsRecados).catch(() => {});
+    const effectiveUserId = isPreviewMode && currentStudent ? currentStudent.id : getCurrentUser()?.id;
+    if (!isStudent || !effectiveUserId) return;
+    getRecadosUnreadCount('student', effectiveUserId).then(setStatsRecados).catch(() => {});
     if (isVercelPortal()) {
-      getEnrollmentsFromTable(undefined, userId).then(async (enrollments) => {
+      getEnrollmentsFromTable(currentStudent?.id ?? effectiveUserId, effectiveUserId).then(async (enrollments) => {
         const hoje = new Date().toISOString().slice(0, 10);
         let count = 0;
         for (const e of enrollments) {
@@ -357,18 +358,18 @@ export default function Dashboard({ role }: { role?: string | null }) {
         setStatsParcelasAtraso(count);
       }).catch(() => {});
     }
-  }, [isStudent, isPreviewMode]);
+  }, [isStudent, isPreviewMode, currentStudent?.id]);
 
   useEffect(() => {
+    const effectiveUserId = isPreviewMode && currentStudent ? currentStudent.id : getCurrentUser()?.id;
     const onRead = () => {
-      const user = getCurrentUser();
-      if (user?.id && isStudent && !isPreviewMode) {
-        getRecadosUnreadCount('student', user.id).then(setStatsRecados).catch(() => {});
+      if (effectiveUserId && isStudent) {
+        getRecadosUnreadCount('student', effectiveUserId).then(setStatsRecados).catch(() => {});
       }
     };
     window.addEventListener('recados-read', onRead);
     return () => window.removeEventListener('recados-read', onRead);
-  }, [isStudent, isPreviewMode]);
+  }, [isStudent, isPreviewMode, currentStudent?.id]);
 
   // Se for professor, redireciona direto para o painel
   useEffect(() => {

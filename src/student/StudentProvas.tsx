@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
 import { 
-  getExams, getGrades, getDisciplinas, getStudents, getStudentEnrollments, getTurmaExamsFromSupabase,
+  getExams, getGrades, getDisciplinas, getStudents, getStudentEnrollments, getEnrollmentsFromTable, getTurmaExamsFromSupabase,
   getTurmaExamById, getQuestionsByDisciplina, saveStudentExamAttempt, getStudentAttemptsForExam,
   getExamQuestionsByIds,
   type ExamItem, type GradeItem, type ExamQuestionRow, type StudentAttemptRow 
@@ -84,21 +84,18 @@ export default function StudentProvas() {
       return;
     }
 
-    const userId = isPreviewWithStudent ? currentStudent.id : user?.id;
+    const effectiveId = isPreviewWithStudent ? currentStudent.id : user?.id;
     try {
-      let student: { id: string } | undefined;
-      if (isPreviewWithStudent) {
-        student = { id: currentStudent.id };
-      } else if (user) {
-        const studentsData = await getStudents();
-        student = studentsData.find(s => s.user_id === user.id);
-      }
+      const studentsData = await getStudents();
+      const student = isPreviewWithStudent
+        ? studentsData.find((s: { id?: string; user_id?: string }) => s.id === effectiveId || s.user_id === effectiveId)
+        : (user ? studentsData.find((s: { user_id?: string }) => s.user_id === user.id) : undefined);
 
       const [allExams, allGrades, disciplinas, enrollments] = await Promise.all([
         getExams(),
         getGrades(),
         getDisciplinas(),
-        userId ? getStudentEnrollments(userId) : Promise.resolve([])
+        effectiveId ? (isPreviewWithStudent ? getEnrollmentsFromTable(student?.id ?? effectiveId, effectiveId) : getStudentEnrollments(effectiveId)) : Promise.resolve([])
       ]);
 
       const courseId = isPreviewWithStudent ? currentStudent.courseId : user?.courseId;

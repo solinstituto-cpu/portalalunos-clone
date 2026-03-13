@@ -2,11 +2,12 @@ import { useEffect, useState, useMemo } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
   getEvents, getDisciplinas, getTurmas, getTeachers, getStudentEnrollments,
-  getCourses, getRooms,
+  getEnrollmentsFromTable, getCourses, getRooms,
   type EventItem, type DisciplinaItem, type TurmaItem, type TeacherItem 
 } from '../lib/supabaseService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import { useTheme } from '../contexts/ThemeContext';
+import { useStudentPreview } from '../contexts/StudentPreviewContext';
 
 // Verifica se é role de aluno (aceita variações)
 function isStudentRole(role: string): boolean {
@@ -76,25 +77,28 @@ export default function StudentAgenda() {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
 
+  const { isPreviewMode, currentStudent } = useStudentPreview();
+
   useEffect(() => {
     loadData();
-  }, []);
+  }, [isPreviewMode, currentStudent?.id]);
 
   const loadData = async () => {
     const user = getCurrentUser();
-    
-    if (!user || !isStudentRole(user.role)) {
+    const isPreviewWithStudent = isPreviewMode && currentStudent;
+    if (!isPreviewWithStudent && (!user || !isStudentRole(user.role))) {
       setLoading(false);
       return;
     }
 
+    const effectiveId = isPreviewWithStudent ? currentStudent!.id : user!.id;
     try {
       const [allEvents, disciplinasData, turmasData, teachersData, enrollments, coursesData, roomsData, schoolSettings] = await Promise.all([
         getEvents(),
         getDisciplinas(),
         getTurmas(),
         getTeachers(),
-        getStudentEnrollments(user.id),
+        isPreviewWithStudent ? getEnrollmentsFromTable(currentStudent!.id, currentStudent!.id) : getStudentEnrollments(effectiveId),
         getCourses(),
         getRooms(),
         getSchoolSettings()
@@ -118,7 +122,9 @@ export default function StudentAgenda() {
         if (enrolledTurmaIds?.size && event.turma_id && enrolledTurmaIds.has(event.turma_id)) return true;
         if (enrolledCourseIds?.size && event.course_id && enrolledCourseIds.has(event.course_id)) return true;
         if (!enrolledTurmaIds?.size) {
-          return event.turma_id === user.turmaId || event.course_id === user.courseId;
+          const turmaId = isPreviewWithStudent ? currentStudent!.turmaId : user!.turmaId;
+          const courseId = isPreviewWithStudent ? currentStudent!.courseId : user!.courseId;
+          return event.turma_id === turmaId || event.course_id === courseId;
         }
         return false;
       }).sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());

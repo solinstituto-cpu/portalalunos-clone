@@ -74,7 +74,8 @@ export default function MinhasParcelasPage() {
       setError(null);
       let s: StudentItem | null = null;
       if (isPreviewActive && currentStudentPreview) {
-        s = await getStudent(currentStudentPreview.id);
+        const list = await getStudents();
+        s = list.find((x) => x.user_id === currentStudentPreview.id || x.id === currentStudentPreview.id) ?? null;
       } else {
         const user = getCurrentUser();
         if (!user) {
