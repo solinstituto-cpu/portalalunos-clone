@@ -5,7 +5,7 @@
  * Segurança: Origin; userId do JWT (Authorization) ou do body; studentId deve pertencer ao userId.
  */
 import { createClient } from '@supabase/supabase-js';
-import { getAuthPayload } from '../lib/requireAuth';
+import { getAuthPayload } from './lib/requireAuth.js';
 
 const MP_API = 'https://api.mercadopago.com/v1/payments';
 

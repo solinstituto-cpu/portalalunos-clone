@@ -4,7 +4,7 @@
  * Requer: Authorization Bearer (JWT) com role de staff (admin, funcionario, coordenador, etc.).
  */
 import { createClient } from '@supabase/supabase-js';
-import { requireStaff, jsonResponse } from '../lib/requireAuth';
+import { requireStaff, jsonResponse } from '../lib/requireAuth.js';
 
 function addMonths(dateStr: string, months: number): string {
   const d = new Date(dateStr + 'T12:00:00');

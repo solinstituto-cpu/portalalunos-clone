@@ -2,7 +2,7 @@
  * Helpers para APIs que exigem JWT.
  * Ler Authorization: Bearer <token> e validar com JWT_SECRET.
  */
-import { verifyJwt, type JwtPayload } from './jwt';
+import { verifyJwt, type JwtPayload } from './jwt.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 

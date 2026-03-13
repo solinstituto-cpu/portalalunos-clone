@@ -5,8 +5,8 @@
  * Atualiza a senha do usuário para hash PBKDF2 (seguro).
  */
 import { createClient } from '@supabase/supabase-js';
-import { requireStaff, jsonResponse } from '../lib/requireAuth';
-import { hashPassword } from '../lib/password';
+import { requireStaff, jsonResponse } from '../lib/requireAuth.js';
+import { hashPassword } from '../lib/password.js';
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://drmschool.com.br,https://portalalunos.vercel.app,http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
 

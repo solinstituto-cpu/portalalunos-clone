@@ -5,8 +5,8 @@
  * O token é JWT assinado com JWT_SECRET; use em Authorization: Bearer <token>.
  */
 import { createClient } from '@supabase/supabase-js';
-import { signJwt } from '../lib/jwt';
-import { verifyPassword } from '../lib/password';
+import { signJwt } from '../lib/jwt.js';
+import { verifyPassword } from '../lib/password.js';
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://drmschool.com.br,https://portalalunos.vercel.app,http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
 

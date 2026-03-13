@@ -4,7 +4,7 @@
  * Requer: Authorization Bearer (JWT) com role de staff.
  */
 import { createClient } from '@supabase/supabase-js';
-import { requireStaff, jsonResponse } from '../lib/requireAuth';
+import { requireStaff, jsonResponse } from '../lib/requireAuth.js';
 
 export async function POST(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
