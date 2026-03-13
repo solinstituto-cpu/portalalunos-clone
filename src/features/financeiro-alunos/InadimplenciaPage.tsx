@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
-import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent, triggerSendNotifications, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 import { computeParcelasFromEnrollment } from './financeService';
 
 function formatCurrency(v: number) {
@@ -27,6 +27,8 @@ export default function InadimplenciaPage() {
   const [filterCourse, setFilterCourse] = useState('');
   const [filterFaixa, setFilterFaixa] = useState('');
   const [search, setSearch] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [resultadoLembrete, setResultadoLembrete] = useState<{ enviados: number; erros: number } | null>(null);
 
   useEffect(() => { loadData(); }, []);
 
@@ -105,6 +107,37 @@ export default function InadimplenciaPage() {
   const totalDevido = filtered.reduce((s, a) => s + a.totalDevido, 0);
   const totalParcelas = filtered.reduce((s, a) => s + a.parcelasAtraso, 0);
 
+  const cronSecret = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_NOTIFICATION_CRON_SECRET != null)
+    ? String(import.meta.env.VITE_NOTIFICATION_CRON_SECRET)
+    : '';
+
+  const enviarLembretes = async () => {
+    if (!cronSecret.trim()) {
+      alert('Para enviar lembretes, configure no .env a variável VITE_NOTIFICATION_CRON_SECRET com o mesmo valor do NOTIFICATION_CRON_SECRET da Edge Function (Supabase → Edge Functions → Secrets). O aviso "Lembrete de Parcelas" deve estar ativo em Gestão → Notificadores.');
+      return;
+    }
+    setEnviando(true);
+    setResultadoLembrete(null);
+    try {
+      const result = await triggerSendNotifications(cronSecret.trim());
+      if (result.ok) {
+        const results = result.results as Array<{ type: string; sent: number; errors: string[] }> | undefined;
+        const financeResult = results?.find(r => r.type?.toLowerCase().includes('parcela') || r.type?.toLowerCase().includes('financeiro') || r.type === 'Lembrete de Parcelas');
+        if (financeResult) {
+          setResultadoLembrete({ enviados: financeResult.sent, erros: financeResult.errors?.length ?? 0 });
+        }
+        const parts = results?.map(r => `${r.type}: ${r.sent} enviado(s)${r.errors?.length ? `, ${r.errors.length} erro(s)` : ''}`) ?? [];
+        alert(parts.length ? `Envio concluído.\n\n${parts.join('\n')}` : (result.message || 'Envio concluído.'));
+      } else {
+        alert(result.message || 'Erro ao enviar lembretes.');
+      }
+    } catch (e) {
+      alert('Erro ao enviar: ' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setEnviando(false);
+    }
+  };
+
   const exportCSV = () => {
     const BOM = '\uFEFF';
     const headers = ['Aluno', 'Email', 'Telefone', 'Curso', 'Parcelas em atraso', 'Dias atraso', 'Total devido', 'Primeira vencida'];
@@ -136,11 +169,32 @@ export default function InadimplenciaPage() {
             {filtered.length} alunos inadimplentes · {totalParcelas} parcelas · {formatCurrency(totalDevido)} em atraso
           </p>
         </div>
-        {filtered.length > 0 && (
-          <button onClick={exportCSV} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium">
-            Exportar CSV
-          </button>
-        )}
+        <div className="flex flex-col items-end gap-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={enviarLembretes}
+              disabled={enviando}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium"
+            >
+              {enviando ? 'Enviando...' : 'Enviar lembretes por e-mail'}
+            </button>
+            {filtered.length > 0 && (
+              <button onClick={exportCSV} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium">
+                Exportar CSV
+              </button>
+            )}
+            {resultadoLembrete && (
+              <span className={`text-sm ${resultadoLembrete.erros > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                {resultadoLembrete.enviados} enviado(s){resultadoLembrete.erros > 0 ? `, ${resultadoLembrete.erros} erro(s)` : ''}
+              </span>
+            )}
+          </div>
+          {!cronSecret.trim() && (
+            <p className={`text-xs ${isDark ? 'text-amber-400' : 'text-amber-600'}`}>
+              Defina VITE_NOTIFICATION_CRON_SECRET no .env (mesma config dos Notificadores).
+            </p>
+          )}
+        </div>
       </div>
 
       <div className={`rounded-xl p-4 border ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>

@@ -2568,7 +2568,7 @@ export async function getTodayAccessCountFromSupabase(): Promise<number> {
 // NOTIFICADORES (avisos por e-mail)
 // =============================================================================
 
-export type NotificationTypeKind = 'frequencia' | 'aniversario' | 'feriados_ferias' | 'custom';
+export type NotificationTypeKind = 'frequencia' | 'aniversario' | 'feriados_ferias' | 'financeiro' | 'custom';
 
 export interface NotificationTypeItem {
   id: string;

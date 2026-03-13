@@ -65,6 +65,26 @@ interface Holiday {
   type: string;
 }
 
+interface EnrollmentRow {
+  id: string;
+  student_id: string;
+  course_id: string;
+  num_parcelas?: number;
+  data_vencimento?: string;
+  valor_com_desconto?: number;
+  valor_sem_desconto?: number;
+}
+
+function addMonths(dateStr: string, months: number): string {
+  const d = new Date(dateStr + "T12:00:00");
+  d.setMonth(d.getMonth() + months);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatCurrencyBr(v: number): string {
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
+}
+
 function replacePlaceholders(text: string, data: Record<string, string>): string {
   let out = text;
   for (const [key, value] of Object.entries(data)) {
@@ -280,6 +300,103 @@ Deno.serve(async (req) => {
           if (!res.ok) errors.push(`${st.email}: ${await res.text()}`);
           else sent++;
         }
+      }
+      results.push({ type: item.name, sent, errors });
+    } else if (item.type === "financeiro") {
+      const diasAntesVencimento = Number(item.config.dias_antes_vencimento ?? 5);
+      const hoje = effectiveToday;
+      const emNdias = new Date(hoje + "T12:00:00");
+      emNdias.setDate(emNdias.getDate() + diasAntesVencimento);
+      const limiteProx = emNdias.toISOString().slice(0, 10);
+
+      const { data: enrollments } = await supabase.from("student_enrollments").select("id, student_id, course_id, num_parcelas, data_vencimento, valor_com_desconto, valor_sem_desconto").order("created_at");
+      const { data: allPayments } = await supabase.from("student_finance_payments").select("student_id, parcela_numero, enrollment_id");
+
+      const paySet = new Set<string>();
+      for (const p of allPayments || []) {
+        if (p.enrollment_id) paySet.add(`${p.enrollment_id}-${p.parcela_numero}`);
+        else paySet.add(`${p.student_id}-${p.parcela_numero}`);
+      }
+
+      const { data: students } = await supabase.from("students").select("id, name, email");
+      const studentMap = new Map((students || []).map((s: { id: string; name?: string; email?: string }) => [s.id, s]));
+      const { data: courses } = await supabase.from("courses").select("id, name");
+      const courseMap = new Map((courses || []).map((c: { id: string; name?: string }) => [c.id, c.name]));
+
+      const alunosParaLembrete = new Map<string, { name: string; email: string; parcelas: { numero: number; vencimento: string; valor: number; emAtraso: boolean; diasAtraso?: number }[]; courseName: string }>();
+
+      for (const enrollment of (enrollments || []) as EnrollmentRow[]) {
+        const n = enrollment.num_parcelas ?? 0;
+        const valorParcela = Number(enrollment.valor_com_desconto ?? enrollment.valor_sem_desconto ?? 0);
+        const primeiraData = enrollment.data_vencimento?.slice(0, 10);
+        if (n <= 0 || !primeiraData) continue;
+
+        const student = studentMap.get(enrollment.student_id) as { name?: string; email?: string } | undefined;
+        const email = student?.email?.trim();
+        if (!email) continue;
+
+        const courseName = (courseMap.get(enrollment.course_id || "") as string) || "Curso";
+
+        for (let i = 1; i <= n; i++) {
+          const dataVenc = addMonths(primeiraData, i - 1);
+          const paidByEnrollment = enrollment.id && paySet.has(`${enrollment.id}-${i}`);
+          const paidByStudent = paySet.has(`${enrollment.student_id}-${i}`);
+          if (paidByEnrollment || paidByStudent) continue;
+
+          const emAtraso = dataVenc < hoje;
+          const venceEmBreve = dataVenc >= hoje && dataVenc <= limiteProx;
+          if (!emAtraso && !venceEmBreve) continue;
+
+          const diasAtraso = emAtraso ? Math.floor((new Date(hoje).getTime() - new Date(dataVenc).getTime()) / 86400000) : undefined;
+
+          const info = { numero: i, vencimento: dataVenc, valor: valorParcela, emAtraso: !!emAtraso, diasAtraso };
+          const existing = alunosParaLembrete.get(enrollment.student_id);
+          if (existing) {
+            existing.parcelas.push(info);
+          } else {
+            alunosParaLembrete.set(enrollment.student_id, {
+              name: student?.name || "Aluno",
+              email,
+              parcelas: [info],
+              courseName,
+            });
+          }
+        }
+      }
+
+      const bodyIsHtml = Boolean(item.config.body_is_html);
+      for (const [, aluno] of alunosParaLembrete) {
+        const emAtraso = aluno.parcelas.filter((x) => x.emAtraso);
+        const totalDevido = aluno.parcelas.reduce((s, x) => s + x.valor, 0);
+        const detalhes = aluno.parcelas
+          .map((p) => {
+            const status = p.emAtraso ? `Em atraso (${p.diasAtraso}d)` : "Vencendo em breve";
+            return `#${p.numero} - ${new Date(p.vencimento + "T12:00:00").toLocaleDateString("pt-BR")} - ${formatCurrencyBr(p.valor)} - ${status}`;
+          })
+          .join("\n");
+
+        const subject = replacePlaceholders(item.subject_template, {
+          nome_aluno: aluno.name,
+          parcelas_em_atraso: String(emAtraso.length),
+          total_devido: formatCurrencyBr(totalDevido),
+          parcelas_vencendo: String(aluno.parcelas.length - emAtraso.length),
+          detalhes_parcelas: detalhes,
+        });
+        const body = replacePlaceholders(item.body_template, {
+          nome_aluno: aluno.name,
+          parcelas_em_atraso: String(emAtraso.length),
+          total_devido: formatCurrencyBr(totalDevido),
+          parcelas_vencendo: String(aluno.parcelas.length - emAtraso.length),
+          detalhes_parcelas: detalhes,
+        });
+
+        const res = await fetch(RESEND_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${resendKey}` },
+          body: JSON.stringify({ from: fromEmail, to: aluno.email, subject, ...buildResendBody(body, bodyIsHtml) }),
+        });
+        if (!res.ok) errors.push(`${aluno.email}: ${await res.text()}`);
+        else sent++;
       }
       results.push({ type: item.name, sent, errors });
     }

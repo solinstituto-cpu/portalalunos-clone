@@ -14,10 +14,11 @@ const TYPE_LABELS: Record<NotificationTypeKind, string> = {
   frequencia: 'Frequência',
   aniversario: 'Aniversário',
   feriados_ferias: 'Feriados e Férias',
+  financeiro: 'Financeiro',
   custom: 'Personalizado',
 };
 
-const TYPE_ORDER: NotificationTypeKind[] = ['aniversario', 'feriados_ferias', 'frequencia', 'custom'];
+const TYPE_ORDER: NotificationTypeKind[] = ['aniversario', 'feriados_ferias', 'frequencia', 'financeiro', 'custom'];
 
 function sortNotificationItems(list: NotificationTypeItem[]): NotificationTypeItem[] {
   return [...list].sort((a, b) => {
@@ -37,6 +38,10 @@ const PLACEHOLDERS: Record<string, string> = {
   data_inicio: 'Data de início',
   data_fim: 'Data de término',
   descricao: 'Descrição do período',
+  parcelas_em_atraso: 'Quantidade de parcelas em atraso',
+  parcelas_vencendo: 'Quantidade de parcelas vencendo em breve',
+  total_devido: 'Total devido (R$)',
+  detalhes_parcelas: 'Lista de parcelas (número, vencimento, valor, status)',
 };
 
 export default function Notificadores() {
@@ -53,6 +58,7 @@ export default function Notificadores() {
     description: '',
     faltasMin: '3',
     diasAntes: '0',
+    diasAntesVencimento: '5',
     subject: '',
     body: '',
     bodyIsHtml: false,
@@ -75,13 +81,14 @@ export default function Notificadores() {
 
   const openEdit = (item: NotificationTypeItem) => {
     setEditing(item);
-    const cfg = item.config as { faltas_min?: number; dias_antes?: number; body_is_html?: boolean };
+    const cfg = item.config as { faltas_min?: number; dias_antes?: number; dias_antes_vencimento?: number; body_is_html?: boolean };
     setForm({
       name: item.name,
       type: item.type,
       description: item.description || '',
       faltasMin: String(cfg.faltas_min ?? 3),
       diasAntes: String(cfg.dias_antes ?? 0),
+      diasAntesVencimento: String(cfg.dias_antes_vencimento ?? 5),
       subject: item.subject_template,
       body: item.body_template,
       bodyIsHtml: Boolean(cfg.body_is_html),
@@ -97,6 +104,7 @@ export default function Notificadores() {
       description: '',
       faltasMin: '3',
       diasAntes: '0',
+      diasAntesVencimento: '5',
       subject: 'Aviso',
       body: '',
       bodyIsHtml: false,
@@ -127,6 +135,10 @@ export default function Notificadores() {
     if (form.type === 'aniversario' || form.type === 'feriados_ferias') {
       const n = parseInt(form.diasAntes, 10);
       config.dias_antes = isNaN(n) ? 0 : Math.max(0, n);
+    }
+    if (form.type === 'financeiro') {
+      const n = parseInt(form.diasAntesVencimento, 10);
+      config.dias_antes_vencimento = isNaN(n) ? 5 : Math.max(1, n);
     }
     config.body_is_html = form.bodyIsHtml;
     const payload: Partial<NotificationTypeItem> = {
@@ -420,6 +432,19 @@ export default function Notificadores() {
                     onChange={(e) => setForm({ ...form, diasAntes: e.target.value })}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                   />
+                </div>
+              )}
+              {form.type === 'financeiro' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Enviar quando parcela vence em até (dias)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={form.diasAntesVencimento}
+                    onChange={(e) => setForm({ ...form, diasAntesVencimento: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">Envia lembrete para parcelas em atraso e para parcelas que vencem nos próximos X dias.</p>
                 </div>
               )}
               <div>

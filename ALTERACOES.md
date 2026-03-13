@@ -6,6 +6,12 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 
 ## 2025-02-11 (e sessões anteriores)
 
+### Financeiro – Lembretes por e-mail (integrado aos Notificadores)
+- **Tipo "Financeiro" em Notificadores:** Novo tipo de aviso em Gestão → Notificadores que envia e-mails para alunos com parcelas em atraso ou vencendo em X dias (configurável).
+- **Mesma infraestrutura:** Usa a Edge Function Supabase (clever-worker) e Resend já configurados nos Notificadores. Sem variáveis novas.
+- **Botão no Relatório de Inadimplência:** Botão "Enviar lembretes por e-mail" que chama `triggerSendNotifications` (mesma lógica dos Notificadores).
+- **SQL:** Execute `supabase-notification-financeiro.sql` no Supabase para criar o aviso "Lembrete de Parcelas".
+
 ### Caixa / Secretaria
 - **Indicadores do caixa:** Saldo passou a incluir o saldo inicial da sessão aberta (`saldo inicial + entradas - saidas`). Label do card: "Saldo (inicial + entradas - saidas)" quando o caixa está aberto.
 - **Categorias no Novo Lançamento:** Corrigido carregamento das categorias no modal "Novo Lançamento" — o campo `type` das categorias passou a ser mantido no estado para o filtro por tipo (entrada/saida/ambos) funcionar.
