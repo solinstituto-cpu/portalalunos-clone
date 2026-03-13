@@ -9,6 +9,8 @@ interface ReciboData {
   valorPago: number;
   dataPagamento: string;
   dataVencimento: string;
+  /** Nome de quem emitiu o recibo (staff) ou vazio se aluno gerando o próprio */
+  responsavel?: string;
 }
 
 function formatCurrency(v: number) {
@@ -71,6 +73,7 @@ export async function gerarReciboPDF(data: ReciboData) {
       <div style="margin-top: 40px; text-align: center;">
         <div style="border-top: 1px solid #333; width: 250px; margin: 0 auto; padding-top: 8px;">
           <span style="font-size: 12px; color: #666;">${schoolName}</span>
+          ${data.responsavel ? `<br/><span style="font-size: 11px; color: #555; margin-top: 4px; display: block;">Responsável: ${data.responsavel}</span>` : ''}
         </div>
       </div>
 
