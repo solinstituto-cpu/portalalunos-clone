@@ -18,6 +18,8 @@ import {
   parseCSVImport,
   importBaixas,
   computeParcelasFromEnrollment,
+  saveParcelaOverride,
+  removeParcelaOverride,
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
@@ -74,6 +76,10 @@ export default function FinanceiroAlunosPage() {
   const [summary, setSummary] = useState<ParcelasSummary | null>(null);
   const [baixaModal, setBaixaModal] = useState<{ parcela: ParcelaItem } | null>(null);
   const [cancelarModal, setCancelarModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [renegociarModal, setRenegociarModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [renegociarData, setRenegociarData] = useState('');
+  const [renegociarValor, setRenegociarValor] = useState('');
+  const [renegociarMotivo, setRenegociarMotivo] = useState('');
   const [enviandoRecibo, setEnviandoRecibo] = useState<string | null>(null);
   const [valorPago, setValorPago] = useState('');
   const [dataPagamento, setDataPagamento] = useState(new Date().toISOString().slice(0, 10));
@@ -820,13 +826,27 @@ export default function FinanceiroAlunosPage() {
                       </>
                     )}
                     {(p.status === 'pendente' || p.status === 'em_atraso') && (
-                      <button
-                        type="button"
-                        onClick={() => setBaixaModal({ parcela: p })}
-                        className="px-4 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700 text-sm"
-                      >
-                        Dar baixa
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setBaixaModal({ parcela: p })}
+                          className="px-4 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700 text-sm"
+                        >
+                          Dar baixa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenegociarModal({ parcela: p });
+                            setRenegociarData(p.data_vencimento);
+                            setRenegociarValor(String(p.valor_parcela));
+                            setRenegociarMotivo('');
+                          }}
+                          className="px-4 py-2 rounded-lg bg-amber-100 text-amber-800 font-medium hover:bg-amber-200 text-sm border border-amber-200"
+                        >
+                          Renegociar
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -907,6 +927,105 @@ export default function FinanceiroAlunosPage() {
                   className="flex-1 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700"
                 >
                   Lançar baixa
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Modal renegociar parcela */}
+        {renegociarModal && selectedEnrollment && selectedStudent && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Renegociar — Parcela {renegociarModal.parcela.numero}</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Altere a data de vencimento e/ou o valor para esta parcela. O ajuste será aplicado em todos os relatórios.
+              </p>
+              <div className="space-y-3 mb-4">
+                <label className="block text-sm font-medium text-gray-700">
+                  Nova data de vencimento
+                  <input
+                    type="date"
+                    value={renegociarData}
+                    onChange={(e) => setRenegociarData(e.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-gray-700">
+                  Novo valor (R$)
+                  <input
+                    type="text"
+                    value={renegociarValor}
+                    onChange={(e) => setRenegociarValor(e.target.value)}
+                    placeholder="0,00"
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-gray-700">
+                  Motivo (opcional)
+                  <input
+                    type="text"
+                    value={renegociarMotivo}
+                    onChange={(e) => setRenegociarMotivo(e.target.value)}
+                    placeholder="Ex.: renegociação com aluno"
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRenegociarModal(null)}
+                  className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium hover:bg-gray-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const valor = parseFloat(renegociarValor.replace(',', '.')) || 0;
+                    if (valor <= 0) {
+                      alert('Informe um valor válido.');
+                      return;
+                    }
+                    if (!renegociarData) {
+                      alert('Informe a nova data.');
+                      return;
+                    }
+                    const r = await saveParcelaOverride(
+                      selectedEnrollment.id,
+                      renegociarModal.parcela.numero,
+                      renegociarData,
+                      valor,
+                      renegociarMotivo.trim() || undefined
+                    );
+                    if (r.ok) {
+                      setRenegociarModal(null);
+                      const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
+                      setSummary(s);
+                    } else {
+                      alert(r.error || 'Erro ao salvar renegociação.');
+                    }
+                  }}
+                  className="flex-1 py-2 rounded-lg bg-amber-600 text-white font-medium hover:bg-amber-700"
+                >
+                  Salvar ajuste
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!window.confirm('Remover o ajuste e voltar aos valores originais?')) return;
+                    const r = await removeParcelaOverride(selectedEnrollment.id, renegociarModal.parcela.numero);
+                    if (r.ok) {
+                      setRenegociarModal(null);
+                      const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
+                      setSummary(s);
+                    } else {
+                      alert(r.error || 'Erro ao remover ajuste.');
+                    }
+                  }}
+                  className="py-2 px-4 rounded-lg border border-gray-300 text-gray-600 font-medium hover:bg-gray-50"
+                >
+                  Remover ajuste
                 </button>
               </div>
             </div>

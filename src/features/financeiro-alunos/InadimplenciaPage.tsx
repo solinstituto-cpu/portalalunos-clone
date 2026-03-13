@@ -1,14 +1,22 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent, triggerSendNotifications, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment } from './financeService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from './financeService';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 }
 
+interface ParcelaAtraso {
+  numero: number;
+  dataVencimento: string;
+  valor: number;
+  diasAtraso: number;
+}
+
 interface Inadimplente {
   studentId: string;
+  enrollmentId: string;
   name: string;
   email: string;
   phone: string;
@@ -17,6 +25,7 @@ interface Inadimplente {
   parcelasAtraso: number;
   diasAtraso: number;
   primeiraVencida: string;
+  parcelas: ParcelaAtraso[];
 }
 
 export default function InadimplenciaPage() {
@@ -29,6 +38,7 @@ export default function InadimplenciaPage() {
   const [search, setSearch] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [resultadoLembrete, setResultadoLembrete] = useState<{ enviados: number; erros: number } | null>(null);
+  const [expandidoId, setExpandidoId] = useState<string | null>(null);
 
   useEffect(() => { loadData(); }, []);
 
@@ -47,38 +57,48 @@ export default function InadimplenciaPage() {
       const courseMap = new Map(coursesData.map(c => [c.id, c.name]));
       const inadMap = new Map<string, Inadimplente>();
 
+      const overridesAll = await getParcelaOverridesBatch(enrollments.map(e => e.id));
+
       for (const enrollment of enrollments) {
-        const parcelas = computeParcelasFromEnrollment(enrollment);
+        let parcelas = computeParcelasFromEnrollment(enrollment);
+        const overrides = overridesAll.get(enrollment.id);
+        if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
         const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
         const payMap = new Map(payments.map(p => [p.parcela_numero, p]));
         const student = studentMap.get(enrollment.student_id);
 
+        const parcelasAtrasoList: ParcelaAtraso[] = [];
         for (const p of parcelas) {
           if (payMap.has(p.numero)) continue;
           if (p.data_vencimento >= hoje) continue;
 
           const dias = Math.floor((new Date(hoje).getTime() - new Date(p.data_vencimento).getTime()) / 86400000);
+          parcelasAtrasoList.push({
+            numero: p.numero,
+            dataVencimento: p.data_vencimento,
+            valor: p.valor_parcela,
+            diasAtraso: dias,
+          });
+        }
+        if (parcelasAtrasoList.length > 0) {
+          parcelasAtrasoList.sort((a, b) => a.dataVencimento.localeCompare(b.dataVencimento));
+          const totalDevido = parcelasAtrasoList.reduce((s, x) => s + x.valor, 0);
+          const maxDias = Math.max(...parcelasAtrasoList.map(x => x.diasAtraso));
+          const primeiraVencida = parcelasAtrasoList[0].dataVencimento;
           const key = `${enrollment.student_id}-${enrollment.id}`;
-          const existing = inadMap.get(key);
-
-          if (existing) {
-            existing.totalDevido += p.valor_parcela;
-            existing.parcelasAtraso++;
-            existing.diasAtraso = Math.max(existing.diasAtraso, dias);
-            if (p.data_vencimento < existing.primeiraVencida) existing.primeiraVencida = p.data_vencimento;
-          } else {
-            inadMap.set(key, {
-              studentId: enrollment.student_id,
-              name: student?.name || 'Aluno',
-              email: student?.email || '',
-              phone: (student as any)?.phone || '',
-              courseName: courseMap.get(enrollment.course_id || '') || '-',
-              totalDevido: p.valor_parcela,
-              parcelasAtraso: 1,
-              diasAtraso: dias,
-              primeiraVencida: p.data_vencimento,
-            });
-          }
+          inadMap.set(key, {
+            studentId: enrollment.student_id,
+            enrollmentId: enrollment.id,
+            name: student?.name || 'Aluno',
+            email: student?.email || '',
+            phone: (student as any)?.phone || '',
+            courseName: courseMap.get(enrollment.course_id || '') || '-',
+            totalDevido,
+            parcelasAtraso: parcelasAtrasoList.length,
+            diasAtraso: maxDias,
+            primeiraVencida,
+            parcelas: parcelasAtrasoList,
+          });
         }
       }
 
@@ -235,6 +255,7 @@ export default function InadimplenciaPage() {
             <table className="w-full">
               <thead>
                 <tr className={isDark ? 'bg-gray-700/50' : 'bg-gray-50'}>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`} style={{ width: 32 }}></th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Aluno</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Contato</th>
@@ -244,23 +265,60 @@ export default function InadimplenciaPage() {
                 </tr>
               </thead>
               <tbody className={`divide-y ${isDark ? 'divide-gray-700' : 'divide-gray-100'}`}>
-                {filtered.map((a, i) => (
-                  <tr key={i} className={isDark ? 'hover:bg-gray-700/50' : 'hover:bg-gray-50'}>
-                    <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>{a.name}</td>
-                    <td className={`px-4 py-3 text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{a.courseName}</td>
-                    <td className={`px-4 py-3 text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                      {a.email && <div>{a.email}</div>}
-                      {a.phone && <div>{a.phone}</div>}
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">{a.parcelasAtraso}</span>
-                    </td>
-                    <td className={`px-4 py-3 text-center text-sm font-bold ${a.diasAtraso > 60 ? 'text-red-500' : a.diasAtraso > 30 ? 'text-orange-500' : 'text-yellow-500'}`}>
-                      {a.diasAtraso}d
-                    </td>
-                    <td className="px-4 py-3 text-right text-sm font-bold text-red-500">{formatCurrency(a.totalDevido)}</td>
-                  </tr>
-                ))}
+                {filtered.map((a, i) => {
+                  const rowKey = `${a.studentId}-${a.enrollmentId}`;
+                  const expandido = expandidoId === rowKey;
+                  return (
+                    <Fragment key={rowKey}>
+                      <tr className={isDark ? 'hover:bg-gray-700/50' : 'hover:bg-gray-50'}>
+                        <td className="px-2 py-3">
+                          <button
+                            type="button"
+                            onClick={() => setExpandidoId(expandido ? null : rowKey)}
+                            className={`p-1 rounded ${isDark ? 'hover:bg-gray-600 text-gray-400' : 'hover:bg-gray-200 text-gray-600'}`}
+                            title={expandido ? 'Ocultar parcelas' : 'Ver parcelas em atraso'}
+                          >
+                            {expandido ? '▼' : '▶'}
+                          </button>
+                        </td>
+                        <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>{a.name}</td>
+                        <td className={`px-4 py-3 text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{a.courseName}</td>
+                        <td className={`px-4 py-3 text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                          {a.email && <div>{a.email}</div>}
+                          {a.phone && <div>{a.phone}</div>}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">{a.parcelasAtraso}</span>
+                        </td>
+                        <td className={`px-4 py-3 text-center text-sm font-bold ${a.diasAtraso > 60 ? 'text-red-500' : a.diasAtraso > 30 ? 'text-orange-500' : 'text-yellow-500'}`}>
+                          {a.diasAtraso}d
+                        </td>
+                        <td className="px-4 py-3 text-right text-sm font-bold text-red-500">{formatCurrency(a.totalDevido)}</td>
+                      </tr>
+                      {expandido && (
+                        <tr className={isDark ? 'bg-gray-800/80' : 'bg-gray-50'}>
+                          <td colSpan={7} className="px-4 py-3">
+                            <div className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
+                              <div className="font-semibold mb-2">Parcelas em atraso:</div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
+                                {a.parcelas.map((p) => (
+                                  <div key={p.numero} className={`flex justify-between px-3 py-2 rounded ${isDark ? 'bg-gray-700' : 'bg-white border'}`}>
+                                    <span>Parcela #{p.numero}</span>
+                                    <span>{new Date(p.dataVencimento + 'T12:00:00').toLocaleDateString('pt-BR')}</span>
+                                    <span className="font-semibold">{formatCurrency(p.valor)}</span>
+                                    <span className={p.diasAtraso > 60 ? 'text-red-500' : p.diasAtraso > 30 ? 'text-orange-500' : 'text-yellow-500'}>
+                                      {p.diasAtraso}d atraso
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>

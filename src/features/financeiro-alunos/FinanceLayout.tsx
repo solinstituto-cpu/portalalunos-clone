@@ -21,6 +21,7 @@ const menu = [
   { label: '📋 HISTÓRICO', path: '/financeiro/historico' },
   { label: '📅 PREVISÃO RECEITA', path: '/financeiro/previsao' },
   { label: '💵 FLUXO DE CAIXA', path: '/financeiro/fluxo-caixa' },
+  { label: '📄 NOTA FISCAL', path: '/financeiro/nota-fiscal' },
 ];
 
 export default function FinanceLayout() {

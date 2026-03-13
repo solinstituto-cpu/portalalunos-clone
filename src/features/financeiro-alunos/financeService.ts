@@ -17,6 +17,7 @@ import {
   type StudentFinancePaymentRow,
   type StudentEnrollment,
 } from '../../lib/supabaseService';
+import { supabase } from '../../lib/supabase';
 import { getBasePath } from '../../lib/basePath';
 import { getAuthToken } from '../../lib/authToken';
 
@@ -110,6 +111,90 @@ export function computeParcelasFromEnrollment(enrollment: StudentEnrollment): Pa
     });
   }
   return parcelas;
+}
+
+/** Busca overrides de renegociação para um enrollment. */
+export async function getParcelaOverrides(enrollmentId: string): Promise<Map<number, { data_vencimento_override: string; valor_override: number }>> {
+  const { data } = await supabase
+    .from('enrollment_parcela_overrides')
+    .select('parcela_numero, data_vencimento_override, valor_override')
+    .eq('enrollment_id', enrollmentId);
+  const map = new Map<number, { data_vencimento_override: string; valor_override: number }>();
+  for (const row of (data || []) as { parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
+    map.set(row.parcela_numero, {
+      data_vencimento_override: row.data_vencimento_override?.slice(0, 10) || '',
+      valor_override: Number(row.valor_override),
+    });
+  }
+  return map;
+}
+
+/** Busca overrides para múltiplos enrollments (batch). */
+export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise<Map<string, Map<number, { data_vencimento_override: string; valor_override: number }>>> {
+  if (enrollmentIds.length === 0) return new Map();
+  const { data } = await supabase
+    .from('enrollment_parcela_overrides')
+    .select('enrollment_id, parcela_numero, data_vencimento_override, valor_override')
+    .in('enrollment_id', enrollmentIds);
+  const result = new Map<string, Map<number, { data_vencimento_override: string; valor_override: number }>>();
+  for (const row of (data || []) as { enrollment_id: string; parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
+    let map = result.get(row.enrollment_id);
+    if (!map) {
+      map = new Map();
+      result.set(row.enrollment_id, map);
+    }
+    map.set(row.parcela_numero, {
+      data_vencimento_override: row.data_vencimento_override?.slice(0, 10) || '',
+      valor_override: Number(row.valor_override),
+    });
+  }
+  return result;
+}
+
+/** Aplica overrides às parcelas base. */
+export function applyParcelaOverrides(
+  parcelas: ParcelaItem[],
+  overrides: Map<number, { data_vencimento_override: string; valor_override: number }>
+): ParcelaItem[] {
+  if (overrides.size === 0) return parcelas;
+  return parcelas.map((p) => {
+    const ov = overrides.get(p.numero);
+    if (ov) return { ...p, data_vencimento: ov.data_vencimento_override, valor_parcela: ov.valor_override };
+    return p;
+  });
+}
+
+/** Salva ou atualiza override de renegociação para uma parcela. */
+export async function saveParcelaOverride(
+  enrollmentId: string,
+  parcelaNumero: number,
+  novaData: string,
+  novoValor: number,
+  motivo?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('enrollment_parcela_overrides')
+    .upsert(
+      {
+        enrollment_id: enrollmentId,
+        parcela_numero: parcelaNumero,
+        data_vencimento_override: novaData,
+        valor_override: novoValor,
+        motivo: motivo || null,
+      },
+      { onConflict: 'enrollment_id,parcela_numero' }
+    );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/** Remove override de renegociação. */
+export async function removeParcelaOverride(enrollmentId: string, parcelaNumero: number): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('enrollment_parcela_overrides')
+    .delete()
+    .eq('enrollment_id', enrollmentId)
+    .eq('parcela_numero', parcelaNumero);
+  return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 /** Busca aluno, pagamentos e monta lista de parcelas com status. */
@@ -257,7 +342,9 @@ export async function getParcelasWithStatusByEnrollment(
     };
   }
 
-  const parcelasBase = computeParcelasFromEnrollment(enrollment);
+  let parcelasBase = computeParcelasFromEnrollment(enrollment);
+  const overrides = await getParcelaOverrides(enrollmentId);
+  parcelasBase = applyParcelaOverrides(parcelasBase, overrides);
   // Buscar pagamentos filtrando por enrollment_id se disponível, senão por student_id e assumir por número
   const payments = await getFinancePaymentsForStudent(studentId);
   // Filtrar pagamentos que pertencem a este enrollment (pelo enrollment_id se existir)
