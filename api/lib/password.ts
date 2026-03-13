@@ -2,7 +2,7 @@
  * Verificação e hash de senha com PBKDF2 (Node crypto).
  * Formato armazenado: pbkdf2$iterations$saltHex$keyHex
  */
-const crypto = require('crypto');
+import crypto from 'crypto';
 
 const ITERATIONS = 10000;
 const KEYLEN = 64;

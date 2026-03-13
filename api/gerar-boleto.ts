@@ -134,10 +134,9 @@ export async function POST(req: Request): Promise<Response> {
 
   const { data: studentRow, error: studentError } = await supabase
     .from('students')
-    .select('id, user_id, cpf, zip_code, street, street_number, neighborhood, city, state')
+    .select('id, user_id')
     .eq('id', studentId)
     .maybeSingle();
-
   if (studentError || !studentRow) {
     return new Response(JSON.stringify({ error: 'Aluno não encontrado' }), {
       status: 404,
@@ -152,7 +151,17 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
 
-  const cpf = onlyDigits(studentCpf || (studentRow as any)?.cpf || '');
+  let userRow: Record<string, any> | null = null;
+  if (studentUserId) {
+    const { data } = await supabase
+      .from('users')
+      .select('cpf, address, street_number, complement, neighborhood, city, state, zip_code')
+      .eq('id', studentUserId)
+      .maybeSingle();
+    userRow = data as Record<string, any> | null;
+  }
+
+  const cpf = onlyDigits(studentCpf || userRow?.cpf || '');
   const payer: Record<string, unknown> = {
     email: studentEmail,
     first_name: firstName,
@@ -162,14 +171,14 @@ export async function POST(req: Request): Promise<Response> {
     payer.identification = { type: 'CPF', number: cpf.slice(0, 11) };
   }
 
-  const zip = onlyDigits(zipCode || (studentRow as any)?.zip_code || '');
+  const zip = onlyDigits(zipCode || userRow?.zip_code || '');
   payer.address = {
     zip_code: zip.slice(0, 8) || '00000000',
-    street_name: streetName || (studentRow as any)?.street || 'Não informado',
-    street_number: String(streetNumber || (studentRow as any)?.street_number || 'S/N').slice(0, 20),
-    neighborhood: neighborhood || (studentRow as any)?.neighborhood || 'Não informado',
-    city: city || (studentRow as any)?.city || 'Não informado',
-    federal_unit: ((state || (studentRow as any)?.state || 'SP') as string).slice(0, 2),
+    street_name: streetName || userRow?.address || 'Não informado',
+    street_number: String(streetNumber || userRow?.street_number || 'S/N').slice(0, 20),
+    neighborhood: neighborhood || userRow?.neighborhood || 'Não informado',
+    city: city || userRow?.city || 'Não informado',
+    federal_unit: ((state || userRow?.state || 'SP') as string).slice(0, 2),
   };
 
   const { data: existingList } = await supabase

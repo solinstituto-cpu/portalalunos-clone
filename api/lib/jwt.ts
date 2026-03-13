@@ -2,6 +2,8 @@
  * JWT HS256 assinado com JWT_SECRET (servidor apenas).
  * Usado para login API e validação nas rotas do financeiro.
  */
+import crypto from 'crypto';
+
 const ALG = 'HS256';
 const TYP = 'JWT';
 
@@ -32,7 +34,6 @@ export function signJwt(payload: JwtPayload, secret: string, expiresInSeconds = 
   const headerB64 = base64UrlEncode(JSON.stringify(header));
   const payloadB64 = base64UrlEncode(JSON.stringify(body));
   const signingInput = `${headerB64}.${payloadB64}`;
-  const crypto = require('crypto');
   const sig = crypto.createHmac('sha256', secret).update(signingInput).digest();
   const sigB64 = base64UrlEncode(sig);
   return `${signingInput}.${sigB64}`;
@@ -43,7 +44,6 @@ export function verifyJwt(token: string, secret: string): JwtPayload | null {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
     const [headerB64, payloadB64, sigB64] = parts;
-    const crypto = require('crypto');
     const signingInput = `${headerB64}.${payloadB64}`;
     const expectedSig = crypto.createHmac('sha256', secret).update(signingInput).digest();
     const expectedB64 = base64UrlEncode(expectedSig);
