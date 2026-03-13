@@ -205,12 +205,14 @@ export async function POST(req: Request): Promise<Response> {
 
   let expirationDate: string | undefined;
   if (dataVencimento) {
-    const d = new Date(dataVencimento + 'T23:59:59-03:00');
-    expirationDate = d.toISOString().replace('Z', '.000-03:00');
+    expirationDate = `${dataVencimento}T23:59:59.000-03:00`;
   } else {
     const d = new Date();
     d.setDate(d.getDate() + 3);
-    expirationDate = d.toISOString().replace('Z', '.000-03:00');
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    expirationDate = `${yyyy}-${mm}-${dd}T23:59:59.000-03:00`;
   }
 
   const mpBody: Record<string, unknown> = {
