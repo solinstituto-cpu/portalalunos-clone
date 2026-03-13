@@ -1,0 +1,16 @@
+# Ignorar arquivos desnecessários no deploy (acelera upload)
+node_modules
+.git
+*.md
+.env.local
+.env.*.local
+*.log
+.DS_Store
+coverage
+.nyc_output
+.cursor
+.vscode
+*.test.ts
+*.spec.ts
+__tests__
+docs
