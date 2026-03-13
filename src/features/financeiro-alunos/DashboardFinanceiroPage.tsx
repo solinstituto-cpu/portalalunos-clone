@@ -154,6 +154,16 @@ export default function DashboardFinanceiroPage() {
   };
 
   const maxBar = useMemo(() => Math.max(...monthlyData.map(m => Math.max(m.previsto, m.recebido)), 1), [monthlyData]);
+  const mesesDisponiveis = useMemo(() => {
+    const list: { value: string; label: string }[] = [];
+    const d = new Date();
+    for (let i = 11; i >= 0; i--) {
+      const m = new Date(d.getFullYear(), d.getMonth() - i, 1);
+      const value = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}`;
+      list.push({ value, label: m.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) });
+    }
+    return list;
+  }, []);
 
   if (loading) {
     return (
@@ -170,17 +180,6 @@ export default function DashboardFinanceiroPage() {
       {sub && <div className={`text-xs mt-1 ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>{sub}</div>}
     </div>
   );
-
-  const mesesDisponiveis = useMemo(() => {
-    const list: { value: string; label: string }[] = [];
-    const d = new Date();
-    for (let i = 11; i >= 0; i--) {
-      const m = new Date(d.getFullYear(), d.getMonth() - i, 1);
-      const value = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}`;
-      list.push({ value, label: m.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) });
-    }
-    return list;
-  }, []);
 
   return (
     <div className="space-y-6">
