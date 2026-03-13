@@ -54,8 +54,8 @@ export default function StudentHome() {
     try {
       const user = getCurrentUser();
       if (!user?.id) return;
-      const enrollments = await getEnrollmentsFromTable();
-      const myEnrollments = enrollments.filter(e => e.student_id === user.id || (e as any).user_id === user.id);
+      const enrollments = await getEnrollmentsFromTable(user.id);
+      const myEnrollments = enrollments;
       const hoje = new Date().toISOString().slice(0, 10);
       const em5dias = new Date();
       em5dias.setDate(em5dias.getDate() + 5);

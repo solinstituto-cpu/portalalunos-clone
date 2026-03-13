@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 import { computeParcelasFromEnrollment, type ParcelaItem } from './financeService';
 import { Link } from 'react-router-dom';
 
@@ -49,7 +49,7 @@ export default function DashboardFinanceiroPage() {
     try {
       const [students, enrollments, courses] = await Promise.all([
         getStudents(),
-        getEnrollmentsFromTable(),
+        getAllEnrollments(),
         getCourses(),
       ]);
 

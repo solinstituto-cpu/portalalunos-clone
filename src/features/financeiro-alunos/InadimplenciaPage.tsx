@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
-import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 import { computeParcelasFromEnrollment } from './financeService';
 
 function formatCurrency(v: number) {
@@ -35,7 +35,7 @@ export default function InadimplenciaPage() {
     try {
       const [students, enrollments, coursesData] = await Promise.all([
         getStudents(),
-        getEnrollmentsFromTable(),
+        getAllEnrollments(),
         getCourses(),
       ]);
       setCourses(coursesData);

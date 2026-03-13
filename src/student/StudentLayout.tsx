@@ -59,8 +59,8 @@ export default function StudentLayout() {
     if (student?.id && !isPreviewActive) {
       getRecadosUnreadCount('student', student.id).then(setRecadosCount).catch(() => {});
       if (isVercelPortal()) {
-        getEnrollmentsFromTable().then(async (enrollments) => {
-          const myEnrollments = enrollments.filter(e => e.student_id === student.id);
+        getEnrollmentsFromTable(student.id).then(async (enrollments) => {
+          const myEnrollments = enrollments;
           const hoje = new Date().toISOString().slice(0, 10);
           let count = 0;
           for (const enrollment of myEnrollments) {

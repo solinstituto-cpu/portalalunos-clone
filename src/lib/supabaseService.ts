@@ -2156,6 +2156,35 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
   }));
 }
 
+/** Busca TODAS as matrículas (sem filtro por aluno). Usado em relatórios financeiros. */
+export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
+  const { data, error } = await supabase
+    .from('student_enrollments')
+    .select('*')
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    console.error('Erro ao carregar todas as matrículas:', error);
+    return [];
+  }
+
+  return (data || []).map((row) => ({
+    id: row.id,
+    user_id: row.user_id,
+    student_id: row.student_id,
+    course_id: row.course_id,
+    turma_id: row.turma_id,
+    disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
+    num_parcelas: row.num_parcelas,
+    data_vencimento: row.data_vencimento,
+    valor_sem_desconto: row.valor_sem_desconto,
+    valor_com_desconto: row.valor_com_desconto,
+    vendido_por: row.vendido_por,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  }));
+}
+
 /** Busca uma matrícula específica por ID. */
 export async function getEnrollmentById(enrollmentId: string): Promise<StudentEnrollment | null> {
   const { data, error } = await supabase
