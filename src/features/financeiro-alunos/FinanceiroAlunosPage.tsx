@@ -27,7 +27,7 @@ import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 
 const statusConfig = {
   pago: { label: 'Pago', color: 'bg-green-100 text-green-800 border-green-200', icon: '✅' },
@@ -80,6 +80,9 @@ export default function FinanceiroAlunosPage() {
   const [renegociarData, setRenegociarData] = useState('');
   const [renegociarValor, setRenegociarValor] = useState('');
   const [renegociarMotivo, setRenegociarMotivo] = useState('');
+  const [descontoModal, setDescontoModal] = useState(false);
+  const [descontoValorCheio, setDescontoValorCheio] = useState('');
+  const [descontoValorComDesconto, setDescontoValorComDesconto] = useState('');
   const [enviandoRecibo, setEnviandoRecibo] = useState<string | null>(null);
   const [valorPago, setValorPago] = useState('');
   const [dataPagamento, setDataPagamento] = useState(new Date().toISOString().slice(0, 10));
@@ -668,6 +671,9 @@ export default function FinanceiroAlunosPage() {
             <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <div>
                 <h2 className={`text-xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Parcelas — {selectedStudent.name}</h2>
+                <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                  Clique em <strong>Ajustar valor</strong> para alterar o valor ou data de uma parcela. Use <strong>Editar desconto</strong> para aplicar desconto em todas as parcelas da matrícula.
+                </p>
                 {enrollmentsWithFinance.length > 1 && (
                   <div className="mt-2 flex items-center gap-2">
                     <label className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>Matrícula (curso):</label>
@@ -688,6 +694,17 @@ export default function FinanceiroAlunosPage() {
                 {enrollmentsWithFinance.length === 1 && selectedCourse && (
                   <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso: {selectedCourse.name}</p>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDescontoValorCheio(String(selectedEnrollment.valor_sem_desconto ?? selectedEnrollment.valor_com_desconto ?? 0));
+                    setDescontoValorComDesconto(String(selectedEnrollment.valor_com_desconto ?? selectedEnrollment.valor_sem_desconto ?? 0));
+                    setDescontoModal(true);
+                  }}
+                  className={`mt-2 text-sm font-medium ${isDark ? 'text-purple-400 hover:text-purple-300' : 'text-purple-600 hover:text-purple-700'}`}
+                >
+                  ✏️ Editar desconto da matrícula
+                </button>
                 <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                   {summary.tem_desconto ? (
                     <>
@@ -843,8 +860,9 @@ export default function FinanceiroAlunosPage() {
                             setRenegociarMotivo('');
                           }}
                           className="px-4 py-2 rounded-lg bg-amber-100 text-amber-800 font-medium hover:bg-amber-200 text-sm border border-amber-200"
+                          title="Alterar valor ou data desta parcela (ex.: desconto, renegociação)"
                         >
-                          Renegociar
+                          Ajustar valor
                         </button>
                       </>
                     )}
@@ -932,13 +950,88 @@ export default function FinanceiroAlunosPage() {
             </div>
           </div>
         )}
+        {/* Modal editar desconto da matrícula */}
+        {descontoModal && selectedEnrollment && selectedStudent && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Editar desconto da matrícula</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Altere o valor cheio e/ou o valor com desconto. O desconto será aplicado a <strong>todas as parcelas</strong> desta matrícula (exceto as que tiverem ajuste individual).
+              </p>
+              <div className="space-y-3 mb-4">
+                <label className="block text-sm font-medium text-gray-700">
+                  Valor cheio (R$) — sem desconto
+                  <input
+                    type="text"
+                    value={descontoValorCheio}
+                    onChange={(e) => setDescontoValorCheio(e.target.value)}
+                    placeholder="0,00"
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-gray-700">
+                  Valor com desconto (R$) — valor de cada parcela
+                  <input
+                    type="text"
+                    value={descontoValorComDesconto}
+                    onChange={(e) => setDescontoValorComDesconto(e.target.value)}
+                    placeholder="0,00"
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                </label>
+              </div>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDescontoModal(false)}
+                  className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium hover:bg-gray-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const valorCheio = parseFloat(descontoValorCheio.replace(',', '.')) || 0;
+                    const valorComDesc = parseFloat(descontoValorComDesconto.replace(',', '.')) || 0;
+                    if (valorComDesc <= 0) {
+                      alert('Informe um valor válido para as parcelas.');
+                      return;
+                    }
+                    const updated = await upsertStudentEnrollment({
+                      id: selectedEnrollment.id,
+                      valor_sem_desconto: valorCheio > 0 ? valorCheio : valorComDesc,
+                      valor_com_desconto: valorComDesc,
+                    });
+                    if (updated) {
+                      setDescontoModal(false);
+                      setStudentEnrollments((prev) =>
+                        prev.map((e) =>
+                          e.id === selectedEnrollment.id
+                            ? { ...e, valor_sem_desconto: updated.valor_sem_desconto, valor_com_desconto: updated.valor_com_desconto }
+                            : e
+                        )
+                      );
+                      const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
+                      setSummary(s);
+                    } else {
+                      alert('Erro ao salvar. Verifique se a tabela student_enrollments existe.');
+                    }
+                  }}
+                  className="flex-1 py-2 rounded-lg bg-purple-600 text-white font-medium hover:bg-purple-700"
+                >
+                  Salvar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {/* Modal renegociar parcela */}
         {renegociarModal && selectedEnrollment && selectedStudent && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4">Renegociar — Parcela {renegociarModal.parcela.numero}</h3>
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Ajustar valor — Parcela {renegociarModal.parcela.numero}</h3>
               <p className="text-sm text-gray-600 mb-4">
-                Altere a data de vencimento e/ou o valor para esta parcela. O ajuste será aplicado em todos os relatórios.
+                Altere a data de vencimento e/ou o valor para <strong>esta parcela</strong>. Use para desconto em uma parcela específica ou renegociação. O ajuste será aplicado em todos os relatórios.
               </p>
               <div className="space-y-3 mb-4">
                 <label className="block text-sm font-medium text-gray-700">

@@ -47,9 +47,9 @@ INSERT INTO public.tutoriais (id, category_id, title, short_description, content
  20),
 
 ('b2000000-0000-0000-0000-000000000025', 'a1000000-0000-0000-0000-000000000012',
- 'Override de parcelas',
- 'Ajuste valores e datas de parcelas individuais.',
- '<p>O sistema permite <strong>sobrescrever</strong> parcelas geradas automaticamente (valor, data de vencimento) para casos especiais.</p><p>Execute o arquivo <code>supabase-parcela-overrides.sql</code> no Supabase para criar a tabela <code>parcela_overrides</code>, se ainda não existir.</p><p>O override é aplicado por matrícula e número da parcela. Use quando precisar de valores ou datas diferentes do padrão do contrato.</p>',
+ 'Ajustar valor de parcela e dar descontos',
+ 'Altere o valor de uma parcela ou aplique desconto em toda a matrícula.',
+ '<h3>Onde fica</h3><p>Em <strong>Financeiro → Alunos</strong>: clique em um aluno para ver as parcelas. Você verá os botões <strong>Ajustar valor</strong> e <strong>Editar desconto da matrícula</strong>.</p><h3>Desconto em todas as parcelas</h3><p>Use <strong>Editar desconto da matrícula</strong> para alterar o valor cheio e o valor com desconto. O desconto será aplicado a todas as parcelas da matrícula.</p><h3>Ajustar uma parcela específica</h3><p>Use <strong>Ajustar valor</strong> em uma parcela pendente ou em atraso para alterar apenas aquela parcela (valor e/ou data). Ideal para renegociação ou desconto pontual.</p><h3>Tabela necessária</h3><p>Para "Ajustar valor" funcionar, execute <code>supabase-parcela-overrides.sql</code> no Supabase (cria a tabela <code>enrollment_parcela_overrides</code>).</p>',
  30),
 
 -- ========== SECRETARIA ==========
