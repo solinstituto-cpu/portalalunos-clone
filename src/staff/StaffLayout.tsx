@@ -196,7 +196,7 @@ export default function StaffLayout() {
               <NavLink
                 key={item.path}
                 to={item.path}
-                end={item.path === '/gestao'}
+                end={item.path === '/gestao' || item.path === '/gestao/documentos'}
                 className={({ isActive }) => `block px-3 py-3 rounded-lg font-semibold text-sm transition-all duration-200 ${isActive 
                   ? (isDark ? 'bg-gray-700 border border-gray-600' : 'border')
                   : (isDark ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50')}`}

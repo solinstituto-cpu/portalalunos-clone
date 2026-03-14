@@ -93,7 +93,7 @@ export default function StudentLayout() {
     loadData();
   }, [isPreviewActive, currentStudent?.id]);
 
-  useEffect(() => {
+  const loadMenuSettings = () => {
     getSchoolSettings()
       .then((s) => {
         if (s?.name?.trim()) setSchoolName(s.name.trim());
@@ -101,6 +101,13 @@ export default function StudentLayout() {
         setMenuEnabledPaths(Array.isArray(enabled) && enabled.length > 0 ? enabled : []);
       })
       .catch(() => setMenuEnabledPaths([]));
+  };
+
+  useEffect(() => {
+    loadMenuSettings();
+    const onSaved = () => loadMenuSettings();
+    window.addEventListener('schoolSettingsSaved', onSaved);
+    return () => window.removeEventListener('schoolSettingsSaved', onSaved);
   }, []);
 
   // Redirecionar se o aluno tentar acessar uma rota desabilitada

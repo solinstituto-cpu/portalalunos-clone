@@ -137,14 +137,17 @@ export default function ConfigEscolaPage() {
         } else if (!Array.isArray(merged.contact_channels)) {
           merged.contact_channels = [];
         }
-        if (typeof (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled === 'string') {
+        const rawMenu = (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled;
+        if (Array.isArray(rawMenu)) {
+          merged.portal_aluno_menu_enabled = rawMenu.length > 0 ? rawMenu : undefined;
+        } else if (typeof rawMenu === 'string') {
           try {
-            const arr = JSON.parse((data as { portal_aluno_menu_enabled: string }).portal_aluno_menu_enabled);
-            merged.portal_aluno_menu_enabled = Array.isArray(arr) ? arr : undefined;
+            const arr = JSON.parse(rawMenu);
+            merged.portal_aluno_menu_enabled = Array.isArray(arr) && arr.length > 0 ? arr : undefined;
           } catch {
             merged.portal_aluno_menu_enabled = undefined;
           }
-        } else if (!Array.isArray(merged.portal_aluno_menu_enabled)) {
+        } else {
           merged.portal_aluno_menu_enabled = undefined;
         }
         if (merged.period_label == null) merged.period_label = 'Semestre';
@@ -280,6 +283,7 @@ export default function ConfigEscolaPage() {
           localStorage.removeItem('school_portal_aluno_primary_color');
         }
       } catch (_) { /* ignore */ }
+      window.dispatchEvent(new Event('schoolSettingsSaved'));
       setTimeout(() => setSaved(false), 3000);
     } catch (err: unknown) {
       const msg = err && typeof (err as { message?: string }).message === 'string' ? (err as { message: string }).message : 'Erro ao salvar.';

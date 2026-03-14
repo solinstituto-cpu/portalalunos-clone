@@ -167,14 +167,19 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
       normalized.contact_channels = [];
     }
   }
-  // Portal do aluno - seções visíveis (JSON em texto)
-  if (typeof (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled === 'string') {
+  // Portal do aluno - seções visíveis (JSONB retorna array; coluna texto retorna string)
+  const rawMenu = (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled;
+  if (Array.isArray(rawMenu)) {
+    normalized.portal_aluno_menu_enabled = rawMenu.length > 0 ? rawMenu : undefined;
+  } else if (typeof rawMenu === 'string') {
     try {
-      const arr = JSON.parse((data as { portal_aluno_menu_enabled: string }).portal_aluno_menu_enabled);
-      normalized.portal_aluno_menu_enabled = Array.isArray(arr) ? arr : undefined;
+      const arr = JSON.parse(rawMenu);
+      normalized.portal_aluno_menu_enabled = Array.isArray(arr) && arr.length > 0 ? arr : undefined;
     } catch {
       normalized.portal_aluno_menu_enabled = undefined;
     }
+  } else {
+    normalized.portal_aluno_menu_enabled = undefined;
   }
   return normalized;
 }
