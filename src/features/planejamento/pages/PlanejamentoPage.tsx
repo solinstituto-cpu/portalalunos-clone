@@ -329,7 +329,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                   required
                   value={formData.courseId}
                   onChange={(e) => handleCourseChange(e.target.value)}
-                  className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   <option value="">Selecione um curso</option>
                   {courses.map((course) => (
@@ -351,7 +351,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                   value={formData.disciplinaId}
                   onChange={(e) => handleDisciplinaChange(e.target.value)}
                   disabled={!formData.courseId}
-                  className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                  className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
                 >
                   <option value="">
                     {formData.courseId ? 'Selecione uma disciplina' : 'Selecione um curso primeiro'}
@@ -378,7 +378,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                   value={formData.turmaId}
                   onChange={(e) => handleTurmaChange(e.target.value)}
                   disabled={!formData.courseId}
-                  className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                  className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
                 >
                   <option value="">Todas as turmas</option>
                   {filteredTurmas.map((turma) => (
@@ -406,7 +406,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                     setFormData({ ...formData, totalVagas: v === '' ? '' : parseInt(v, 10) || 0 });
                   }}
                   placeholder="Ex: 30"
-                  className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               </div>
               <div>
@@ -422,7 +422,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                     setFormData({ ...formData, vagasDisponiveis: v === '' ? '' : parseInt(v, 10) || 0 });
                   }}
                   placeholder="Ex: 5"
-                  className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               </div>
 
@@ -435,7 +435,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                   <select
                     value={formData.roomId}
                     onChange={(e) => handleRoomChange(e.target.value)}
-                    className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   >
                     <option value="">A definir</option>
                     {rooms.map(room => (
@@ -455,7 +455,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                 <select
                   value={formData.modality}
                   onChange={(e) => setFormData({ ...formData, modality: e.target.value })}
-                  className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   {eventTypes.map(t => (
                     <option key={t.value} value={t.value}>{t.label}</option>
@@ -501,7 +501,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
               required
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-              className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+              className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               placeholder="Ex: Introdução à Programação - Aula 1"
             />
           </div>
@@ -533,7 +533,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                   startTime: e.target.value,
                   duration: durationFromTimes(e.target.value, prev.endTime)
                 }))}
-                className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
 
@@ -550,7 +550,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                   endTime: e.target.value,
                   duration: durationFromTimes(prev.startTime, e.target.value)
                 }))}
-                className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
 
@@ -558,7 +558,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Duração (min)
               </label>
-              <div className="w-full p-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 text-sm">
+              <div className="w-full p-2.5 border-2 border-gray-200 rounded-lg bg-gray-50 text-gray-600 text-sm">
                 {durationFromTimes(formData.startTime, formData.endTime)} min (calculado automaticamente)
               </div>
             </div>
@@ -592,7 +592,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                       max="52"
                       value={formData.repetitions}
                       onChange={(e) => setFormData({ ...formData, repetitions: parseInt(e.target.value) || 2 })}
-                      className="w-full p-2 border rounded-lg"
+                      className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     />
                   </div>
 
@@ -603,7 +603,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                     <select
                       value={formData.recurrenceType}
                       onChange={(e) => setFormData({ ...formData, recurrenceType: e.target.value as 'weekly' | 'weekend' })}
-                      className="w-full p-2 border rounded-lg"
+                      className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     >
                       <option value="weekly">Semanal</option>
                       <option value="weekend">Fins de semana</option>
@@ -662,7 +662,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
             <textarea
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+              className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               rows={3}
               placeholder="Descreva o conteúdo da aula..."
             />
@@ -676,7 +676,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
             <textarea
               value={formData.requirements}
               onChange={(e) => setFormData({ ...formData, requirements: e.target.value })}
-              className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+              className="w-full p-2.5 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               rows={2}
               placeholder="Ex: Projetor, laboratório, material específico..."
             />
@@ -1025,7 +1025,7 @@ const PlanejamentoPage: React.FC = () => {
                   type="date"
                   value={filterDateStart}
                   onChange={(e) => setFilterDateStart(e.target.value)}
-                  className="px-2 py-1.5 border border-gray-300 rounded text-sm"
+                  className="px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               </div>
               <div className="flex items-center gap-2">
@@ -1040,7 +1040,7 @@ const PlanejamentoPage: React.FC = () => {
               <select
                 value={filterCourseId}
                 onChange={(e) => setFilterCourseId(e.target.value)}
-                className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+                className="px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm min-w-[120px] focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 title="Curso"
               >
                 <option value="">Curso: Todos</option>
@@ -1051,7 +1051,7 @@ const PlanejamentoPage: React.FC = () => {
               <select
                 value={filterTurmaId}
                 onChange={(e) => setFilterTurmaId(e.target.value)}
-                className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+                className="px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm min-w-[120px] focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 title="Turma"
               >
                 <option value="">Turma: Todas</option>
@@ -1062,7 +1062,7 @@ const PlanejamentoPage: React.FC = () => {
               <select
                 value={filterDisciplinaId}
                 onChange={(e) => setFilterDisciplinaId(e.target.value)}
-                className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+                className="px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm min-w-[120px] focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 title="Disciplina"
               >
                 <option value="">Disciplina: Todas</option>
@@ -1073,7 +1073,7 @@ const PlanejamentoPage: React.FC = () => {
               <select
                 value={filterProfessorId}
                 onChange={(e) => setFilterProfessorId(e.target.value)}
-                className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+                className="px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm min-w-[120px] focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 title="Professor"
               >
                 <option value="">Professor: Todos</option>
@@ -1099,7 +1099,7 @@ const PlanejamentoPage: React.FC = () => {
                   value={listFilterText}
                   onChange={(e) => setListFilterText(e.target.value)}
                   placeholder="Título, curso, disciplina, turma, data, status..."
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
                 {listFilterText.trim() && (
                   <p className="text-xs text-gray-500 mt-1">{displayLessons.length} de {filteredLessons.length} resultado(s)</p>
@@ -1157,8 +1157,9 @@ const PlanejamentoPage: React.FC = () => {
                     <td className="px-4 py-4 whitespace-nowrap">
                       <div className="font-medium text-gray-900">{lesson.title}</div>
                       <div className="text-sm text-gray-500">{lesson.location}</div>
-                      <div className="text-xs text-blue-600 mt-1">
-                        Clique para ver detalhes e votar em professores →
+                      <div className="inline-flex items-center gap-1.5 mt-2 px-3 py-1.5 rounded-lg border-2 border-dashed border-blue-400 bg-blue-50 text-blue-700 text-sm font-medium hover:bg-blue-100 hover:border-blue-500 transition-colors">
+                        <span>Clique para ver detalhes e votar em professores</span>
+                        <span aria-hidden>→</span>
                       </div>
                     </td>
                     <td className="px-4 py-4 whitespace-nowrap">

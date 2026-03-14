@@ -100,7 +100,7 @@ export default function DatePickerPtBr({
 
   return (
     <div ref={ref} className="relative inline-block w-full">
-      <div className="flex items-stretch rounded-lg border border-gray-300 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 w-full">
+      <div className="flex items-stretch rounded-lg border-2 border-gray-300 bg-white focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 w-full">
         <input
           id={id}
           type="text"

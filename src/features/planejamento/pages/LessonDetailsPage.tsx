@@ -366,7 +366,7 @@ const LessonDetailsPage: React.FC = () => {
                   const courseId = e.target.value;
                   setEditForm(f => ({ ...f, courseId, turmaId: '', disciplinaId: '' }));
                 }}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               >
                 <option value="">Selecione o curso</option>
                 {courses.map((c) => (
@@ -380,7 +380,7 @@ const LessonDetailsPage: React.FC = () => {
                 value={editForm.disciplinaId}
                 onChange={(e) => setEditForm(f => ({ ...f, disciplinaId: e.target.value }))}
                 disabled={!editForm.courseId}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg disabled:bg-gray-100"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
               >
                 <option value="">{editForm.courseId ? 'Selecione a disciplina' : 'Selecione o curso primeiro'}</option>
                 {filteredDisciplinas.map((d) => (
@@ -394,7 +394,7 @@ const LessonDetailsPage: React.FC = () => {
                 value={editForm.turmaId}
                 onChange={(e) => setEditForm(f => ({ ...f, turmaId: e.target.value }))}
                 disabled={!editForm.courseId}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg disabled:bg-gray-100"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
               >
                 <option value="">{editForm.courseId ? 'Selecione a turma (opcional)' : 'Selecione o curso primeiro'}</option>
                 {filteredTurmas.map((t) => (
@@ -408,7 +408,7 @@ const LessonDetailsPage: React.FC = () => {
                 type="text"
                 value={editForm.title}
                 onChange={(e) => setEditForm(f => ({ ...f, title: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
             <div>
@@ -427,19 +427,19 @@ const LessonDetailsPage: React.FC = () => {
                   type="time"
                   value={editForm.startTime}
                   onChange={(e) => setEditForm(f => ({ ...f, startTime: e.target.value }))}
-                  className="flex-1 px-3 py-2 border border-gray-300 rounded-lg"
+                  className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
                 <input
                   type="time"
                   value={editForm.endTime}
                   onChange={(e) => setEditForm(f => ({ ...f, endTime: e.target.value }))}
-                  className="flex-1 px-3 py-2 border border-gray-300 rounded-lg"
+                  className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               </div>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Duração (min)</label>
-              <div className="px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 text-sm">
+              <div className="px-3 py-2 border-2 border-gray-200 rounded-lg bg-gray-50 text-gray-600 text-sm">
                 {durationFromTimes(editForm.startTime, editForm.endTime)} min (calculado automaticamente)
               </div>
             </div>
@@ -448,7 +448,7 @@ const LessonDetailsPage: React.FC = () => {
               <select
                 value={editForm.modality}
                 onChange={(e) => setEditForm(f => ({ ...f, modality: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               >
                 <option value="presencial">Presencial</option>
                 <option value="online">Online</option>
@@ -460,7 +460,7 @@ const LessonDetailsPage: React.FC = () => {
                 <select
                   value={editForm.roomId}
                   onChange={(e) => setEditForm(f => ({ ...f, roomId: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                  className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   <option value="">Nenhuma</option>
                   {rooms.map((room) => (
@@ -476,7 +476,7 @@ const LessonDetailsPage: React.FC = () => {
                 value={editForm.description}
                 onChange={(e) => setEditForm(f => ({ ...f, description: e.target.value }))}
                 rows={2}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
             <div className="sm:col-span-2">
@@ -485,7 +485,7 @@ const LessonDetailsPage: React.FC = () => {
                 value={editForm.requirements}
                 onChange={(e) => setEditForm(f => ({ ...f, requirements: e.target.value }))}
                 rows={2}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
             <div>
@@ -499,7 +499,7 @@ const LessonDetailsPage: React.FC = () => {
                   setEditForm(f => ({ ...f, totalVagas: v === '' ? '' : parseInt(v, 10) || 0 }));
                 }}
                 placeholder="Ex: 30"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
             <div>
@@ -513,7 +513,7 @@ const LessonDetailsPage: React.FC = () => {
                   setEditForm(f => ({ ...f, vagasDisponiveis: v === '' ? '' : parseInt(v, 10) || 0 }));
                 }}
                 placeholder="Ex: 5"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
           </div>
@@ -708,7 +708,7 @@ const LessonDetailsPage: React.FC = () => {
               value={voteComment}
               onChange={(e) => setVoteComment(e.target.value)}
               placeholder="Ex.: Preferência por experiência na disciplina..."
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 text-sm min-h-[80px]"
+              className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-orange-500 focus:border-orange-500 text-sm min-h-[80px]"
               rows={3}
             />
             <div className="flex gap-3 mt-4">
