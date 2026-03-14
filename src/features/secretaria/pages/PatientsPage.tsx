@@ -140,7 +140,7 @@ export default function PatientsPage() {
           </div>
           <button
             onClick={() => setShowAddModal(true)}
-            className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+            className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
           >
             <span className="hidden sm:inline">➕ Novo Paciente</span>
             <span className="sm:hidden">➕ Novo</span>
@@ -544,7 +544,7 @@ export default function PatientsPage() {
               <button
                 onClick={handleAddPatient}
                 disabled={!newPatient.name || !newPatient.document || !newPatient.phone}
-                className="w-full sm:flex-1 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm"
+                className="w-full sm:flex-1 px-4 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm"
               >
                 {editingPatient ? 'Atualizar' : 'Cadastrar'} Paciente
               </button>

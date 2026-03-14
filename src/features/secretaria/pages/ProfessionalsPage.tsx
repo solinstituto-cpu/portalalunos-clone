@@ -179,7 +179,7 @@ export default function ProfessionalsPage() {
           </div>
           <button
             onClick={() => setShowAddModal(true)}
-            className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+            className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
           >
             <span className="hidden sm:inline">➕ Novo Profissional</span>
             <span className="sm:hidden">➕ Novo</span>
@@ -515,7 +515,7 @@ export default function ProfessionalsPage() {
               <button
                 onClick={handleAddProfessional}
                 disabled={!newProfessional.name.trim() || !newProfessional.specialty.trim()}
-                className="flex-1 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 px-4 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 Cadastrar
               </button>

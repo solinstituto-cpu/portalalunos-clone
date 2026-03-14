@@ -345,7 +345,7 @@ const Salas: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 px-3 py-2 text-sm font-medium text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition-colors"
+                  className="flex-1 px-3 py-2 text-sm font-medium text-white btn-primary-dynamic rounded-lg transition-colors"
                 >
                   {editingRoom ? 'Atualizar' : 'Criar'} Sala
                 </button>
@@ -415,7 +415,7 @@ const Salas: React.FC = () => {
             <div className="px-4 py-2.5 border-t border-gray-100 bg-gray-50/50 flex justify-end flex-shrink-0">
               <button
                 onClick={() => setShowConflicts(null)}
-                className="px-3 py-1.5 text-sm font-medium text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition-colors"
+                className="px-3 py-1.5 text-sm font-medium text-white btn-primary-dynamic rounded-lg transition-colors"
               >
                 Fechar
               </button>

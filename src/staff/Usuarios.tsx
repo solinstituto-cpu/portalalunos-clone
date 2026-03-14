@@ -920,7 +920,7 @@ export default function Usuarios() {
               onClick={() => handleTabChange(tab === 'todos' ? 'todos' : tab)}
               className={`px-4 py-2 rounded-t-lg text-sm font-medium transition-colors ${
                 activeTab === tab
-                  ? 'bg-orange-500 text-white'
+                  ? 'btn-primary-dynamic'
                   : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
               }`}
             >
@@ -1100,7 +1100,7 @@ export default function Usuarios() {
                       <button
                         type="button"
                         onClick={() => photoInputRef.current?.click()}
-                        className="px-3 py-1.5 text-sm bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                        className="px-3 py-1.5 text-sm btn-primary-dynamic rounded-lg"
                       >
                         Alterar foto
                       </button>
@@ -1854,9 +1854,10 @@ export default function Usuarios() {
                         {user.photoUrl && user.photoUrl.trim() ? (
                           <img src={user.photoUrl} alt="" className="h-full w-full object-cover" />
                         ) : (
-                          <div className={`h-full w-full flex items-center justify-center text-white font-bold text-sm ${
-                            user.isActive ? 'bg-orange-500' : 'bg-gray-400'
-                          }`}>
+                          <div
+                            className={`h-full w-full flex items-center justify-center text-white font-bold text-sm ${!user.isActive ? 'bg-gray-400' : ''}`}
+                            style={user.isActive ? { backgroundColor: 'var(--menu-primary)' } : undefined}
+                          >
                             {user.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)}
                           </div>
                         )}

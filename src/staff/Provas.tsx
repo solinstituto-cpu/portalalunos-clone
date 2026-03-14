@@ -1860,7 +1860,7 @@ Algumas questões podem se repetir entre tentativas.`);
                           setManualGradeSaving(false);
                         }
                       }}
-                      className="px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50 text-sm font-medium"
+                      className="px-4 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50 text-sm font-medium"
                     >
                       {manualGradeSaving ? 'Salvando…' : 'Salvar notas'}
                     </button>

@@ -219,7 +219,7 @@ export default function Ajuda() {
             <button
               type="button"
               onClick={openNewTutorial}
-              className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-sm font-medium"
+              className="px-4 py-2 rounded-lg btn-primary-dynamic text-white text-sm font-medium"
             >
               + Novo tutorial
             </button>
@@ -445,7 +445,7 @@ export default function Ajuda() {
               />
             </div>
             <div className="flex gap-2 mt-6">
-              <button type="button" onClick={saveCategory} className="flex-1 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-medium">
+              <button type="button" onClick={saveCategory} className="flex-1 py-2 btn-primary-dynamic text-white rounded-lg font-medium">
                 Salvar
               </button>
               <button type="button" onClick={() => setShowCategoryModal(false)} className="flex-1 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">
@@ -523,7 +523,7 @@ export default function Ajuda() {
               </div>
             </div>
             <div className="p-6 border-t border-gray-200 flex gap-2">
-              <button type="button" onClick={saveTutorial} className="flex-1 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-medium">
+              <button type="button" onClick={saveTutorial} className="flex-1 py-2 btn-primary-dynamic text-white rounded-lg font-medium">
                 Salvar
               </button>
               <button type="button" onClick={() => setShowTutorialModal(false)} className="flex-1 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">

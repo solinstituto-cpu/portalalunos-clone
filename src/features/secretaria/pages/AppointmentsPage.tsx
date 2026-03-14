@@ -159,7 +159,7 @@ function DatePickerPtBr({
                   key={iso}
                   type="button"
                   onClick={() => selectDay(iso)}
-                  className={`py-1.5 rounded text-sm hover:bg-orange-100 ${isSelected ? 'bg-orange-500 text-white hover:bg-orange-600' : 'text-gray-900'}`}
+                  className={`py-1.5 rounded text-sm ${isSelected ? 'btn-primary-dynamic' : 'text-gray-900 hover-accent-light'}`}
                 >
                   {d}
                 </button>
@@ -928,7 +928,7 @@ export default function AppointmentsPage() {
             </button>
             <button
               onClick={() => setShowAddModal(true)}
-              className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+              className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
             >
               ➕ Nova Consulta
             </button>
@@ -1052,7 +1052,7 @@ export default function AppointmentsPage() {
                 setListDateStart(today);
                 setListDateEnd(today);
               }}
-              className="w-full sm:w-auto px-4 py-2 text-orange-600 bg-orange-50 rounded-lg hover:bg-orange-100 transition-colors text-sm"
+              className="w-full sm:w-auto px-4 py-2 btn-accent-light rounded-lg transition-colors text-sm"
             >
               Hoje
             </button>
@@ -1859,7 +1859,7 @@ export default function AppointmentsPage() {
                   (newAppointment.type === 'package' && !newAppointment.packageId) ||
                   (newAppointment.paymentStatus === 'paid' && !newAppointment.paymentMethod)
                 }
-                className="w-full sm:flex-1 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm"
+                className="w-full sm:flex-1 px-4 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm"
               >
                 Agendar Consulta
               </button>

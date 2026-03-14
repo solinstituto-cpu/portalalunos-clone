@@ -56,7 +56,7 @@ export default function CaixaCofrePage() {
         </h1>
         <Link
           to="/secretaria/caixa"
-          className={`px-4 py-2 rounded-lg text-sm font-medium ${isDark ? 'bg-orange-500/80 text-white hover:bg-orange-500' : 'bg-orange-500 text-white hover:bg-orange-600'}`}
+          className={`px-4 py-2 rounded-lg text-sm font-medium btn-primary-dynamic ${isDark ? 'opacity-90' : ''}`}
         >
           Ir para Caixa
         </Link>

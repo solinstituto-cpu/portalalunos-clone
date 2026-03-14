@@ -225,7 +225,7 @@ export default function SecretariaDashboard() {
           </div>
           <Link
             to="/secretaria/pacientes"
-            className="inline-flex items-center justify-center px-6 py-3 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors duration-200 whitespace-nowrap text-base font-medium"
+            className="inline-flex items-center justify-center px-6 py-3 btn-primary-dynamic rounded-lg transition-colors duration-200 whitespace-nowrap text-base font-medium"
           >
             <span className="mr-2">👥</span>
             Ver Pacientes

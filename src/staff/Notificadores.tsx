@@ -239,7 +239,7 @@ export default function Notificadores() {
         </div>
         <button
           onClick={openNew}
-          className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-medium self-start"
+          className="px-4 py-2 btn-primary-dynamic text-white rounded-lg font-medium self-start"
         >
           + Novo Aviso
         </button>
@@ -485,7 +485,7 @@ export default function Notificadores() {
               <div className="flex gap-3 pt-4">
                 <button
                   type="submit"
-                  className="flex-1 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-medium"
+                  className="flex-1 py-2 btn-primary-dynamic text-white rounded-lg font-medium"
                 >
                   Salvar
                 </button>

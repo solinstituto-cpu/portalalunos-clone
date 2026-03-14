@@ -9,8 +9,7 @@ import { getSchoolSettings } from '../features/documentos/services/documentServi
 import { getCurrentUser, logAccess, currentUserHasPermission } from '../lib/storage';
 import { clearSession } from '../lib/authToken';
 import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
-import { getCachedMenuPrimary } from '../lib/menuColor';
-import { hexToRgba } from '../lib/menuColor';
+import { getCachedMenuPrimary, hexToRgba, darkenHex } from '../lib/menuColor';
 
 const menu = [
   { label: 'INÍCIO', path: '/gestao', roles: ['admin', 'funcionario', 'coordenador'] },
@@ -101,6 +100,15 @@ export default function StaffLayout() {
       }
     }).catch(() => {});
   }, []);
+
+  // Definir variáveis CSS para botões e acentos (usado por AccentButton, PrimaryButton, etc.)
+  useEffect(() => {
+    const c = menuPrimaryColor ?? '#ea580c';
+    document.documentElement.style.setProperty('--menu-primary', c);
+    document.documentElement.style.setProperty('--menu-primary-light', hexToRgba(c, 0.15));
+    document.documentElement.style.setProperty('--menu-primary-light-hover', hexToRgba(c, 0.25));
+    document.documentElement.style.setProperty('--menu-primary-hover', darkenHex(c, 0.1));
+  }, [menuPrimaryColor]);
 
   // Atualizar sidebar quando o usuário atual for atualizado (ex.: foto removida em Usuários)
   useEffect(() => {

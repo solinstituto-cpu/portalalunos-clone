@@ -172,7 +172,7 @@ export default function FeriasFeriados() {
           )}
           <button
             onClick={() => setShowForm(true)}
-            className="px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors"
+            className="px-4 py-2 btn-primary-dynamic text-white rounded-lg transition-colors"
           >
             + Novo Período
           </button>
@@ -356,7 +356,7 @@ export default function FeriasFeriados() {
               </div>
               <div className="flex justify-end space-x-3 pt-4">
                 <button type="button" onClick={resetForm} className="px-4 py-2 text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50">Cancelar</button>
-                <button type="submit" className="px-4 py-2 bg-orange-600 text-white rounded-md hover:bg-orange-700">{editingHoliday ? 'Atualizar' : 'Salvar'}</button>
+                <button type="submit" className="px-4 py-2 btn-primary-dynamic text-white rounded-md">{editingHoliday ? 'Atualizar' : 'Salvar'}</button>
               </div>
             </form>
           </div>

@@ -62,6 +62,27 @@ html, body, #root {
   height: 100%;
 }
 
+/* Botões com cor do menu (login_primary_color) - variáveis definidas em StaffLayout, SecretariaLayout, FinanceLayout */
+.btn-primary-dynamic {
+  background-color: var(--menu-primary, #ea580c);
+  color: white;
+  transition: background-color 0.2s;
+}
+.btn-primary-dynamic:hover:not(:disabled) {
+  background-color: var(--menu-primary-hover, #c2410c);
+}
+.btn-accent-light {
+  background-color: var(--menu-primary-light, rgba(234, 88, 12, 0.15));
+  color: var(--menu-primary, #ea580c);
+  transition: background-color 0.2s;
+}
+.btn-accent-light:hover {
+  background-color: var(--menu-primary-light-hover, rgba(234, 88, 12, 0.25));
+}
+.hover-accent-light:hover {
+  background-color: var(--menu-primary-light, rgba(234, 88, 12, 0.15));
+}
+
 @media (prefers-color-scheme: light) {
   :root {
     color: #213547;

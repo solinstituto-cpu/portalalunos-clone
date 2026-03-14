@@ -304,7 +304,7 @@ export default function TeacherDisciplinePage() {
                   ) : (
                     <button
                       onClick={() => setIsEditing(true)}
-                      className="bg-orange-600 text-white px-3 py-1 rounded text-sm hover:bg-orange-700 transition-colors"
+                      className="btn-primary-dynamic px-3 py-1 rounded text-sm transition-colors"
                     >
                       Editar
                     </button>

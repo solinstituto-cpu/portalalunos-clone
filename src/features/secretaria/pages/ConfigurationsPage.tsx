@@ -316,7 +316,7 @@ export default function ConfigurationsPage() {
                 </h2>
                 <button
                   onClick={() => setShowCategoryModal(true)}
-                  className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+                  className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
                 >
                   <span className="hidden sm:inline">➕ Nova Categoria</span>
                   <span className="sm:hidden">➕ Nova</span>
@@ -459,7 +459,7 @@ export default function ConfigurationsPage() {
                     setPaymentForm({ name: '', label: '' });
                     setShowPaymentModal(true);
                   }}
-                  className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+                  className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
                 >
                   <span className="hidden sm:inline">➕ Nova Forma</span>
                   <span className="sm:hidden">➕ Nova</span>
@@ -515,7 +515,7 @@ export default function ConfigurationsPage() {
                     setRoomForm({ name: '', status: 'ativo', capacity: 1 });
                     setShowRoomModal(true);
                   }}
-                  className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+                  className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
                 >
                   ➕ Nova Sala
                 </button>
@@ -655,7 +655,7 @@ export default function ConfigurationsPage() {
                 </div>
                 <button
                   onClick={handleSaveSchedule}
-                  className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+                  className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
                 >
                   Salvar horários
                 </button>
@@ -691,7 +691,7 @@ export default function ConfigurationsPage() {
                       )}
                     </div>
                     <div className="flex flex-col gap-2">
-                      <label className="px-3 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 cursor-pointer text-sm font-medium text-center">
+                      <label className="px-3 py-2 btn-primary-dynamic rounded-lg cursor-pointer text-sm font-medium text-center">
                         Escolher imagem
                         <input type="file" accept="image/*" className="hidden" onChange={handleLogoChange} />
                       </label>
@@ -727,7 +727,7 @@ export default function ConfigurationsPage() {
                 </div>
                 <button
                   onClick={handleSaveDocuments}
-                  className="w-full sm:w-auto px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm"
+                  className="w-full sm:w-auto px-4 py-2 btn-primary-dynamic rounded-lg transition-colors text-sm"
                 >
                   Salvar configurações
                 </button>
@@ -785,7 +785,7 @@ export default function ConfigurationsPage() {
               <button
                 onClick={handleSaveCategory}
                 disabled={!categoryForm.name.trim()}
-                className="flex-1 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 px-4 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {editingCategory ? 'Atualizar' : 'Criar'}
               </button>
@@ -841,7 +841,7 @@ export default function ConfigurationsPage() {
               <button
                 onClick={handleSavePayment}
                 disabled={!paymentForm.label.trim()}
-                className="flex-1 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 px-4 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {editingPayment ? 'Atualizar' : 'Criar'}
               </button>

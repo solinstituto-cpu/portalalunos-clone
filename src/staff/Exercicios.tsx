@@ -639,7 +639,7 @@ export default function ExerciciosGestao() {
               else if (activeTab === 'sets') openSetForm();
               else openExerciseForm();
             }}
-            className="flex items-center gap-2 px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 btn-primary-dynamic text-white rounded-lg transition-colors"
           >
             <PlusIcon className="w-5 h-5" />
             {activeTab === 'questions' ? 'Nova Questão' : activeTab === 'sets' ? 'Novo Conjunto' : 'Novo Exercício'}
@@ -848,7 +848,7 @@ export default function ExerciciosGestao() {
                     onClick={() => setStatsView('exercises')}
                     className={`flex items-center gap-1 px-3 py-2 rounded-lg border text-sm ${
                       statsView === 'exercises' 
-                        ? 'bg-orange-500 text-white border-orange-500' 
+                        ? 'btn-primary-dynamic border-transparent' 
                         : 'border-gray-300 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
@@ -859,7 +859,7 @@ export default function ExerciciosGestao() {
                     onClick={() => setStatsView('students')}
                     className={`flex items-center gap-1 px-3 py-2 rounded-lg border text-sm ${
                       statsView === 'students' 
-                        ? 'bg-orange-500 text-white border-orange-500' 
+                        ? 'btn-primary-dynamic border-transparent' 
                         : 'border-gray-300 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
@@ -1164,7 +1164,7 @@ export default function ExerciciosGestao() {
               </button>
               <button
                 onClick={saveQuestion}
-                className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                className="px-4 py-2 btn-primary-dynamic text-white rounded-lg"
               >
                 Salvar
               </button>
@@ -1327,7 +1327,7 @@ export default function ExerciciosGestao() {
               </button>
               <button
                 onClick={saveSet}
-                className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                className="px-4 py-2 btn-primary-dynamic text-white rounded-lg"
               >
                 Salvar
               </button>
@@ -1636,7 +1636,7 @@ export default function ExerciciosGestao() {
               </button>
               <button
                 onClick={saveExercise}
-                className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                className="px-4 py-2 btn-primary-dynamic text-white rounded-lg"
               >
                 Salvar
               </button>

@@ -1602,7 +1602,7 @@ export default function Agenda() {
               <button type="button" onClick={() => setEventForFrequencia(null)} className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">
                 Fechar
               </button>
-              <button type="button" onClick={saveFrequencia} disabled={savingFrequencia} className="px-6 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:opacity-50">
+              <button type="button" onClick={saveFrequencia} disabled={savingFrequencia} className="px-6 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50">
                 {savingFrequencia ? 'Salvando...' : 'Salvar frequência'}
               </button>
             </div>
@@ -1692,7 +1692,7 @@ export default function Agenda() {
                 <button
                   type="button"
                   onClick={() => { setPendingEditScope('only'); setShowEditScopeModal(false); setShowEditConfirmModal(true); }}
-                  className="w-full px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                  className="w-full px-4 py-2 btn-primary-dynamic rounded-lg"
                 >
                   Alterar apenas este evento
                 </button>
@@ -1750,7 +1750,7 @@ export default function Agenda() {
                       applyDeleteWithScope('only');
                     }
                   }}
-                  className="w-full px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600"
+                  className="w-full px-4 py-2 btn-primary-dynamic rounded-lg"
                 >
                   Excluir apenas este evento
                 </button>
@@ -1823,7 +1823,7 @@ export default function Agenda() {
                 type="button"
                 onClick={() => { setDropConfirmAction('only'); }}
                 disabled={dropSaving}
-                className="w-full px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:opacity-50"
+                className="w-full px-4 py-2 btn-primary-dynamic rounded-lg disabled:opacity-50"
               >
                 Alterar apenas este evento
               </button>

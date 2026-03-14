@@ -15,6 +15,9 @@ import {
 import { supabase } from '../../../lib/supabase';
 import type { SchoolSettings, EventTypeConfig, ContactChannelConfig } from '../types';
 import { STUDENT_MENU_ITEMS } from '../../../student/StudentLayout';
+import { AccentButton } from '../../../components/AccentButton';
+import { useMenuPrimaryColor } from '../../../hooks/useMenuPrimaryColor';
+import { hexToRgba } from '../../../lib/menuColor';
 
 const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'presencial', label: 'Presencial', hasLink: false, hasRoom: true },
@@ -70,11 +73,14 @@ const DEFAULT_SETTINGS: SchoolSettings = {
 export default function ConfigEscolaPage() {
   const [settings, setSettings] = useState<SchoolSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
+  const menuColor = useMenuPrimaryColor();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const directorSigInputRef = useRef<HTMLInputElement>(null);
   const coordinatorSigInputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const bannerInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     loadSettings();
@@ -380,12 +386,10 @@ export default function ConfigEscolaPage() {
                   <PhotoIcon className="w-8 h-8 text-gray-400" />
                 )}
               </div>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleLogoUpload}
-                className="text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
-              />
+              <input ref={logoInputRef} type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+              <AccentButton onClick={() => logoInputRef.current?.click()} className="py-2 px-4">
+                Escolher arquivo
+              </AccentButton>
             </div>
           </div>
 
@@ -535,16 +539,16 @@ export default function ConfigEscolaPage() {
                     </button>
                   </div>
                 ))}
-                <button
-                  type="button"
+                <AccentButton
+                  variant="link"
                   onClick={() => {
                     const arr = [...(settings.turma_shifts ?? []), { value: '', label: '' }];
                     setSettings({ ...settings, turma_shifts: arr });
                   }}
-                  className="flex items-center gap-1 text-sm text-orange-600 hover:text-orange-700"
+                  className="flex items-center gap-1"
                 >
                   <PlusIcon className="w-4 h-4" /> Adicionar turno
-                </button>
+                </AccentButton>
               </div>
             </div>
 
@@ -588,16 +592,16 @@ export default function ConfigEscolaPage() {
                     </button>
                   </div>
                 ))}
-                <button
-                  type="button"
+                <AccentButton
+                  variant="link"
                   onClick={() => {
                     const arr = [...(settings.turma_statuses ?? []), { value: '', label: '' }];
                     setSettings({ ...settings, turma_statuses: arr });
                   }}
-                  className="flex items-center gap-1 text-sm text-orange-600 hover:text-orange-700"
+                  className="flex items-center gap-1"
                 >
                   <PlusIcon className="w-4 h-4" /> Adicionar status
-                </button>
+                </AccentButton>
               </div>
             </div>
           </div>
@@ -678,12 +682,10 @@ export default function ConfigEscolaPage() {
                 )}
               </div>
               <div className="flex-1 space-y-3 min-w-0">
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleBannerUpload}
-                  className="text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
-                />
+                <input ref={bannerInputRef} type="file" accept="image/*" onChange={handleBannerUpload} className="hidden" />
+                <AccentButton onClick={() => bannerInputRef.current?.click()} className="py-2 px-4">
+                  Escolher arquivo
+                </AccentButton>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Link ao clicar no banner (opcional)</label>
                   <input
@@ -926,16 +928,16 @@ export default function ConfigEscolaPage() {
                   </button>
                 </div>
               ))}
-              <button
-                type="button"
+              <AccentButton
+                variant="link"
                 onClick={() => {
                   const arr = [...(settings.contact_channels ?? []), { id: crypto.randomUUID?.() ?? String(Date.now()), type: '', phone: '', message: '' }];
                   setSettings({ ...settings, contact_channels: arr });
                 }}
-                className="flex items-center gap-1 text-sm text-orange-600 hover:text-orange-700"
+                className="flex items-center gap-1"
               >
                 <PlusIcon className="w-4 h-4" /> Adicionar canal de contato
-              </button>
+              </AccentButton>
             </div>
           </div>
 
@@ -990,13 +992,9 @@ export default function ConfigEscolaPage() {
                       onChange={handleDirectorSignatureUpload}
                       className="hidden"
                     />
-                    <button
-                      type="button"
-                      onClick={() => directorSigInputRef.current?.click()}
-                      className="text-sm py-1.5 px-3 rounded border-0 bg-orange-50 text-orange-700 hover:bg-orange-100 transition-colors"
-                    >
+                    <AccentButton onClick={() => directorSigInputRef.current?.click()}>
                       Escolher arquivo
-                    </button>
+                    </AccentButton>
                     <p className="text-xs text-gray-500 mt-1 break-words">PNG ou JPG, fundo transparente se possível</p>
                   </div>
                 </div>
@@ -1019,13 +1017,9 @@ export default function ConfigEscolaPage() {
                       onChange={handleCoordinatorSignatureUpload}
                       className="hidden"
                     />
-                    <button
-                      type="button"
-                      onClick={() => coordinatorSigInputRef.current?.click()}
-                      className="text-sm py-1.5 px-3 rounded border-0 bg-orange-50 text-orange-700 hover:bg-orange-100 transition-colors"
-                    >
+                    <AccentButton onClick={() => coordinatorSigInputRef.current?.click()}>
                       Escolher arquivo
-                    </button>
+                    </AccentButton>
                     <p className="text-xs text-gray-500 mt-1 break-words">PNG ou JPG, fundo transparente se possível</p>
                   </div>
                 </div>
@@ -1036,7 +1030,7 @@ export default function ConfigEscolaPage() {
           {/* Período letivo (Turmas) */}
           <div className="pt-6 border-t border-gray-200">
             <h2 className="text-lg font-semibold text-gray-800 flex items-center gap-2 mb-4">
-              <CalendarDaysIcon className="w-5 h-5 text-orange-500" />
+              <CalendarDaysIcon className="w-5 h-5" style={{ color: menuColor }} />
               Período letivo (Turmas)
             </h2>
             <p className="text-sm text-gray-500 mb-4">
@@ -1179,17 +1173,16 @@ export default function ConfigEscolaPage() {
                     )}
                   </div>
                 ))}
-                <button
-                  type="button"
+                <AccentButton
                   onClick={() => {
                     const list = [...(settings.event_types || DEFAULT_EVENT_TYPES), { value: 'novo', label: 'Novo', hasLink: false, hasRoom: true }];
                     setSettings({ ...settings, event_types: list });
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-orange-600 hover:bg-orange-50 rounded-lg"
+                  className="flex items-center gap-1.5 px-3 py-1.5"
                 >
                   <PlusIcon className="w-4 h-4" />
                   Adicionar tipo
-                </button>
+                </AccentButton>
               </div>
             </div>
           </div>
@@ -1199,7 +1192,8 @@ export default function ConfigEscolaPage() {
             <button
               onClick={handleSave}
               disabled={saving}
-              className="w-full py-3 bg-gradient-to-r from-orange-500 to-orange-600 text-white rounded-lg hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full py-3 text-white rounded-lg hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+              style={{ background: `linear-gradient(to right, ${menuColor}, ${hexToRgba(menuColor, 0.85)})` }}
             >
               {saving ? (
                 <>
