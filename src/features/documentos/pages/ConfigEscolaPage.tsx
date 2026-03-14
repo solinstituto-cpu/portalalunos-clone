@@ -2,7 +2,7 @@
 // PÁGINA: CONFIGURAÇÕES DA ESCOLA
 // =============================================
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   BuildingOfficeIcon,
   PhotoIcon,
@@ -73,6 +73,8 @@ export default function ConfigEscolaPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const directorSigInputRef = useRef<HTMLInputElement>(null);
+  const coordinatorSigInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     loadSettings();
@@ -970,9 +972,9 @@ export default function ConfigEscolaPage() {
               Carimbo e Assinatura — Envie as imagens das assinaturas para que apareçam nos documentos gerados (declarações, atestados, histórico, boletim), evitando assinatura manual.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
+              <div className="min-w-0">
                 <label className="block text-sm font-medium text-gray-700 mb-2">Assinatura do(a) Diretor(a)</label>
-                <div className="flex items-start gap-4">
+                <div className="flex flex-col sm:flex-row items-start gap-4">
                   <div className="w-40 h-20 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden bg-gray-50 shrink-0">
                     {settings.director_signature_url ? (
                       <img src={settings.director_signature_url} alt="Assinatura Diretor" className="w-full h-full object-contain" />
@@ -980,20 +982,28 @@ export default function ConfigEscolaPage() {
                       <span className="text-xs text-gray-400 text-center px-2">Imagem da assinatura</span>
                     )}
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1 w-full sm:w-auto">
                     <input
+                      ref={directorSigInputRef}
                       type="file"
                       accept="image/*"
                       onChange={handleDirectorSignatureUpload}
-                      className="text-sm text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                      className="hidden"
                     />
-                    <p className="text-xs text-gray-500 mt-1">PNG ou JPG, fundo transparente se possível</p>
+                    <button
+                      type="button"
+                      onClick={() => directorSigInputRef.current?.click()}
+                      className="text-sm py-1.5 px-3 rounded border-0 bg-orange-50 text-orange-700 hover:bg-orange-100 transition-colors"
+                    >
+                      Escolher arquivo
+                    </button>
+                    <p className="text-xs text-gray-500 mt-1 break-words">PNG ou JPG, fundo transparente se possível</p>
                   </div>
                 </div>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-sm font-medium text-gray-700 mb-2">Assinatura do(a) Coordenador(a)</label>
-                <div className="flex items-start gap-4">
+                <div className="flex flex-col sm:flex-row items-start gap-4">
                   <div className="w-40 h-20 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden bg-gray-50 shrink-0">
                     {settings.coordinator_signature_url ? (
                       <img src={settings.coordinator_signature_url} alt="Assinatura Coordenador" className="w-full h-full object-contain" />
@@ -1001,14 +1011,22 @@ export default function ConfigEscolaPage() {
                       <span className="text-xs text-gray-400 text-center px-2">Imagem da assinatura</span>
                     )}
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1 w-full sm:w-auto">
                     <input
+                      ref={coordinatorSigInputRef}
                       type="file"
                       accept="image/*"
                       onChange={handleCoordinatorSignatureUpload}
-                      className="text-sm text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100"
+                      className="hidden"
                     />
-                    <p className="text-xs text-gray-500 mt-1">PNG ou JPG, fundo transparente se possível</p>
+                    <button
+                      type="button"
+                      onClick={() => coordinatorSigInputRef.current?.click()}
+                      className="text-sm py-1.5 px-3 rounded border-0 bg-orange-50 text-orange-700 hover:bg-orange-100 transition-colors"
+                    >
+                      Escolher arquivo
+                    </button>
+                    <p className="text-xs text-gray-500 mt-1 break-words">PNG ou JPG, fundo transparente se possível</p>
                   </div>
                 </div>
               </div>

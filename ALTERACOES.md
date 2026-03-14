@@ -6,6 +6,28 @@ Este arquivo lista as alterações feitas no sistema. Deve ser atualizado ao fin
 
 ## 2026-02-11
 
+### Menu Gestão – Configurações
+- **Item do menu:** O item "CONFIGURAÇÕES DA ESCOLA" passou a exibir apenas "CONFIGURAÇÕES" no menu lateral da Gestão, mantendo a rota `/gestao/documentos/config-escola` e o acesso restrito a administradores com permissão `config_escola`.
+- **Acesso direto no menu:** Configurações da Escola ganhou item próprio no menu (antes só acessível dentro de Documentos). Visível apenas para administradores com permissão `config_escola`.
+- **Documentos e Configurações separados:** Corrigido destaque duplo ao clicar em Configurações — o NavLink de Documentos passou a usar `end` para não marcar subrotas como `/gestao/documentos/config-escola`.
+
+### Modo escuro – Botão e modal "Visualizar como Aluno"
+- **Botão no modo escuro:** Texto do botão "Visualizar como Aluno" no modo escuro ajustado para contraste adequado (`text-blue-300` em vez de `text-blue-600`).
+- **Modal de seleção:** Textos das caixas de seleção (curso, turma, aluno) passaram a ser legíveis sempre, sem depender do hover. Uso de `useTheme` e classes condicionais para contraste em ambos os temas (claro/escuro)
+- **Componente Modal:** Suporte a modo escuro com `useTheme` e estilos condicionais.
+
+### Permissões – Modal de usuários
+- **Salvamento correto:** As permissões marcadas/desmarcadas no modal de edição de usuários passaram a ser salvas no Supabase. `permissions` incluído no objeto de update e create em `Usuarios.tsx`.
+- **SQL:** Execute `supabase-users-permissions.sql` no Supabase para adicionar a coluna `permissions` na tabela `users` (se não existir).
+
+### Portal do Aluno – Seções visíveis configuráveis
+- **Configuração em Configurações da Escola:** Nova seção "Portal do Aluno — Seções Visíveis" (caixa visual distintiva em azul/indigo) permite marcar/desmarcar quais itens do menu os alunos podem acessar (Início, Materiais, Agenda, Parcelas, Provas, etc.).
+- **Marcado = acesso:** Item marcado aparece no menu e no portal.
+- **Desmarcado = bloqueado:** Item não aparece no menu e o acesso direto é redirecionado para Início.
+- **Início:** Sempre visível e não pode ser desmarcado.
+- **Banco:** Coluna `portal_aluno_menu_enabled` (JSONB) em `school_settings`. Execute `supabase-portal-aluno-menu-enabled.sql` no Supabase.
+- **Atualização em tempo real:** Ao salvar em Configurações da Escola, o evento `schoolSettingsSaved` dispara e o `StudentLayout` recarrega as configurações do menu sem recarregar a página.
+
 ### Modo escuro unificado e legibilidade
 - **Tema unificado:** O modo escuro passou a ser compartilhado entre os três módulos (Gestão, Secretaria, Financeiro). Alterar em qualquer lugar altera em todos; a preferência é salva em `localStorage` (`portal_theme`).
 - **Legibilidade no módulo financeiro:** Corrigido contraste de texto em dark mode nas tabelas de PIX, Boletos, Histórico e Previsão de Receita. Células e cabeçalhos agora usam `text-gray-100` ou `text-gray-200` em modo escuro; badges de status com variantes escuras legíveis.
