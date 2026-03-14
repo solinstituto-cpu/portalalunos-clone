@@ -11,7 +11,7 @@ import {
   type StudentItem,
   type StudentEnrollment,
 } from './supabaseService';
-import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 
 // Constantes do algoritmo (ajustáveis)
 const PONTOS_FALTAS_ALTAS = 40;
@@ -55,18 +55,22 @@ function percentualFaltas(attendance: { status: string }[]): { percentual: numbe
   return { percentual, total, faltas };
 }
 
-/** Verifica se há parcela em atraso (não paga e vencida) a partir de enrollments e pagamentos. */
-function temParcelaEmAtraso(
+/** Verifica se há parcela em atraso (não paga e vencida) a partir de enrollments e pagamentos. Considera overrides. */
+async function temParcelaEmAtraso(
   enrollments: StudentEnrollment[],
-  payments: { parcela_numero: number }[],
+  payments: { parcela_numero: number; enrollment_id?: string }[],
   studentId: string
-): { emAtraso: boolean; quantidade: number } {
-  const paidSet = new Set(payments.map((p) => p.parcela_numero));
+): Promise<{ emAtraso: boolean; quantidade: number }> {
+  const paidSet = new Set(payments.map((p) => `${p.enrollment_id || ''}_${p.parcela_numero}`));
   let quantidade = 0;
+  const overridesAll = await getParcelaOverridesBatch(enrollments.map((e) => e.id));
   for (const enr of enrollments) {
-    const parcelas = computeParcelasFromEnrollment(enr);
+    let parcelas = computeParcelasFromEnrollment(enr);
+    const overrides = overridesAll.get(enr.id);
+    if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
     for (const p of parcelas) {
-      if (p.status === 'em_atraso' && !paidSet.has(p.numero)) quantidade++;
+      const key = `${enr.id}_${p.numero}`;
+      if (p.status === 'em_atraso' && !paidSet.has(key)) quantidade++;
     }
   }
   return { emAtraso: quantidade > 0, quantidade };
@@ -83,14 +87,14 @@ function diasDesde(dataIso: string | null | undefined): number | null {
 }
 
 /** Calcula risco para um aluno (dados já carregados). */
-export function computeRiskForStudent(
+export async function computeRiskForStudent(
   student: StudentItem & { user_id?: string },
   attendance: { status: string }[],
   enrollments: StudentEnrollment[],
-  payments: { parcela_numero: number }[],
+  payments: { parcela_numero: number; enrollment_id?: string }[],
   lastLoginIso: string | null | undefined,
   mediaNotas: number | null
-): StudentRiskResult {
+): Promise<StudentRiskResult> {
   const reasons: string[] = [];
   let score = 0;
   const detalhes: StudentRiskResult['detalhes'] = {};
@@ -106,7 +110,7 @@ export function computeRiskForStudent(
   }
 
   // 2) Mensalidade atrasada (enrollments + parcelas)
-  const { emAtraso, quantidade } = temParcelaEmAtraso(enrollments, payments, student.id);
+  const { emAtraso, quantidade } = await temParcelaEmAtraso(enrollments, payments, student.id);
   detalhes.parcelasEmAtraso = quantidade;
   if (emAtraso) {
     score += PONTOS_MENSALIDADE_ATRASADA;
@@ -186,7 +190,7 @@ export async function computeRiskForAllStudents(): Promise<StudentRiskResult[]> 
       getFinancePaymentsForStudent(student.id),
     ]);
     const lastLogin = lastLoginMap[userId] ?? null;
-    const risk = computeRiskForStudent(student, attendance, enrollments, payments, lastLogin, null);
+    const risk = await computeRiskForStudent(student, attendance, enrollments, payments, lastLogin, null);
     results.push(risk);
   }
 
@@ -220,7 +224,7 @@ export async function computeRiskForAllStudentsBatched(
           getFinancePaymentsForStudent(student.id),
         ]);
         const lastLogin = lastLoginMap[userId] ?? null;
-        return computeRiskForStudent(student, attendance, enrollments, payments, lastLogin, null);
+        return await computeRiskForStudent(student, attendance, enrollments, payments, lastLogin, null);
       })
     );
     results.push(...batchResults);

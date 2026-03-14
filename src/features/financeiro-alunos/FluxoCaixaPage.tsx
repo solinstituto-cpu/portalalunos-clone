@@ -4,7 +4,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment } from './financeService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from './financeService';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -40,9 +40,12 @@ export default function FluxoCaixaPage() {
       const hoje = new Date().toISOString().slice(0, 10);
 
       const porMes = new Map<string, { previsto: number; recebido: number }>();
+      const overridesAll = await getParcelaOverridesBatch(enrollments.map(e => e.id));
 
       for (const enrollment of enrollments) {
-        const parcelas = computeParcelasFromEnrollment(enrollment);
+        let parcelas = computeParcelasFromEnrollment(enrollment);
+        const overrides = overridesAll.get(enrollment.id);
+        if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
         const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
         const payMap = new Map(payments.map(p => [p.parcela_numero, p]));
 

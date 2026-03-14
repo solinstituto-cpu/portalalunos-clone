@@ -151,15 +151,19 @@ export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise
   return result;
 }
 
-/** Aplica overrides às parcelas base. */
+/** Aplica overrides às parcelas base. Recalcula status quando data é alterada. */
 export function applyParcelaOverrides(
   parcelas: ParcelaItem[],
   overrides: Map<number, { data_vencimento_override: string; valor_override: number }>
 ): ParcelaItem[] {
   if (overrides.size === 0) return parcelas;
+  const hoje = HOJE();
   return parcelas.map((p) => {
     const ov = overrides.get(p.numero);
-    if (ov) return { ...p, data_vencimento: ov.data_vencimento_override, valor_parcela: ov.valor_override };
+    if (ov) {
+      const status = ov.data_vencimento_override < hoje ? 'em_atraso' : 'pendente';
+      return { ...p, data_vencimento: ov.data_vencimento_override, valor_parcela: ov.valor_override, status };
+    }
     return p;
   });
 }
@@ -375,13 +379,17 @@ export async function getParcelasWithStatusByEnrollment(
   const valorParcela = valorComDesconto > 0 ? valorComDesconto : valorSemDesconto;
   const valorParcelaCheio = valorSemDesconto > 0 ? valorSemDesconto : valorComDesconto;
   
-  const total_valor_curso = valorParcela * parcelas.length;
+  // Total do curso = soma dos valores reais de cada parcela (inclui overrides individuais)
+  const total_valor_curso = parcelas.reduce((s, p) => s + p.valor_parcela, 0);
   const total_valor_cheio = valorParcelaCheio * parcelas.length;
   const tem_desconto = valorSemDesconto > 0 && valorComDesconto > 0 && valorComDesconto < valorSemDesconto;
   
   const total_pago = parcelas.filter((p) => p.status === 'pago').reduce((s, p) => s + (p.valor_pago ?? 0), 0);
   const total_pendente = total_valor_curso - total_pago;
   const proximo = parcelas.find((p) => p.status !== 'pago')?.data_vencimento ?? null;
+
+  // Valor médio por parcela (reflete overrides quando existem)
+  const valor_parcela_desconto = parcelas.length > 0 ? total_valor_curso / parcelas.length : valorParcela;
 
   return {
     enrollment,
@@ -390,7 +398,7 @@ export async function getParcelasWithStatusByEnrollment(
       total_valor_curso,
       total_valor_cheio,
       valor_parcela_cheio: valorParcelaCheio,
-      valor_parcela_desconto: valorParcela,
+      valor_parcela_desconto,
       tem_desconto,
       total_pago,
       total_pendente,

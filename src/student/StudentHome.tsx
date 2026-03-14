@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { isVercelPortal } from '../lib/vercelFinance';
-import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 import { VideoCameraIcon, PlayIcon } from '@heroicons/react/24/solid';
 
 function isStudentRole(role: string): boolean {
@@ -61,9 +61,12 @@ export default function StudentHome() {
       em5dias.setDate(em5dias.getDate() + 5);
       const limiteProx = em5dias.toISOString().slice(0, 10);
 
+      const overrides = await getParcelaOverridesBatch(myEnrollments.map(e => e.id));
       let emAtraso = 0, proxVencer = 0, totalAtraso = 0;
       for (const enrollment of myEnrollments) {
-        const parcelas = computeParcelasFromEnrollment(enrollment);
+        let parcelas = computeParcelasFromEnrollment(enrollment);
+        const ov = overrides.get(enrollment.id);
+        if (ov) parcelas = applyParcelaOverrides(parcelas, ov);
         const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
         const payMap = new Map(payments.map(p => [p.parcela_numero, true]));
         for (const p of parcelas) {

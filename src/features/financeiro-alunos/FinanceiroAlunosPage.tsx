@@ -18,6 +18,8 @@ import {
   parseCSVImport,
   importBaixas,
   computeParcelasFromEnrollment,
+  getParcelaOverridesBatch,
+  applyParcelaOverrides,
   saveParcelaOverride,
   removeParcelaOverride,
   type ParcelaItem,
@@ -165,6 +167,8 @@ export default function FinanceiroAlunosPage() {
           const payments = await getFinancePaymentsForStudent(student.id);
           const paidParcelas = new Set(payments.map(p => `${p.enrollment_id || ''}_${p.parcela_numero}`));
           
+          const overridesAll = await getParcelaOverridesBatch(enrollmentsWithFinanceData.map(e => e.id));
+          
           let totalParcelas = 0;
           let parcelasEmAtraso = 0;
           let valorSemDesconto = 0;
@@ -172,11 +176,13 @@ export default function FinanceiroAlunosPage() {
           
           const enrichedEnrollments = enrollmentsWithFinanceData.map(e => {
             const course = courseList.find(c => c.id === e.course_id);
-            const parcelas = computeParcelasFromEnrollment(e);
+            let parcelas = computeParcelasFromEnrollment(e);
+            const overrides = overridesAll.get(e.id);
+            if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
             
             totalParcelas += parcelas.length;
-            valorSemDesconto += (e.valor_sem_desconto ?? 0) * parcelas.length;
-            valorComDesconto += (e.valor_com_desconto ?? e.valor_sem_desconto ?? 0) * parcelas.length;
+            valorSemDesconto += (e.valor_sem_desconto ?? e.valor_com_desconto ?? 0) * parcelas.length;
+            valorComDesconto += parcelas.reduce((s, p) => s + p.valor_parcela, 0);
             
             // Contar parcelas em atraso (não pagas e vencidas)
             parcelas.forEach(p => {

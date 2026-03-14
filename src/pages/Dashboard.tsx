@@ -20,7 +20,7 @@ import {
   getFinancePaymentsForStudent,
 } from '../lib/supabaseService';
 import { getRecadosUnreadCount } from '../features/recados/recadosService';
-import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 
 // Início da semana (segunda-feira 00:00) em ms
 function startOfWeekMs(d: Date): number {
@@ -346,9 +346,12 @@ export default function Dashboard({ role }: { role?: string | null }) {
     if (isVercelPortal()) {
       getEnrollmentsFromTable(currentStudent?.id ?? effectiveUserId, effectiveUserId).then(async (enrollments) => {
         const hoje = new Date().toISOString().slice(0, 10);
+        const overrides = await getParcelaOverridesBatch(enrollments.map((e) => e.id));
         let count = 0;
         for (const e of enrollments) {
-          const parcelas = computeParcelasFromEnrollment(e);
+          let parcelas = computeParcelasFromEnrollment(e);
+          const ov = overrides.get(e.id);
+          if (ov) parcelas = applyParcelaOverrides(parcelas, ov);
           const payments = await getFinancePaymentsForStudent(e.student_id, e.id);
           const payMap = new Map(payments.map((p) => [p.parcela_numero, true]));
           for (const p of parcelas) {

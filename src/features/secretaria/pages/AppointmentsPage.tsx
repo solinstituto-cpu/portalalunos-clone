@@ -1134,9 +1134,6 @@ export default function AppointmentsPage() {
                     Status
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    WhatsApp
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Ações
                   </th>
                 </tr>
@@ -1256,21 +1253,11 @@ export default function AppointmentsPage() {
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                        <WhatsAppButton
-                          phone={patient?.phone || ''}
-                          message={getTemplateMessage(whatsappTemplates, 'paciente_consulta', {
-                            nome: appointment.patientName || '',
-                            data: consultaData,
-                          })}
-                          title="Lembrete de consulta"
-                        />
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <select
-                          value={appointment.status}
-                          onChange={(e) => handleStatusChange(appointment.id, e.target.value as any)}
-                          className={`text-xs font-semibold rounded-full px-2 py-1 border-0 ${getStatusColor(appointment.status)}`}
-                        >
+                      <select
+                        value={appointment.status}
+                        onChange={(e) => handleStatusChange(appointment.id, e.target.value as any)}
+                        className={`text-xs font-semibold rounded-full px-2 py-1 border-0 ${getStatusColor(appointment.status)}`}
+                      >
                         <option value="agendado">Agendado</option>
                         <option value="confirmado">Confirmado</option>
                         <option value="atendido">Atendido</option>
@@ -1279,7 +1266,16 @@ export default function AppointmentsPage() {
                       </select>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <WhatsAppButton
+                          phone={patient?.phone || ''}
+                          message={getTemplateMessage(whatsappTemplates, 'paciente_consulta', {
+                            nome: appointment.patientName || '',
+                            data: consultaData,
+                          })}
+                          title="Enviar lembrete de consulta via WhatsApp"
+                          hideWhenNoPhone={false}
+                        />
                         <button
                           onClick={() => generateAppointmentPDF(appointment)}
                           className="text-blue-600 hover:text-blue-800 font-medium"
@@ -1367,8 +1363,9 @@ export default function AppointmentsPage() {
                         nome: appointment.patientName || '',
                         data: consultaData,
                       })}
-                      title="Lembrete de consulta"
+                      title="Enviar lembrete de consulta via WhatsApp"
                       className="!py-1 !px-2 text-xs"
+                      hideWhenNoPhone={false}
                     />
                     <button
                       onClick={() => generateAppointmentPDF(appointment)}
