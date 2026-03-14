@@ -938,13 +938,13 @@ const PlanejamentoPage: React.FC = () => {
 
   return (
     <div className="h-full max-h-[calc(100vh-120px)] flex flex-col">
-      <div className="flex justify-between items-center mb-6 flex-shrink-0">
-        <div>
+      <div className="flex flex-wrap justify-between items-center gap-4 mb-6 flex-shrink-0">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-gray-900">Planejamento de Aulas</h1>
-          <p className="text-gray-600">Gerencie o planejamento e solicitação de aulas com recorrência automática</p>
+          <p className="text-gray-600 text-sm">Gerencie o planejamento e solicitação de aulas com recorrência automática</p>
         </div>
         
-        <div className="flex space-x-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
           <div className="flex bg-gray-100 rounded-lg p-1">
             <button
               onClick={() => setView('list')}

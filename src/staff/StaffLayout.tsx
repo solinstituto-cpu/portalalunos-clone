@@ -259,9 +259,9 @@ export default function StaffLayout() {
       </aside>
 
       {/* Content */}
-      <div className="flex-1 min-h-screen md:ml-64 w-full flex flex-col">
+      <div className="flex-1 min-h-screen md:ml-64 w-full min-w-0 flex flex-col">
         <header
-          className={`sticky top-0 z-30 h-16 shrink-0 backdrop-blur flex items-center px-4 gap-2 shadow-sm border-b ${isDark ? 'bg-gray-800/90 border-gray-700' : 'bg-white/90'}`}
+          className={`sticky top-0 z-30 h-16 shrink-0 backdrop-blur flex items-center px-4 gap-2 shadow-sm border-b min-w-0 ${isDark ? 'bg-gray-800/90 border-gray-700' : 'bg-white/90'}`}
           style={!isDark && menuPrimaryColor ? { borderColor: hexToRgba(menuPrimaryColor, 0.3) } : undefined}
         >
           <button
@@ -274,18 +274,18 @@ export default function StaffLayout() {
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <div className="font-bold" style={menuPrimaryColor ? { color: menuPrimaryColor } : undefined}>Painel de Gestão</div>
-          <div className="flex-1" />
+          <div className="font-bold min-w-0 truncate" style={menuPrimaryColor ? { color: menuPrimaryColor } : undefined}>Painel de Gestão</div>
+          <div className="flex-1 min-w-0" />
           <button
             onClick={toggleTheme}
-            className={`p-2 rounded-lg border transition-colors ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : ''}`}
+            className={`p-2 rounded-lg border transition-colors shrink-0 ${isDark ? 'border-gray-600 hover:bg-gray-700 text-yellow-400' : ''}`}
             style={!isDark && menuPrimaryColor ? { borderColor: hexToRgba(menuPrimaryColor, 0.3) } : undefined}
             title={isDark ? 'Modo claro' : 'Modo escuro'}
           >
             {isDark ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}
           </button>
         </header>
-        <main className={`p-4 md:p-6 flex-1 min-h-0 overflow-y-auto ${isDark ? 'text-gray-100' : ''}`}>
+        <main className={`p-4 md:p-6 flex-1 min-h-0 min-w-0 overflow-auto ${isDark ? 'text-gray-100' : ''}`}>
           <Outlet />
         </main>
       </div>
