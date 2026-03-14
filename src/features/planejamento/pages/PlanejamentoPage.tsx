@@ -823,7 +823,7 @@ const PlanejamentoPage: React.FC = () => {
     }
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: string, professorName?: string) => {
     const statusConfig = {
       em_selecao: { label: 'Em Seleção', color: 'bg-yellow-100 text-yellow-800' },
       professor_selecionado: { label: 'Professor Selecionado', color: 'bg-green-100 text-green-800' },
@@ -832,6 +832,15 @@ const PlanejamentoPage: React.FC = () => {
     };
     
     const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.em_selecao;
+    
+    if (status === 'professor_selecionado' && professorName) {
+      return (
+        <div className={`px-2 py-1.5 rounded-lg text-xs font-medium ${config.color} inline-block`}>
+          <div>{config.label}</div>
+          <div className="text-[11px] font-normal opacity-90 mt-0.5">{professorName}</div>
+        </div>
+      );
+    }
     
     return (
       <span className={`px-2 py-1 rounded-full text-xs font-medium ${config.color}`}>
@@ -1213,7 +1222,7 @@ const PlanejamentoPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-4 whitespace-nowrap">
                       <div className="flex items-center space-x-2">
-                        {getStatusBadge(lesson.status)}
+                        {getStatusBadge(lesson.status, lesson.professorSelecionadoName)}
                         {lesson.status === 'em_selecao' && (
                           <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded-full text-xs">
                             📊 Votação Aberta
