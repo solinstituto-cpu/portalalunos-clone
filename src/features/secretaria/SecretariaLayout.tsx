@@ -38,7 +38,7 @@ export default function SecretariaLayout() {
     if (path === '/secretaria') {
       return location.pathname === '/secretaria';
     }
-    return location.pathname.startsWith(path);
+    return location.pathname === path || location.pathname.startsWith(path + '/');
   };
 
   const currentUser = getCurrentUser();
