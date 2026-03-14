@@ -167,6 +167,15 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
       normalized.contact_channels = [];
     }
   }
+  // Portal do aluno - seções visíveis (JSON em texto)
+  if (typeof (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled === 'string') {
+    try {
+      const arr = JSON.parse((data as { portal_aluno_menu_enabled: string }).portal_aluno_menu_enabled);
+      normalized.portal_aluno_menu_enabled = Array.isArray(arr) ? arr : undefined;
+    } catch {
+      normalized.portal_aluno_menu_enabled = undefined;
+    }
+  }
   return normalized;
 }
 

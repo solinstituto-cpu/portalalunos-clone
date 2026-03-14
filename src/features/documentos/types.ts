@@ -83,6 +83,8 @@ export interface SchoolSettings {
   turma_statuses?: Array<{ value: string; label: string }>;
   /** Canais de contato (Fale Conosco) para o portal do aluno. */
   contact_channels?: ContactChannelConfig[];
+  /** Paths do menu do portal do aluno que estão habilitados (ex: ['/aluno', '/aluno/materiais']). Se vazio ou undefined, todos são exibidos. */
+  portal_aluno_menu_enabled?: string[];
 }
 
 // Dados extras do aluno

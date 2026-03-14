@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { getCourses, getTurmas, getStudentUsersByTurma, getAllStudentUsers } from '../lib/supabaseService';
 import type { CourseItem as ApiCourse, TurmaItem as ApiTurma } from '../lib/supabaseService';
 import { useStudentPreviewStore, type PreviewStudentData } from '../stores/studentPreviewStore';
+import { useTheme } from '../hooks/useTheme';
 import Modal from './Modal';
 
 /** Tipos normalizados para o fluxo do modal (camelCase) */
@@ -67,6 +68,7 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
   const navigate = useNavigate();
   const location = useLocation();
   const { enterStudentMode } = useStudentPreviewStore();
+  const { isDark } = useTheme();
 
   const [step, setStep] = useState<'course' | 'turma' | 'student'>('course');
   const [courses, setCourses] = useState<CourseOption[]>([]);
@@ -232,7 +234,7 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
   const renderStepContent = () => {
     if (loading && step === 'course' && courses.length === 0) {
       return (
-        <div className="py-8 text-center text-gray-500 dark:text-gray-400">
+        <div className={`py-8 text-center ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
           Carregando cursos...
         </div>
       );
@@ -241,11 +243,11 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
     if (error) {
       return (
         <div className="py-4">
-          <p className="text-red-600 dark:text-red-400 mb-4">{error}</p>
+          <p className={`mb-4 ${isDark ? 'text-red-400' : 'text-red-600'}`}>{error}</p>
           <button
             type="button"
             onClick={handleClose}
-            className="px-4 py-2 bg-gray-100 dark:bg-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600"
+            className={`px-4 py-2 rounded-lg ${isDark ? 'bg-gray-700 text-gray-200 hover:bg-gray-600' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
           >
             Fechar
           </button>
@@ -257,23 +259,25 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
       return (
         <>
           <div className="mb-6">
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Visualizar como Aluno</h2>
-            <p className="text-gray-600 dark:text-gray-300">Primeiro, selecione o curso para filtrar os alunos</p>
+            <h2 className={`text-2xl font-bold mb-2 ${isDark ? 'text-white' : 'text-gray-900'}`}>Visualizar como Aluno</h2>
+            <p className={isDark ? 'text-gray-300' : 'text-gray-600'}>Primeiro, selecione o curso para filtrar os alunos</p>
           </div>
           <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Buscar curso</label>
+            <label className={`block text-sm font-medium mb-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Buscar curso</label>
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Digite o nome do curso..."
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
+              className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 ${
+                isDark ? 'border-gray-600 bg-gray-700 text-white placeholder-gray-400' : 'border-gray-300 bg-white text-gray-900 placeholder-gray-500'
+              }`}
               autoFocus
             />
           </div>
-          <div className="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700/50">
+          <div className={`max-h-64 overflow-y-auto border rounded-lg ${isDark ? 'border-gray-600 bg-gray-800' : 'border-gray-200 bg-gray-50'}`}>
             {filteredItems.length === 0 ? (
-              <div className="p-4 text-center text-gray-500 dark:text-gray-400">
+              <div className={`p-4 text-center ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                 {searchTerm ? 'Nenhum curso encontrado' : 'Nenhum curso ativo disponível'}
               </div>
             ) : (
@@ -282,11 +286,15 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                   key={course.id}
                   type="button"
                   onClick={() => handleCourseSelect(course)}
-                  className="w-full text-left p-4 border-b border-gray-100 dark:border-gray-600 hover:bg-orange-50 dark:hover:bg-gray-600 transition-colors duration-200"
+                  className={`w-full text-left p-4 border-b transition-colors duration-200 ${
+                    isDark
+                      ? 'border-gray-600 bg-gray-700 hover:bg-gray-600 text-white'
+                      : 'border-gray-200 bg-white hover:bg-orange-50 text-gray-900'
+                  }`}
                 >
-                  <div className="font-medium text-gray-900 dark:text-white">{course.name}</div>
+                  <div className="font-medium">{course.name}</div>
                   {course.description && (
-                    <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{course.description}</div>
+                    <div className={`text-sm mt-1 ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>{course.description}</div>
                   )}
                 </button>
               ))
@@ -303,32 +311,34 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
             <button
               type="button"
               onClick={() => setStep('course')}
-              className="text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 text-sm font-medium mb-2 flex items-center"
+              className={`text-sm font-medium mb-2 flex items-center ${isDark ? 'text-orange-400 hover:text-orange-300' : 'text-orange-600 hover:text-orange-700'}`}
             >
               ← Voltar para seleção de curso
             </button>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Selecionar Turma</h2>
-            <p className="text-gray-600 dark:text-gray-300">
-              Curso: <span className="font-medium text-orange-600 dark:text-orange-400">{selectedCourse?.name}</span>
+            <h2 className={`text-2xl font-bold mb-2 ${isDark ? 'text-white' : 'text-gray-900'}`}>Selecionar Turma</h2>
+            <p className={isDark ? 'text-gray-300' : 'text-gray-600'}>
+              Curso: <span className={`font-medium ${isDark ? 'text-orange-400' : 'text-orange-600'}`}>{selectedCourse?.name}</span>
             </p>
-            <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Agora escolha uma turma para filtrar os alunos</p>
+            <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Agora escolha uma turma para filtrar os alunos</p>
           </div>
           <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Buscar turma</label>
+            <label className={`block text-sm font-medium mb-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Buscar turma</label>
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Digite o nome da turma..."
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
+              className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 ${
+                isDark ? 'border-gray-600 bg-gray-700 text-white placeholder-gray-400' : 'border-gray-300 bg-white text-gray-900 placeholder-gray-500'
+              }`}
               autoFocus
             />
           </div>
-          <div className="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700/50">
+          <div className={`max-h-64 overflow-y-auto border rounded-lg ${isDark ? 'border-gray-600 bg-gray-800' : 'border-gray-200 bg-gray-50'}`}>
             {loading && turmas.length === 0 ? (
-              <div className="p-4 text-center text-gray-500 dark:text-gray-400">Carregando turmas...</div>
+              <div className={`p-4 text-center ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Carregando turmas...</div>
             ) : filteredItems.length === 0 ? (
-              <div className="p-4 text-center text-gray-500 dark:text-gray-400">
+              <div className={`p-4 text-center ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                 {searchTerm ? 'Nenhuma turma encontrada' : 'Nenhuma turma ativa para este curso'}
               </div>
             ) : (
@@ -337,13 +347,17 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                   key={turma.id}
                   type="button"
                   onClick={() => handleTurmaSelect(turma)}
-                  className="w-full text-left p-4 border-b border-gray-100 dark:border-gray-600 hover:bg-orange-50 dark:hover:bg-gray-600 transition-colors duration-200"
+                  className={`w-full text-left p-4 border-b transition-colors duration-200 ${
+                    isDark
+                      ? 'border-gray-600 bg-gray-700 hover:bg-gray-600 text-white'
+                      : 'border-gray-200 bg-white hover:bg-orange-50 text-gray-900'
+                  }`}
                 >
-                  <div className="font-medium text-gray-900 dark:text-white">{turma.name}</div>
+                  <div className="font-medium">{turma.name}</div>
                   {turma.description && (
-                    <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{turma.description}</div>
+                    <div className={`text-sm mt-1 ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>{turma.description}</div>
                   )}
-                  <div className="text-xs text-orange-600 dark:text-orange-400 mt-1">
+                  <div className={`text-xs mt-1 ${isDark ? 'text-orange-400' : 'text-orange-600'}`}>
                     {turma.studentIds?.length ?? 0} aluno(s) matriculado(s)
                   </div>
                 </button>
@@ -361,78 +375,93 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
           <button
             type="button"
             onClick={() => setStep('turma')}
-            className="text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 text-sm font-medium mb-2 flex items-center"
+            className={`text-sm font-medium mb-2 flex items-center ${isDark ? 'text-orange-400 hover:text-orange-300' : 'text-orange-600 hover:text-orange-700'}`}
           >
             ← Voltar para seleção de turma
           </button>
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Selecionar Aluno</h2>
-          <p className="text-gray-600 dark:text-gray-300">
-            Turma: <span className="font-medium text-orange-600 dark:text-orange-400">{selectedTurma?.name}</span>
+          <h2 className={`text-2xl font-bold mb-2 ${isDark ? 'text-white' : 'text-gray-900'}`}>Selecionar Aluno</h2>
+          <p className={isDark ? 'text-gray-300' : 'text-gray-600'}>
+            Turma: <span className={`font-medium ${isDark ? 'text-orange-400' : 'text-orange-600'}`}>{selectedTurma?.name}</span>
           </p>
-          <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">
+          <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             Escolha o aluno para visualizar o portal exatamente como ele vê
           </p>
         </div>
         <div className="mb-4">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Buscar aluno</label>
+          <label className={`block text-sm font-medium mb-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Buscar aluno</label>
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Digite o nome ou email do aluno..."
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
+            className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 ${
+              isDark ? 'border-gray-600 bg-gray-700 text-white placeholder-gray-400' : 'border-gray-300 bg-white text-gray-900 placeholder-gray-500'
+            }`}
             autoFocus
           />
         </div>
-        <div className="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg mb-6 bg-white dark:bg-gray-700/50">
+        <div className={`max-h-64 overflow-y-auto border rounded-lg mb-6 ${isDark ? 'border-gray-600 bg-gray-800' : 'border-gray-200 bg-gray-50'}`}>
           {loading && students.length === 0 ? (
-            <div className="p-4 text-center text-gray-500 dark:text-gray-400">Carregando alunos...</div>
+            <div className={`p-4 text-center ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Carregando alunos...</div>
           ) : filteredItems.length === 0 ? (
-            <div className="p-4 text-center text-gray-500 dark:text-gray-400">
+            <div className={`p-4 text-center ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
               {searchTerm ? 'Nenhum aluno encontrado' : 'Nenhum aluno ativo nesta turma'}
             </div>
           ) : (
-            (filteredItems as StudentOption[]).map((student) => (
-              <button
-                key={student.id}
-                type="button"
-                onClick={() => handleStudentSelect(student)}
-                className={`w-full text-left p-4 border-b border-gray-100 dark:border-gray-600 transition-colors duration-200 ${
-                  selectedStudent?.id === student.id
-                    ? 'bg-orange-100 dark:bg-orange-900/40 border-orange-200 dark:border-orange-700'
-                    : 'hover:bg-orange-50 dark:hover:bg-gray-600'
-                }`}
-              >
-                <div className="flex items-center">
-                  <div className="flex-shrink-0 h-10 w-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-bold">
-                    {student.name
-                      .split(' ')
-                      .map((n) => n[0])
-                      .join('')
-                      .toUpperCase()
-                      .slice(0, 2)}
-                  </div>
-                  <div className="ml-3">
-                    <div className="font-medium text-gray-900 dark:text-white">{student.name}</div>
-                    <div className="text-sm text-gray-500 dark:text-gray-400">{student.email}</div>
-                    <div className="flex items-center mt-1">
-                      <span
-                        className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                          student.status === 'ativo'
-                            ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
-                            : 'bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-300'
-                        }`}
-                      >
-                        {student.status}
-                      </span>
+            (filteredItems as StudentOption[]).map((student) => {
+              const isSelected = selectedStudent?.id === student.id;
+              return (
+                <button
+                  key={student.id}
+                  type="button"
+                  onClick={() => handleStudentSelect(student)}
+                  className={`w-full text-left p-4 border-b transition-colors duration-200 ${
+                    isSelected
+                      ? isDark
+                        ? 'border-orange-700 bg-orange-900/40 text-white'
+                        : 'border-orange-200 bg-orange-100 text-gray-900'
+                      : isDark
+                        ? 'border-gray-600 bg-gray-700 hover:bg-gray-600 text-white'
+                        : 'border-gray-200 bg-white hover:bg-orange-50 text-gray-900'
+                  }`}
+                >
+                  <div className="flex items-center">
+                    <div className="flex-shrink-0 h-10 w-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-bold">
+                      {student.name
+                        .split(' ')
+                        .map((n) => n[0])
+                        .join('')
+                        .toUpperCase()
+                        .slice(0, 2)}
+                    </div>
+                    <div className="ml-3">
+                      <div className="font-medium">{student.name}</div>
+                      <div className={`text-sm ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>{student.email}</div>
+                      <div className="flex items-center mt-1">
+                        <span
+                          className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                            student.status === 'ativo'
+                              ? isDark
+                                ? 'bg-green-900/40 text-green-300'
+                                : 'bg-green-100 text-green-800'
+                              : isDark
+                                ? 'bg-gray-600 text-gray-300'
+                                : 'bg-gray-100 text-gray-800'
+                          }`}
+                        >
+                          {student.status}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-                {selectedStudent?.id === student.id && (
-                  <div className="mt-2 text-sm text-orange-700 dark:text-orange-400 font-medium">✓ Aluno selecionado</div>
-                )}
-              </button>
-            ))
+                  {isSelected && (
+                    <div className={`mt-2 text-sm font-medium ${isDark ? 'text-orange-400' : 'text-orange-700'}`}>
+                      ✓ Aluno selecionado
+                    </div>
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
         {selectedStudent && selectedCourse && selectedTurma && (
@@ -440,7 +469,9 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
             <button
               type="button"
               onClick={handleClose}
-              className="flex-1 px-4 py-2 text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors duration-200"
+              className={`flex-1 px-4 py-2 rounded-lg transition-colors duration-200 ${
+                isDark ? 'text-gray-200 bg-gray-700 hover:bg-gray-600' : 'text-gray-700 bg-gray-100 hover:bg-gray-200'
+              }`}
             >
               Cancelar
             </button>

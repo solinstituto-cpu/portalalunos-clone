@@ -38,6 +38,7 @@ const menu = [
   { label: 'NOTIFICADORES', path: '/gestao/notificadores', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: 'RECADOS', path: '/gestao/recados', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: '📄 DOCUMENTOS', path: '/gestao/documentos', roles: ['admin', 'funcionario', 'coordenador', 'secretaria'] },
+  { label: '⚙️ CONFIGURAÇÕES DA ESCOLA', path: '/gestao/documentos/config-escola', roles: ['admin'] },
   { label: '📚 AJUDA', path: '/gestao/ajuda', roles: ['admin', 'funcionario', 'coordenador'] },
 ];
 
@@ -67,6 +68,7 @@ const PATH_TO_RESOURCE: Record<string, string> = {
   '/gestao/notificadores': 'Notificadores',
   '/gestao/recados': 'Recados',
   '/gestao/documentos': 'Documentos',
+  '/gestao/documentos/config-escola': 'Configurações da Escola',
   '/gestao/ajuda': 'Ajuda',
 };
 
@@ -130,6 +132,10 @@ export default function StaffLayout() {
     // Verificação específica para Férias e Feriados
     if (item.path === '/gestao/ferias-feriados') {
       return currentUserHasPermission('holidays_manage');
+    }
+    // Configurações da Escola: só admin com permissão config_escola
+    if (item.path === '/gestao/documentos/config-escola') {
+      return currentUserHasPermission('config_escola');
     }
     return true;
   });

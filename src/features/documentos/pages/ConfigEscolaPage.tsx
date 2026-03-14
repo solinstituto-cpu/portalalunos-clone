@@ -10,9 +10,11 @@ import {
   CalendarDaysIcon,
   PlusIcon,
   TrashIcon,
+  AcademicCapIcon,
 } from '@heroicons/react/24/outline';
 import { supabase } from '../../../lib/supabase';
 import type { SchoolSettings, EventTypeConfig, ContactChannelConfig } from '../types';
+import { STUDENT_MENU_ITEMS } from '../../../student/StudentLayout';
 
 const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'presencial', label: 'Presencial', hasLink: false, hasRoom: true },
@@ -135,6 +137,16 @@ export default function ConfigEscolaPage() {
         } else if (!Array.isArray(merged.contact_channels)) {
           merged.contact_channels = [];
         }
+        if (typeof (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled === 'string') {
+          try {
+            const arr = JSON.parse((data as { portal_aluno_menu_enabled: string }).portal_aluno_menu_enabled);
+            merged.portal_aluno_menu_enabled = Array.isArray(arr) ? arr : undefined;
+          } catch {
+            merged.portal_aluno_menu_enabled = undefined;
+          }
+        } else if (!Array.isArray(merged.portal_aluno_menu_enabled)) {
+          merged.portal_aluno_menu_enabled = undefined;
+        }
         if (merged.period_label == null) merged.period_label = 'Semestre';
         if (merged.period_count == null) merged.period_count = 2;
         setSettings(merged);
@@ -174,6 +186,9 @@ export default function ConfigEscolaPage() {
       const turmaStatusesPayload = Array.isArray(settings.turma_statuses)
         ? JSON.stringify(settings.turma_statuses)
         : null;
+      const portalMenuPayload = Array.isArray(settings.portal_aluno_menu_enabled) && settings.portal_aluno_menu_enabled.length > 0
+        ? JSON.stringify(settings.portal_aluno_menu_enabled)
+        : null;
       if (settings.id) {
         const payload = {
           ...settings,
@@ -185,6 +200,7 @@ export default function ConfigEscolaPage() {
           contact_channels: Array.isArray(settings.contact_channels)
             ? JSON.stringify(settings.contact_channels)
             : null,
+          portal_aluno_menu_enabled: portalMenuPayload,
         };
         const { error } = await supabase
           .from('school_settings')
@@ -228,6 +244,7 @@ export default function ConfigEscolaPage() {
             contact_channels: Array.isArray(settings.contact_channels)
               ? JSON.stringify(settings.contact_channels)
               : null,
+            portal_aluno_menu_enabled: portalMenuPayload,
           })
           .select()
           .single();
@@ -576,6 +593,64 @@ export default function ConfigEscolaPage() {
                   <PlusIcon className="w-4 h-4" /> Adicionar status
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Portal do Aluno - Seções visíveis */}
+          <div className="pt-6 border-t border-gray-200">
+            <div className="rounded-xl border-2 border-indigo-200 bg-gradient-to-br from-indigo-50 to-blue-50 p-6 shadow-inner">
+              <div className="flex items-center gap-2 mb-2">
+                <AcademicCapIcon className="w-6 h-6 text-indigo-600" />
+                <h2 className="text-lg font-semibold text-indigo-900">Portal do Aluno — Seções Visíveis</h2>
+              </div>
+              <p className="text-sm text-indigo-700/90 mb-4">
+                Marque as seções que os alunos poderão acessar no menu. Se desmarcar, nenhum aluno verá ou acessará aquela parte.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {STUDENT_MENU_ITEMS.map((item) => {
+                  const enabled = settings.portal_aluno_menu_enabled;
+                  const isChecked = !enabled || enabled.length === 0 || enabled.includes(item.path);
+                  const isInicio = item.path === '/aluno';
+                  return (
+                    <label
+                      key={item.path}
+                      className={`flex items-center gap-3 p-3 rounded-lg border transition-colors ${
+                        isInicio
+                          ? 'bg-indigo-100/50 border-indigo-200 cursor-not-allowed opacity-90'
+                          : 'bg-white/70 border-indigo-100 hover:bg-white cursor-pointer'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        disabled={isInicio}
+                        onChange={(e) => {
+                          if (isInicio) return;
+                          const current = settings.portal_aluno_menu_enabled;
+                          const allPaths = STUDENT_MENU_ITEMS.map((m) => m.path);
+                          const effective = current && current.length > 0 ? current : allPaths;
+                          if (e.target.checked) {
+                            const next = [...effective, item.path].filter((p) => allPaths.includes(p));
+                            setSettings({ ...settings, portal_aluno_menu_enabled: next.length === allPaths.length ? [] : next });
+                          } else {
+                            const next = effective.filter((p) => p !== item.path);
+                            setSettings({ ...settings, portal_aluno_menu_enabled: next });
+                          }
+                        }}
+                        className="w-5 h-5 text-indigo-600 border-indigo-300 rounded focus:ring-indigo-500 disabled:opacity-60"
+                      />
+                      <span className="text-lg">{item.icon}</span>
+                      <span className="text-sm font-medium text-gray-800">
+                        {item.label}
+                        {isInicio && <span className="text-xs text-indigo-600 ml-1">(sempre visível)</span>}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-indigo-600/80 mt-3">
+                Todos marcados = todos visíveis. Ao desmarcar, a seção some do menu e o acesso direto é bloqueado.
+              </p>
             </div>
           </div>
 

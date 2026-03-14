@@ -420,7 +420,7 @@ export default function Usuarios() {
       }
       
       if (editingUser) {
-        // ATUALIZAR usuário diretamente no Supabase (não enviar 'permissions' se a coluna não existir na tabela)
+        // ATUALIZAR usuário diretamente no Supabase
         const updates: Record<string, unknown> = {
           email: formData.email.trim(),
           name: formData.name.trim(),
@@ -439,6 +439,7 @@ export default function Usuarios() {
           photo_url: photoUrl || null,
           birth_date: formData.birthDate?.trim() || null,
           observacoes: formData.notes.trim() || null,
+          permissions: formData.permissions,
         };
         
         // Senha: no Vercel com token, usar API (hash); senão enviar em texto para Supabase
@@ -566,7 +567,7 @@ export default function Usuarios() {
           }
         }
       } else {
-        // CRIAR novo usuário diretamente no Supabase (não enviar 'permissions' se a coluna não existir)
+        // CRIAR novo usuário diretamente no Supabase
         const newUser: Record<string, unknown> = {
           email: formData.email.trim(),
           name: formData.name.trim(),
@@ -586,6 +587,7 @@ export default function Usuarios() {
           photo_url: photoUrl || null,
           birth_date: formData.birthDate?.trim() || null,
           observacoes: formData.notes.trim() || null,
+          permissions: formData.permissions,
         };
         
         // Para alunos: course_id, turma_id e enrolled_disciplinas vêm da primeira matrícula (tudo em users)

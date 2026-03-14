@@ -1,4 +1,4 @@
-import { Outlet, NavLink, Link, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useEffect, useState, useMemo } from 'react';
 import { getLoginPath } from '../lib/basePath';
 import { getCourses, getTurmas, getStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem } from '../lib/supabaseService';
@@ -14,7 +14,8 @@ import { searchGlobalStudent } from '../features/globalSearch/globalSearchServic
 import { isVercelPortal } from '../lib/vercelFinance';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 
-const studentMenuBase = [
+/** Menu base do portal do aluno - ordem e itens. A visibilidade é controlada em Configurações da Escola. */
+export const STUDENT_MENU_ITEMS = [
   { label: 'INÍCIO', path: '/aluno', icon: '🏠' },
   { label: 'MATERIAIS', path: '/aluno/materiais', icon: '📚' },
   { label: 'AGENDA', path: '/aluno/agenda', icon: '📅' },
@@ -36,6 +37,7 @@ function isStudentRole(role: string): boolean {
 
 export default function StudentLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { theme, toggleTheme } = useTheme();
   const isPreviewActive = useStudentPreviewStore((s) => s.isActive);
   const { currentStudent, previewCourse, previewTurma } = useStudentPreview();
@@ -49,11 +51,15 @@ export default function StudentLayout() {
 
   const isDark = theme === 'dark';
 
+  const [menuEnabledPaths, setMenuEnabledPaths] = useState<string[] | null>(null);
+
   const studentMenu = useMemo(() => {
-    return isVercelPortal()
-      ? [...studentMenuBase]
-      : studentMenuBase.filter((item) => item.path !== '/aluno/parcelas');
-  }, []);
+    let base = isVercelPortal()
+      ? [...STUDENT_MENU_ITEMS]
+      : STUDENT_MENU_ITEMS.filter((item) => item.path !== '/aluno/parcelas');
+    if (menuEnabledPaths === null || (Array.isArray(menuEnabledPaths) && menuEnabledPaths.length === 0)) return base;
+    return base.filter((item) => menuEnabledPaths!.includes(item.path));
+  }, [menuEnabledPaths]);
 
   useEffect(() => {
     if (!student?.id) return;
@@ -88,13 +94,22 @@ export default function StudentLayout() {
   }, [isPreviewActive, currentStudent?.id]);
 
   useEffect(() => {
-    // Nome da escola para substituir "Instituto Sol" no menu
     getSchoolSettings()
       .then((s) => {
         if (s?.name?.trim()) setSchoolName(s.name.trim());
+        const enabled = s?.portal_aluno_menu_enabled;
+        setMenuEnabledPaths(Array.isArray(enabled) && enabled.length > 0 ? enabled : []);
       })
-      .catch(() => {});
+      .catch(() => setMenuEnabledPaths([]));
   }, []);
+
+  // Redirecionar se o aluno tentar acessar uma rota desabilitada
+  useEffect(() => {
+    if (menuEnabledPaths === null || menuEnabledPaths.length === 0) return;
+    const currentPath = location.pathname;
+    const isAllowed = currentPath === '/aluno' || menuEnabledPaths.includes(currentPath);
+    if (!isAllowed) navigate('/aluno', { replace: true });
+  }, [menuEnabledPaths, location.pathname, navigate]);
 
   useEffect(() => {
     const handler = () => {
