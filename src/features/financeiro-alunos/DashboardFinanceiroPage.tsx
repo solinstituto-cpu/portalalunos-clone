@@ -4,6 +4,9 @@ import { supabase } from '../../lib/supabase';
 import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 import { computeParcelasFromEnrollment, type ParcelaItem } from './financeService';
 import { Link } from 'react-router-dom';
+import { getSchoolSettings } from '../documentos/services/documentService';
+import { getTemplateMessage } from '../../lib/whatsappUtils';
+import { WhatsAppButton } from '../../components/WhatsAppButton';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -43,10 +46,15 @@ export default function DashboardFinanceiroPage() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   });
+  const [whatsappTemplates, setWhatsappTemplates] = useState<{ key: string; label: string; message: string }[] | undefined>(undefined);
 
   useEffect(() => {
     loadDashboard();
   }, [filterMes]);
+
+  useEffect(() => {
+    getSchoolSettings().then((s) => setWhatsappTemplates(s?.whatsapp_templates));
+  }, []);
 
   const loadDashboard = async () => {
     setLoading(true);
@@ -295,6 +303,7 @@ export default function DashboardFinanceiroPage() {
                 <tr className={isDark ? 'bg-gray-700/50' : 'bg-gray-50'}>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Aluno</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Contato</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`} style={{ width: 100 }}>WhatsApp</th>
                   <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Parcelas</th>
                   <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Dias atraso</th>
                   <th className={`px-4 py-3 text-right text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Total devido</th>
@@ -307,6 +316,17 @@ export default function DashboardFinanceiroPage() {
                     <td className={`px-4 py-3 text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                       {a.email && <div>{a.email}</div>}
                       {a.phone && <div>{a.phone}</div>}
+                    </td>
+                    <td className="px-4 py-3">
+                      <WhatsAppButton
+                        phone={a.phone}
+                        message={getTemplateMessage(whatsappTemplates, 'inadimplencia', {
+                          nome: a.name,
+                          valor: formatCurrency(a.totalDevido),
+                          curso: '',
+                        })}
+                        title="Cobrança inadimplência"
+                      />
                     </td>
                     <td className="px-4 py-3 text-center">
                       <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">{a.parcelasAtraso}</span>

@@ -1,9 +1,12 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import jsPDF from 'jspdf';
 import type { Appointment, Patient, Professional, Package } from '../types';
 import { appointmentService, patientService, professionalService, packageService, getPaymentMethods, getScheduleConfig, getDocumentSettings, getCashCategories } from '../services/secretariaService';
 import { getEvents, currentUserHasPermission } from '../../../lib/storage';
 import { getSecretariaRooms } from '../services/secretariaService';
+import { getSchoolSettings } from '../../../features/documentos/services/documentService';
+import { getTemplateMessage } from '../../../lib/whatsappUtils';
+import { WhatsAppButton } from '../../../components/WhatsAppButton';
 
 function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
@@ -201,6 +204,7 @@ export default function AppointmentsPage() {
   });
   const [reportDateEnd, setReportDateEnd] = useState(() => new Date().toISOString().slice(0, 10));
   const [reportAppointments, setReportAppointments] = useState<Appointment[]>([]);
+  const [whatsappTemplates, setWhatsappTemplates] = useState<{ key: string; label: string; message: string }[] | undefined>(undefined);
 
   const [cashCategories, setCashCategories] = useState<{id: string; name: string; type: string}[]>([]);
   const [newAppointment, setNewAppointment] = useState({
@@ -224,8 +228,14 @@ export default function AppointmentsPage() {
   const [recurrenceEnabled, setRecurrenceEnabled] = useState(false);
   const [recurrenceFrequency, setRecurrenceFrequency] = useState<'semanal' | 'quinzenal' | 'mensal'>('semanal');
 
+  const patientMap = useMemo(() => new Map(patients.map((p) => [p.id, p])), [patients]);
+
   useEffect(() => {
     loadData();
+  }, []);
+
+  useEffect(() => {
+    getSchoolSettings().then((s) => setWhatsappTemplates(s?.whatsapp_templates));
   }, []);
 
   useEffect(() => {
@@ -1124,12 +1134,18 @@ export default function AppointmentsPage() {
                     Status
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    WhatsApp
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Ações
                   </th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {listDisplayAppointments.map((appointment) => (
+                {listDisplayAppointments.map((appointment) => {
+                  const patient = patientMap.get(appointment.patientId);
+                  const consultaData = new Date(appointment.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' às ' + new Date(appointment.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                  return (
                   <tr key={appointment.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="text-sm font-medium text-gray-900">
@@ -1240,11 +1256,21 @@ export default function AppointmentsPage() {
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <select
-                        value={appointment.status}
-                        onChange={(e) => handleStatusChange(appointment.id, e.target.value as any)}
-                        className={`text-xs font-semibold rounded-full px-2 py-1 border-0 ${getStatusColor(appointment.status)}`}
-                      >
+                        <WhatsAppButton
+                          phone={patient?.phone || ''}
+                          message={getTemplateMessage(whatsappTemplates, 'paciente_consulta', {
+                            nome: appointment.patientName || '',
+                            data: consultaData,
+                          })}
+                          title="Lembrete de consulta"
+                        />
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <select
+                          value={appointment.status}
+                          onChange={(e) => handleStatusChange(appointment.id, e.target.value as any)}
+                          className={`text-xs font-semibold rounded-full px-2 py-1 border-0 ${getStatusColor(appointment.status)}`}
+                        >
                         <option value="agendado">Agendado</option>
                         <option value="confirmado">Confirmado</option>
                         <option value="atendido">Atendido</option>
@@ -1273,14 +1299,18 @@ export default function AppointmentsPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           {/* Mobile Cards - Hidden on desktop */}
           <div className="md:hidden divide-y divide-gray-200">
-            {listDisplayAppointments.map((appointment) => (
+            {listDisplayAppointments.map((appointment) => {
+              const patient = patientMap.get(appointment.patientId);
+              const consultaData = new Date(appointment.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' às ' + new Date(appointment.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+              return (
               <div key={appointment.id} className="p-4 hover:bg-gray-50">
                 <div className="flex items-start justify-between mb-3">
                   <div className="flex-1">
@@ -1330,7 +1360,16 @@ export default function AppointmentsPage() {
                     </select>
                   </div>
                   
-                  <div className="flex justify-end gap-2 pt-2">
+                  <div className="flex justify-end gap-2 pt-2 flex-wrap">
+                    <WhatsAppButton
+                      phone={patient?.phone || ''}
+                      message={getTemplateMessage(whatsappTemplates, 'paciente_consulta', {
+                        nome: appointment.patientName || '',
+                        data: consultaData,
+                      })}
+                      title="Lembrete de consulta"
+                      className="!py-1 !px-2 text-xs"
+                    />
                     <button
                       onClick={() => generateAppointmentPDF(appointment)}
                       className="px-3 py-1 text-xs bg-blue-100 text-blue-700 rounded-lg hover:bg-blue-200 transition-colors"
@@ -1348,7 +1387,8 @@ export default function AppointmentsPage() {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
           
           {listDisplayAppointments.length === 0 && (

@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import type { Patient } from '../types';
 import { patientService } from '../services/secretariaService';
 import { currentUserHasPermission, getCurrentUser, logAccess } from '../../../lib/storage';
+import { getSchoolSettings } from '../../../features/documentos/services/documentService';
+import { getTemplateMessage } from '../../../lib/whatsappUtils';
+import { WhatsAppButton } from '../../../components/WhatsAppButton';
 
 export default function PatientsPage() {
   const [patients, setPatients] = useState<Patient[]>([]);
@@ -10,6 +13,7 @@ export default function PatientsPage() {
   const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
   const [showPatientsList, setShowPatientsList] = useState(false);
   const [stats, setStats] = useState<{ total: number; newThisWeek: number; newThisMonth: number }>({ total: 0, newThisWeek: 0, newThisMonth: 0 });
+  const [whatsappTemplates, setWhatsappTemplates] = useState<{ key: string; label: string; message: string }[] | undefined>(undefined);
   const [newPatient, setNewPatient] = useState({
     name: '',
     document: '',
@@ -30,6 +34,10 @@ export default function PatientsPage() {
       setStats(s);
     })();
   }, [searchTerm]);
+
+  useEffect(() => {
+    getSchoolSettings().then((s) => setWhatsappTemplates(s?.whatsapp_templates));
+  }, []);
 
   const loadPatients = async () => {
     const data = await patientService.list(searchTerm);
@@ -258,6 +266,9 @@ export default function PatientsPage() {
                       Cadastro
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      WhatsApp
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Ações
                     </th>
                   </tr>
@@ -306,6 +317,13 @@ export default function PatientsPage() {
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                         {patient.createdAt != null ? new Date(patient.createdAt).toLocaleDateString('pt-BR') : '-'}
                       </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <WhatsAppButton
+                          phone={patient.phone || ''}
+                          message={getTemplateMessage(whatsappTemplates, 'paciente_geral', { nome: patient.name || '' })}
+                          title="Contato paciente"
+                        />
+                      </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
                         <button
                           onClick={() => handleEditPatient(patient)}
@@ -349,7 +367,13 @@ export default function PatientsPage() {
                         </p>
                       )}
                     </div>
-                    <div className="flex gap-1">
+                    <div className="flex gap-1 items-center">
+                      <WhatsAppButton
+                        phone={patient.phone || ''}
+                        message={getTemplateMessage(whatsappTemplates, 'paciente_geral', { nome: patient.name || '' })}
+                        title="Contato paciente"
+                        className="!py-1 !px-2"
+                      />
                       <button
                         onClick={() => handleEditPatient(patient)}
                         className="text-orange-600 hover:text-orange-900 p-1"
