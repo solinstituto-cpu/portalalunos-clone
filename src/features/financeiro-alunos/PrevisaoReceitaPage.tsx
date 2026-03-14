@@ -23,10 +23,13 @@ export default function PrevisaoReceitaPage() {
   const [mesesPrevisao, setMesesPrevisao] = useState<MesPrevisao[]>([]);
   const [totalGeral, setTotalGeral] = useState(0);
   const [qtdMeses, setQtdMeses] = useState(6);
+  const [dataInicio, setDataInicio] = useState('');
+  const [dataFim, setDataFim] = useState('');
+  const usePeriodoCustom = Boolean(dataInicio && dataFim);
 
   useEffect(() => {
     loadData();
-  }, [qtdMeses]);
+  }, [qtdMeses, dataInicio, dataFim]);
 
   const loadData = async () => {
     setLoading(true);
@@ -58,17 +61,32 @@ export default function PrevisaoReceitaPage() {
       }
 
       const lista: MesPrevisao[] = [];
-      const d = new Date();
-      for (let i = 0; i < qtdMeses; i++) {
-        const m = new Date(d.getFullYear(), d.getMonth() + i, 1);
-        const ym = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}`;
+      let startDate: Date;
+      let endDate: Date;
+
+      if (usePeriodoCustom && dataInicio && dataFim) {
+        const [yi, mi] = dataInicio.split('-').map(Number);
+        const [yf, mf] = dataFim.split('-').map(Number);
+        startDate = new Date(yi, (mi || 1) - 1, 1);
+        endDate = new Date(yf, (mf || 12) - 1, 1);
+        if (endDate < startDate) [startDate, endDate] = [endDate, startDate];
+      } else {
+        const d = new Date();
+        startDate = new Date(d.getFullYear(), d.getMonth(), 1);
+        endDate = new Date(d.getFullYear(), d.getMonth() + qtdMeses, 0);
+      }
+
+      const cur = new Date(startDate);
+      while (cur <= endDate) {
+        const ym = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`;
         const data = porMes.get(ym) || { previsto: 0, parcelas: 0 };
         lista.push({
           mes: ym,
-          label: m.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }),
+          label: cur.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }),
           previsto: data.previsto,
           parcelas: data.parcelas,
         });
+        cur.setMonth(cur.getMonth() + 1);
       }
       setMesesPrevisao(lista);
       setTotalGeral(lista.reduce((s, x) => s + x.previsto, 0));
@@ -98,17 +116,51 @@ export default function PrevisaoReceitaPage() {
             Parcelas pendentes (não vencidas) nos próximos meses
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <label className={`text-sm font-medium ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Meses:</label>
-          <select
-            value={qtdMeses}
-            onChange={(e) => setQtdMeses(Number(e.target.value))}
-            className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
-          >
-            <option value={3}>3 meses</option>
-            <option value={6}>6 meses</option>
-            <option value={12}>12 meses</option>
-          </select>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label className={`text-sm font-medium ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Meses:</label>
+            <select
+              value={qtdMeses}
+              onChange={(e) => setQtdMeses(Number(e.target.value))}
+              disabled={usePeriodoCustom}
+              className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'} disabled:opacity-60`}
+            >
+              <option value={3}>3 meses</option>
+              <option value={6}>6 meses</option>
+              <option value={12}>12 meses</option>
+              <option value={18}>18 meses</option>
+              <option value={24}>24 meses</option>
+              <option value={36}>36 meses</option>
+            </select>
+          </div>
+          <div className={`h-4 w-px ${isDark ? 'bg-gray-600' : 'bg-gray-300'}`} />
+          <div className="flex items-center gap-2">
+            <label className={`text-sm font-medium ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Ou período:</label>
+            <input
+              type="date"
+              value={dataInicio}
+              onChange={(e) => setDataInicio(e.target.value)}
+              className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+              placeholder="Início"
+            />
+            <span className={isDark ? 'text-gray-500' : 'text-gray-400'}>até</span>
+            <input
+              type="date"
+              value={dataFim}
+              onChange={(e) => setDataFim(e.target.value)}
+              className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+              placeholder="Fim"
+            />
+            {(dataInicio || dataFim) && (
+              <button
+                type="button"
+                onClick={() => { setDataInicio(''); setDataFim(''); }}
+                className={`text-xs px-2 py-1 rounded ${isDark ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-100'}`}
+              >
+                Limpar
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
