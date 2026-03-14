@@ -167,6 +167,15 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
       normalized.contact_channels = [];
     }
   }
+  // Templates WhatsApp (JSON em texto)
+  if (typeof (data as { whatsapp_templates?: unknown }).whatsapp_templates === 'string') {
+    try {
+      const arr = JSON.parse((data as { whatsapp_templates: string }).whatsapp_templates);
+      normalized.whatsapp_templates = Array.isArray(arr) ? arr : undefined;
+    } catch {
+      normalized.whatsapp_templates = undefined;
+    }
+  }
   // Portal do aluno - seções visíveis (JSONB retorna array; coluna texto retorna string)
   const rawMenu = (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled;
   if (Array.isArray(rawMenu)) {

@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { getCourses, getTurmas, type CourseItem, type TurmaItem } from '../lib/supabaseService';
+import { getSchoolSettings } from '../features/documentos/services/documentService';
+import { getTemplateMessage } from '../lib/whatsappUtils';
+import { WhatsAppButton } from '../components/WhatsAppButton';
 import {
   computeRiskForAllStudentsBatched,
   type StudentRiskResult,
@@ -97,6 +100,7 @@ export default function RiscosCancelamento() {
   const [timelineModal, setTimelineModal] = useState<{ studentId: string; studentName: string } | null>(null);
   const [timelineActions, setTimelineActions] = useState<RiskActionRow[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [whatsappTemplates, setWhatsappTemplates] = useState<{ key: string; label: string; message: string }[] | undefined>(undefined);
 
   useEffect(() => {
     (async () => {
@@ -141,6 +145,10 @@ export default function RiscosCancelamento() {
       loadRiskActions(results.map((r) => r.student.id));
     }
   }, [results, loadRiskActions]);
+
+  useEffect(() => {
+    getSchoolSettings().then((s) => setWhatsappTemplates(s?.whatsapp_templates));
+  }, []);
 
   const handleRegisterAction = async (studentId: string) => {
     const text = (actionInputs[studentId] || '').trim();
@@ -456,6 +464,9 @@ export default function RiscosCancelamento() {
                     Telefone
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    WhatsApp
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     Curso / Turma
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
@@ -497,6 +508,16 @@ export default function RiscosCancelamento() {
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
                         {r.student.phone || '—'}
+                      </td>
+                      <td className="px-6 py-4">
+                        <WhatsAppButton
+                          phone={r.student.phone || ''}
+                          message={getTemplateMessage(whatsappTemplates, 'risco_cancelamento', {
+                            nome: r.student.name || '',
+                            curso: getCourseNameById(courses, r.student.course_id),
+                          })}
+                          title="Aluno em risco"
+                        />
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
                         {getCourseNameById(courses, r.student.course_id)} /{' '}

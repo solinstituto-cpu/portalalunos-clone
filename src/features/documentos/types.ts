@@ -22,6 +22,13 @@ export interface ContactChannelConfig {
   message: string;
 }
 
+/** Template de mensagem WhatsApp (usado em Alunos, Inadimplência, etc.). Placeholders: {{nome}}, {{curso}}, {{valor}}, etc. */
+export interface WhatsAppTemplate {
+  key: string;
+  label: string;
+  message: string;
+}
+
 // Configurações da escola
 export interface SchoolSettings {
   id: string;
@@ -85,6 +92,8 @@ export interface SchoolSettings {
   contact_channels?: ContactChannelConfig[];
   /** Paths do menu do portal do aluno que estão habilitados (ex: ['/aluno', '/aluno/materiais']). Se vazio ou undefined, todos são exibidos. */
   portal_aluno_menu_enabled?: string[];
+  /** Templates de mensagem WhatsApp para cobrança, lembretes, etc. Placeholders: {{nome}}, {{valor}}, {{curso}}, etc. */
+  whatsapp_templates?: WhatsAppTemplate[];
 }
 
 // Dados extras do aluno

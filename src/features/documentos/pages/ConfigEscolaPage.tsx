@@ -11,9 +11,11 @@ import {
   PlusIcon,
   TrashIcon,
   AcademicCapIcon,
+  ChatBubbleLeftRightIcon,
 } from '@heroicons/react/24/outline';
 import { supabase } from '../../../lib/supabase';
-import type { SchoolSettings, EventTypeConfig, ContactChannelConfig } from '../types';
+import type { SchoolSettings, EventTypeConfig, ContactChannelConfig, WhatsAppTemplate } from '../types';
+import { DEFAULT_WHATSAPP_TEMPLATES } from '../../../lib/whatsappUtils';
 import { STUDENT_MENU_ITEMS } from '../../../student/StudentLayout';
 import { AccentButton } from '../../../components/AccentButton';
 import { useMenuPrimaryColor } from '../../../hooks/useMenuPrimaryColor';
@@ -68,6 +70,7 @@ const DEFAULT_SETTINGS: SchoolSettings = {
     { value: 'concluida', label: 'Concluída' },
   ],
   contact_channels: [],
+  whatsapp_templates: [...DEFAULT_WHATSAPP_TEMPLATES],
 };
 
 export default function ConfigEscolaPage() {
@@ -145,6 +148,17 @@ export default function ConfigEscolaPage() {
         } else if (!Array.isArray(merged.contact_channels)) {
           merged.contact_channels = [];
         }
+        // Parse whatsapp_templates (JSON em texto)
+        if (typeof (data as { whatsapp_templates?: unknown }).whatsapp_templates === 'string') {
+          try {
+            const arr = JSON.parse((data as { whatsapp_templates: string }).whatsapp_templates);
+            merged.whatsapp_templates = Array.isArray(arr) && arr.length > 0 ? arr : [...DEFAULT_WHATSAPP_TEMPLATES];
+          } catch {
+            merged.whatsapp_templates = [...DEFAULT_WHATSAPP_TEMPLATES];
+          }
+        } else if (!Array.isArray(merged.whatsapp_templates) || merged.whatsapp_templates.length === 0) {
+          merged.whatsapp_templates = [...DEFAULT_WHATSAPP_TEMPLATES];
+        }
         const rawMenu = (data as { portal_aluno_menu_enabled?: unknown }).portal_aluno_menu_enabled;
         if (Array.isArray(rawMenu)) {
           merged.portal_aluno_menu_enabled = rawMenu.length > 0 ? rawMenu : undefined;
@@ -211,6 +225,9 @@ export default function ConfigEscolaPage() {
           contact_channels: Array.isArray(settings.contact_channels)
             ? JSON.stringify(settings.contact_channels)
             : null,
+          whatsapp_templates: Array.isArray(settings.whatsapp_templates) && settings.whatsapp_templates.length > 0
+            ? JSON.stringify(settings.whatsapp_templates)
+            : null,
           portal_aluno_menu_enabled: portalMenuPayload,
         };
         const { error } = await supabase
@@ -255,6 +272,9 @@ export default function ConfigEscolaPage() {
             contact_channels: Array.isArray(settings.contact_channels)
               ? JSON.stringify(settings.contact_channels)
               : null,
+            whatsapp_templates: Array.isArray(settings.whatsapp_templates) && settings.whatsapp_templates.length > 0
+              ? JSON.stringify(settings.whatsapp_templates)
+              : null,
             portal_aluno_menu_enabled: portalMenuPayload,
           })
           .select()
@@ -268,6 +288,22 @@ export default function ConfigEscolaPage() {
               merged.event_types = Array.isArray(arr) ? arr : DEFAULT_EVENT_TYPES;
             } catch {
               merged.event_types = DEFAULT_EVENT_TYPES;
+            }
+          }
+          if (typeof (inserted as { contact_channels?: unknown }).contact_channels === 'string') {
+            try {
+              const arr = JSON.parse((inserted as { contact_channels: string }).contact_channels);
+              merged.contact_channels = Array.isArray(arr) ? arr : [];
+            } catch {
+              merged.contact_channels = [];
+            }
+          }
+          if (typeof (inserted as { whatsapp_templates?: unknown }).whatsapp_templates === 'string') {
+            try {
+              const arr = JSON.parse((inserted as { whatsapp_templates: string }).whatsapp_templates);
+              merged.whatsapp_templates = Array.isArray(arr) && arr.length > 0 ? arr : [...DEFAULT_WHATSAPP_TEMPLATES];
+            } catch {
+              merged.whatsapp_templates = [...DEFAULT_WHATSAPP_TEMPLATES];
             }
           }
           setSettings(merged);
@@ -938,6 +974,61 @@ export default function ConfigEscolaPage() {
               >
                 <PlusIcon className="w-4 h-4" /> Adicionar canal de contato
               </AccentButton>
+            </div>
+          </div>
+
+          {/* Templates de WhatsApp */}
+          <div className="pt-6 border-t border-gray-200">
+            <h2 className="text-lg font-semibold text-gray-800 mb-2 flex items-center gap-2">
+              <ChatBubbleLeftRightIcon className="w-5 h-5 text-green-600" />
+              Templates de WhatsApp
+            </h2>
+            <p className="text-sm text-gray-500 mb-4">
+              Mensagens usadas nos botões de contato via WhatsApp (Inadimplência, Alunos, Riscos, Pacientes, etc.). 
+              Use placeholders: <code className="bg-gray-100 px-1 rounded">{'{{nome}}'}</code>, <code className="bg-gray-100 px-1 rounded">{'{{valor}}'}</code>, <code className="bg-gray-100 px-1 rounded">{'{{curso}}'}</code>, <code className="bg-gray-100 px-1 rounded">{'{{data}}'}</code>.
+            </p>
+            <div className="space-y-3">
+              {DEFAULT_WHATSAPP_TEMPLATES.map((defaultTpl) => {
+                const templates = settings.whatsapp_templates ?? [];
+                const tpl = templates.find((t) => t.key === defaultTpl.key) ?? defaultTpl;
+                const updateTpl = (updates: Partial<WhatsAppTemplate>) => {
+                  const base = templates.length > 0 ? [...templates] : [...DEFAULT_WHATSAPP_TEMPLATES];
+                  const idx = base.findIndex((t) => t.key === defaultTpl.key);
+                  if (idx >= 0) {
+                    base[idx] = { ...base[idx], ...updates };
+                  } else {
+                    base.push({ ...defaultTpl, ...updates });
+                  }
+                  setSettings({ ...settings, whatsapp_templates: base });
+                };
+                return (
+                  <div key={tpl.key} className="bg-gray-50 border border-gray-200 rounded-lg p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-mono text-gray-500">{tpl.key}</span>
+                    </div>
+                    <div className="mb-2">
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Rótulo</label>
+                      <input
+                        type="text"
+                        placeholder="Ex.: Cobrança inadimplência"
+                        value={tpl.label}
+                        onChange={(e) => updateTpl({ label: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 bg-white text-gray-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Mensagem</label>
+                      <textarea
+                        rows={2}
+                        placeholder="Olá {{nome}}, ..."
+                        value={tpl.message}
+                        onChange={(e) => updateTpl({ message: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 bg-white text-gray-900"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

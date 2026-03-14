@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react';
 import { getCourses, getTurmas, getAllStudentUsers, type CourseItem, type TurmaItem, type StudentUserItem } from '../lib/supabaseService';
+import { getSchoolSettings } from '../features/documentos/services/documentService';
+import { getTemplateMessage } from '../lib/whatsappUtils';
+import { WhatsAppButton } from '../components/WhatsAppButton';
 
 /** Página apenas de listagem e filtros. Cadastro e edição somente em Usuários (perfil Aluno). Fonte única: users com role student/aluno. */
 export default function Alunos() {
@@ -11,6 +14,7 @@ export default function Alunos() {
   const [filterTurmaId, setFilterTurmaId] = useState('');
   const [filterPhone, setFilterPhone] = useState('');
   const [loading, setLoading] = useState(true);
+  const [whatsappTemplates, setWhatsappTemplates] = useState<{ key: string; label: string; message: string }[] | undefined>(undefined);
 
   useEffect(() => {
     loadData();
@@ -28,6 +32,10 @@ export default function Alunos() {
     setTurmas(turmasData);
     setLoading(false);
   };
+
+  useEffect(() => {
+    getSchoolSettings().then((s) => setWhatsappTemplates(s?.whatsapp_templates));
+  }, []);
 
   const getCourseNameById = (courseId?: string | null) => {
     if (!courseId) return '-';
@@ -185,6 +193,7 @@ export default function Alunos() {
                   <th className="px-6 py-3 text-left text-sm font-medium">Curso</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Turma</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Status</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium" style={{ width: 100 }}>WhatsApp</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
@@ -201,6 +210,13 @@ export default function Alunos() {
                       }`}>
                         {(aluno.status === 'active' || aluno.status === 'ativo') ? 'Ativo' : 'Inativo'}
                       </span>
+                    </td>
+                    <td className="px-6 py-4">
+                      <WhatsAppButton
+                        phone={aluno.phone || ''}
+                        message={getTemplateMessage(whatsappTemplates, 'aluno_recado', { nome: aluno.name || '' })}
+                        title="Recado geral"
+                      />
                     </td>
                   </tr>
                 ))}
