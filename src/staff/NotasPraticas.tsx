@@ -7,6 +7,7 @@ import {
   CalculatorIcon,
   ArrowDownTrayIcon,
   DocumentArrowDownIcon,
+  PencilSquareIcon,
 } from '@heroicons/react/24/outline';
 import { getDisciplinas, getTurmas, getStudents } from '../lib/supabaseService';
 import type { DisciplinaItem, TurmaItem, StudentItem } from '../lib/supabaseService';
@@ -545,9 +546,12 @@ export default function NotasPraticas() {
                             />
                           ) : (
                             <button
+                              type="button"
                               onClick={() => handleStartEdit(student.id)}
-                              className={`font-semibold ${getGradeColor(practicalGrade?.grade)} hover:underline`}
+                              title="Clique para editar"
+                              className={`inline-flex items-center justify-center gap-1.5 min-w-[4rem] px-3 py-2 rounded-lg border-2 border-dashed border-orange-300 bg-orange-50/80 font-semibold ${getGradeColor(practicalGrade?.grade)} hover:bg-orange-100 hover:border-orange-400 transition-colors cursor-pointer`}
                             >
+                              <PencilSquareIcon className="w-4 h-4 opacity-70" />
                               {practicalGrade?.grade?.toFixed(1) || '-'}
                             </button>
                           )}
@@ -594,9 +598,14 @@ export default function NotasPraticas() {
                               </button>
                             </div>
                           ) : (
-                            <span className="text-sm text-gray-500">
-                              {practicalGrade?.observations || '-'}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(student.id)}
+                              title="Clique para editar nota e observações"
+                              className="text-left w-full px-3 py-2 rounded-lg border-2 border-dashed border-gray-200 bg-gray-50/80 text-sm text-gray-600 hover:bg-gray-100 hover:border-gray-300 transition-colors cursor-pointer min-h-[2.25rem]"
+                            >
+                              {practicalGrade?.observations || <span className="text-gray-400 italic">Clique para editar</span>}
+                            </button>
                           )}
                         </td>
                       </tr>
