@@ -921,6 +921,42 @@ export async function deleteEvent(id: string): Promise<boolean> {
   return true;
 }
 
+/** Busca evento existente por turma, disciplina e horário (evita criar duplicata). */
+export async function findEventByTurmaDisciplinaDateTime(
+  turmaId: string,
+  disciplinaId: string,
+  startTime: string
+): Promise<EventItem | null> {
+  const prefix = startTime.slice(0, 16); // YYYY-MM-DDTHH:MM
+  const [datePart, timePart] = prefix.split('T');
+  const [hh, mm] = (timePart || '00:00').split(':').map(Number);
+  const nextMm = mm >= 59 ? 0 : mm + 1;
+  const nextHh = mm >= 59 ? hh + 1 : hh;
+  const endPrefix = `${datePart}T${String(nextHh).padStart(2, '0')}:${String(nextMm).padStart(2, '0')}`;
+  const { data, error } = await supabase
+    .from('events')
+    .select('*')
+    .eq('turma_id', turmaId)
+    .eq('disciplina_id', disciplinaId)
+    .gte('start_time', `${prefix}:00`)
+    .lt('start_time', `${endPrefix}:00`);
+  if (error) {
+    console.error('Erro ao buscar evento existente:', error);
+    return null;
+  }
+  const match = (data || []).find((r: { start_time?: string }) =>
+    (r.start_time || '').slice(0, 16) === prefix
+  );
+  if (!match) return null;
+  return {
+    ...match,
+    modality: match.type as EventItem['modality'],
+    online_link: match.meet_link,
+    recording_link: match.recording_link ?? undefined,
+    status: (EVENT_STATUS_TO_FRONT[match.status] ?? match.status) as EventItem['status'],
+  };
+}
+
 /**
  * Retorna os IDs das disciplinas onde o professor tem aulas agendadas FUTURAS
  * (a partir de hoje, não canceladas). Usado para filtrar materiais disponíveis.
@@ -2019,6 +2055,88 @@ export async function deleteStudentEnrollment(id: string): Promise<boolean> {
   if (error) {
     console.error('Erro ao deletar matrícula:', error);
     return false;
+  }
+  return true;
+}
+
+/**
+ * Garante que o aluno está matriculado em Curso > Turma > Disciplina.
+ * Cria/atualiza student_enrollments e atualiza students (course_ids, turma_ids, enrollments_extra, course_id, turma_id).
+ */
+export async function ensureStudentEnrolledInTurma(
+  studentId: string,
+  courseId: string,
+  turmaId: string,
+  disciplinaId: string,
+  userId?: string
+): Promise<boolean> {
+  const { data: student } = await supabase.from('students').select('id, user_id, course_ids, turma_ids, enrollments_extra, course_id, turma_id').eq('id', studentId).single();
+  if (!student) return false;
+
+  const legacy = student as { course_id?: string; turma_id?: string };
+  const cids = Array.isArray(student.course_ids) ? student.course_ids : (legacy.course_id ? [legacy.course_id] : []);
+  const tids = Array.isArray(student.turma_ids) ? student.turma_ids : (legacy.turma_id ? [legacy.turma_id] : []);
+  const extra = Array.isArray(student.enrollments_extra) ? student.enrollments_extra : [];
+  const idx = tids.indexOf(turmaId);
+
+  let newCids = cids;
+  let newTids = tids;
+  let newExtra = extra;
+
+  if (idx >= 0) {
+    const discIds = Array.isArray(extra[idx]?.disciplina_ids) ? extra[idx].disciplina_ids : [];
+    if (!discIds.includes(disciplinaId)) {
+      newExtra = [...extra];
+      newExtra[idx] = { disciplina_ids: [...discIds, disciplinaId] };
+    }
+  } else {
+    newCids = [...cids, courseId];
+    newTids = [...tids, turmaId];
+    newExtra = [...extra, { disciplina_ids: [disciplinaId] }];
+  }
+
+  const { data: existingEnrollment } = await supabase
+    .from('student_enrollments')
+    .select('id, disciplina_ids')
+    .eq('student_id', studentId)
+    .eq('turma_id', turmaId)
+    .maybeSingle();
+
+  if (existingEnrollment) {
+    const discIds = Array.isArray(existingEnrollment.disciplina_ids) ? existingEnrollment.disciplina_ids : [];
+    if (!discIds.includes(disciplinaId)) {
+      await supabase
+        .from('student_enrollments')
+        .update({ disciplina_ids: [...discIds, disciplinaId] })
+        .eq('id', existingEnrollment.id);
+    }
+  } else {
+    const { error: insErr } = await supabase.from('student_enrollments').insert({
+      student_id: studentId,
+      user_id: userId || student.user_id,
+      course_id: courseId,
+      turma_id: turmaId,
+      disciplina_ids: [disciplinaId],
+    });
+    if (insErr) {
+      console.error('Erro ao criar matrícula:', insErr);
+      return false;
+    }
+  }
+
+  await supabase.from('students').update({
+    course_ids: newCids,
+    turma_ids: newTids,
+    enrollments_extra: newExtra,
+    course_id: newCids[0] ?? student.course_id,
+    turma_id: newTids[0] ?? student.turma_id,
+  }).eq('id', studentId);
+
+  if (student.user_id) {
+    await supabase.from('users').update({
+      course_id: newCids[0] ?? student.course_id,
+      turma_id: newTids[0] ?? student.turma_id,
+    }).eq('id', student.user_id);
   }
   return true;
 }

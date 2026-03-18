@@ -66,7 +66,7 @@ export default function Frequencia() {
     createEvents: true,
   });
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[]; created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number } } | null>(null);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[]; created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number }; enrollments: number } | null>(null);
 
   useEffect(() => {
     loadData();
@@ -542,9 +542,10 @@ export default function Frequencia() {
             {importResult && (
               <div className="p-4 bg-gray-50 rounded-lg text-sm">
                 <strong>Resultado:</strong> {importResult.imported} importados, {importResult.skipped} ignorados.
-                {Object.values(importResult.created).some((v) => v > 0) && (
+                {(Object.values(importResult.created).some((v) => v > 0) || (importResult.enrollments ?? 0) > 0) && (
                   <span className="ml-2">
                     Criados: {importResult.created.courses} curso(s), {importResult.created.turmas} turma(s), {importResult.created.disciplinas} disciplina(s), {importResult.created.teachers} professor(es), {importResult.created.events} aula(s).
+                    {(importResult.enrollments ?? 0) > 0 && ` ${importResult.enrollments} vínculo(s) aluno-turma.`}
                   </span>
                 )}
                 {importResult.errors.length > 0 && (

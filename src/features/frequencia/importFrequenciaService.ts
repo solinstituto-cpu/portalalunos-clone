@@ -1,10 +1,13 @@
 /**
  * Serviço de importação de frequência a partir de CSV.
- * Formato: aluno;status;data_aula;horario;professor;disciplina;turma
+ * Formato: aluno;status;data_aula;horario;professor;disciplina;turma;curso
+ * (curso opcional - se ausente, usa primeira parte da turma)
  * Status: presente | ausente | justificado | atrasado
  *
  * Matching de alunos: exato primeiro, depois normalizado (remove acentos e caracteres especiais).
  * Cria curso, turma, disciplina e professor se não existirem (opcional).
+ * Vincula aluno à turma/curso (matrícula) antes de lançar frequências.
+ * Não cria aula duplicada se já existir evento com mesma data/horário/turma/disciplina.
  */
 import {
   getStudents,
@@ -18,6 +21,8 @@ import {
   upsertTeacher,
   upsertAttendanceBatch,
   upsertEvent,
+  findEventByTurmaDisciplinaDateTime,
+  ensureStudentEnrolledInTurma,
   type StudentItem,
   type CourseItem,
   type TurmaItem,
@@ -80,6 +85,8 @@ export interface FrequenciaImportRow {
   professor: string;
   disciplina: string;
   turma: string;
+  /** Curso (opcional). Se ausente, usa primeira parte da turma. */
+  curso?: string;
 }
 
 export interface FrequenciaImportPreview {
@@ -108,6 +115,7 @@ export interface FrequenciaImportResult {
   skipped: number;
   errors: string[];
   created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number };
+  enrollments: number;
 }
 
 function parseCSVLine(line: string, sep = ';'): string[] {
@@ -144,6 +152,7 @@ export function parseFrequenciaCSV(text: string): FrequenciaImportRow[] {
   const profIdx = cols.findIndex((c) => c === 'professor');
   const discIdx = cols.findIndex((c) => c === 'disciplina');
   const turmaIdx = cols.findIndex((c) => c === 'turma');
+  const cursoIdx = cols.findIndex((c) => c === 'curso');
 
   if (alunoIdx < 0 || statusIdx < 0 || dataIdx < 0) return [];
 
@@ -169,6 +178,8 @@ export function parseFrequenciaCSV(text: string): FrequenciaImportRow[] {
     const professor = (cells[profIdx ?? -1] ?? '').trim();
     const disciplina = (cells[discIdx ?? -1] ?? '').trim();
     const turma = (cells[turmaIdx ?? -1] ?? '').trim();
+    const cursoRaw = cursoIdx >= 0 ? (cells[cursoIdx] ?? '').trim() : '';
+    const curso = cursoRaw || (turma ? turma.split(' - ')[0] || 'Curso Importado' : 'Curso Importado');
 
     rows.push({
       aluno,
@@ -178,6 +189,7 @@ export function parseFrequenciaCSV(text: string): FrequenciaImportRow[] {
       professor,
       disciplina,
       turma,
+      curso,
     });
   }
   return rows;
@@ -240,11 +252,15 @@ export async function previewFrequenciaImport(
     const disciplinaMatch = row.disciplina
       ? disciplinaByName.get(row.disciplina.trim().toLowerCase()) || disciplinaByName.get(normalizeForMatch(row.disciplina))
       : null;
-    const courseMatch = disciplinaMatch?.course_id
-      ? courses.find((c) => c.id === disciplinaMatch.course_id) ?? null
+    const cursoNome = row.curso || (row.turma ? row.turma.split(' - ')[0] : '') || 'Curso Importado';
+    let courseMatch: CourseItem | null = disciplinaMatch?.course_id
+      ? courses.find((c) => c.id === disciplinaMatch!.course_id) ?? null
       : turmaMatch?.course_id
-        ? courses.find((c) => c.id === turmaMatch.course_id) ?? null
+        ? courses.find((c) => c.id === turmaMatch!.course_id) ?? null
         : null;
+    if (!courseMatch) {
+      courseMatch = courseByName.get(cursoNome.trim().toLowerCase()) || courseByName.get(normalizeForMatch(cursoNome)) || null;
+    }
     const teacherMatch = row.professor
       ? teacherByName.get(row.professor.trim().toLowerCase()) || teacherByName.get(normalizeForMatch(row.professor))
       : null;
@@ -305,6 +321,7 @@ export async function runFrequenciaImport(
     skipped: 0,
     errors: [],
     created: { courses: 0, turmas: 0, disciplinas: 0, teachers: 0, events: 0 },
+    enrollments: 0,
   };
 
   const previews = await previewFrequenciaImport(rows);
@@ -401,6 +418,7 @@ export async function runFrequenciaImport(
   const attendances: Partial<AttendanceItem>[] = [];
   const seenKeys = new Set<string>();
   const eventByKey = new Map<string, string>();
+  const enrollmentsEnsured = new Set<string>(); // "studentId|turmaId"
 
   const getOrCreateEvent = async (
     date: string,
@@ -419,6 +437,11 @@ export async function runFrequenciaImport(
     const { start, end } = parseHorario(horario);
     const startTime = `${date}T${start}:00`;
     const endTime = `${date}T${end}:00`;
+    const existing = await findEventByTurmaDisciplinaDateTime(turmaId, disciplinaId, startTime);
+    if (existing) {
+      eventByKey.set(key, existing.id);
+      return existing.id;
+    }
     const ev = await upsertEvent({
       title: `${disciplinaName} - ${turmaName}`,
       start_time: startTime,
@@ -443,8 +466,9 @@ export async function runFrequenciaImport(
       continue;
     }
 
+    const cursoNome = p.row.curso || (p.row.turma ? p.row.turma.split(' - ')[0] : '') || 'Curso Importado';
     const course = p.courseMatch ?? (p.row.disciplina || p.row.turma
-      ? await getOrCreateCourse(p.row.disciplina || p.row.turma.split(' - ')[0] || 'Curso Importado')
+      ? await getOrCreateCourse(cursoNome)
       : null);
     if (!course && (p.row.disciplina || p.row.turma)) {
       result.errors.push(`Curso não encontrado para: ${p.row.aluno} (${p.row.data_aula})`);
@@ -461,6 +485,21 @@ export async function runFrequenciaImport(
       : null);
 
     const teacher = p.teacherMatch ?? (p.row.professor ? await getOrCreateTeacher(p.row.professor) : null);
+
+    if (course?.id && turma?.id && disciplina?.id) {
+      const enrollKey = `${p.studentMatch.id}|${turma.id}`;
+      if (!enrollmentsEnsured.has(enrollKey)) {
+        const ok = await ensureStudentEnrolledInTurma(
+          p.studentMatch.id,
+          course.id,
+          turma.id,
+          disciplina.id
+        );
+        if (ok) {
+          enrollmentsEnsured.add(enrollKey);
+        }
+      }
+    }
 
     let eventId: string | null = null;
     if (options.createEvents && turma?.id && disciplina?.id && course?.id) {
@@ -496,6 +535,7 @@ export async function runFrequenciaImport(
 
   result.skipped += previews.filter((p) => p.error).length;
   previews.filter((p) => p.error).forEach((p) => result.errors.push(p.error!));
+  result.enrollments = enrollmentsEnsured.size;
 
   const success = await upsertAttendanceBatch(attendances);
   if (success) result.imported = attendances.length;

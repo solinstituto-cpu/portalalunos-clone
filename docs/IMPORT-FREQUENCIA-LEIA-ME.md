@@ -7,12 +7,13 @@
 | Coluna | Descrição |
 |--------|-----------|
 | aluno | Nome completo do aluno |
-| status | presente, ausente ou justificado |
+| status | presente, ausente, justificado ou atrasado |
 | data_aula | Data no formato YYYY-MM-DD |
 | horario | Horário da aula (ex: 19:00-22:30) |
 | professor | Nome do professor |
 | disciplina | Nome da disciplina |
 | turma | Nome completo da turma |
+| curso | Nome do curso (opcional; se ausente, usa a primeira parte da turma) |
 
 ## Mapeamento de status (origem → sistema)
 - **Presente** → presente
@@ -38,4 +39,10 @@
 - **Normalizado**: remove acentos e caracteres especiais para encontrar variações. Trata também corrupções de encoding (ex: "Édson" importado como "Fëdson" quando UTF-8 é lido como Latin-1). Caracteres como ë, ®, © são convertidos para facilitar o match.
 
 ### Criar aulas na agenda
-Se marcado, cria um evento (aula) para cada data+horário único do CSV. O horário no CSV (ex: 19:00-22:30) é usado para start_time e end_time do evento.
+Se marcado, cria um evento (aula) para cada data+horário único do CSV. O horário no CSV (ex: 19:00-22:30) é usado para start_time e end_time do evento. **Não cria aula duplicada**: se já existir evento com mesma data, horário, turma e disciplina, usa o existente.
+
+### Vínculo aluno-turma (matrícula)
+O importador **vincula automaticamente** cada aluno ao Curso > Turma > Disciplina antes de lançar as frequências. Cria/atualiza:
+- `student_enrollments` (matrícula)
+- `students` (course_ids, turma_ids, enrollments_extra, course_id, turma_id)
+- `users` (course_id, turma_id para exibição no portal)

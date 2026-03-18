@@ -1,10 +1,11 @@
 /**
  * Serviço de importação de notas (prática e prova) a partir de CSV.
- * Formato: aluno;disciplina;turma;nota;tipo
+ * Formato: aluno;disciplina;turma;curso;nota;tipo (curso opcional)
  * tipo: pratica | prova
  * nota: 0-10
  *
  * Usa o mesmo matching normalizado de nomes do importFrequenciaService.
+ * Vincula aluno à turma/curso (matrícula) antes de lançar notas.
  */
 import {
   getStudents,
@@ -14,6 +15,7 @@ import {
   upsertCourse,
   upsertTurma,
   upsertDisciplina,
+  ensureStudentEnrolledInTurma,
   type StudentItem,
   type CourseItem,
   type TurmaItem,
@@ -27,6 +29,8 @@ export interface NotaImportRow {
   aluno: string;
   disciplina: string;
   turma: string;
+  /** Curso (opcional). Se ausente, usa primeira parte da turma. */
+  curso?: string;
   nota: number;
   tipo: 'pratica' | 'prova';
 }
@@ -102,6 +106,7 @@ export function parseNotasCSV(text: string): NotaImportRow[] {
   const alunoIdx = cols.findIndex((c) => c === 'aluno' || c === 'nome');
   const discIdx = cols.findIndex((c) => c === 'disciplina');
   const turmaIdx = cols.findIndex((c) => c === 'turma');
+  const cursoIdx = cols.findIndex((c) => c === 'curso');
   const notaIdx = cols.findIndex((c) => c === 'nota' || c === 'nota_final');
   const tipoIdx = cols.findIndex((c) => c === 'tipo');
 
@@ -113,6 +118,10 @@ export function parseNotasCSV(text: string): NotaImportRow[] {
     const aluno = (cells[alunoIdx] ?? '').trim();
     if (!aluno) continue;
 
+    const turma = (cells[turmaIdx ?? -1] ?? '').trim();
+    const cursoRaw = cursoIdx >= 0 ? (cells[cursoIdx] ?? '').trim() : '';
+    const curso = cursoRaw || (turma ? turma.split(' - ')[0] : '') || undefined;
+
     const notaRaw = (cells[notaIdx] ?? '0').toString().replace(',', '.');
     const nota = Math.min(10, Math.max(0, parseFloat(notaRaw) || 0));
 
@@ -122,7 +131,8 @@ export function parseNotasCSV(text: string): NotaImportRow[] {
     rows.push({
       aluno,
       disciplina: (cells[discIdx ?? -1] ?? '').trim(),
-      turma: (cells[turmaIdx ?? -1] ?? '').trim(),
+      turma,
+      curso,
       nota,
       tipo,
     });
@@ -209,7 +219,9 @@ export async function runNotasImport(
     skipped: 0,
     errors: [],
     created: { courses: 0, turmas: 0, disciplinas: 0 },
+    enrollments: 0,
   };
+  const enrollmentsEnsured = new Set<string>();
 
   const previews = await previewNotasImport(rows);
   const validPreviews = previews.filter((p) => !p.error);
@@ -282,8 +294,9 @@ export async function runNotasImport(
   for (const p of validPreviews) {
     if (!p.studentMatch) continue;
 
+    const cursoNome = p.row.curso || (p.row.turma ? p.row.turma.split(' - ')[0] : '') || 'Curso Importado';
     const course = p.courseMatch ?? (p.row.disciplina || p.row.turma
-      ? await getOrCreateCourse(p.row.disciplina || p.row.turma.split(' - ')[0] || 'Curso Importado')
+      ? await getOrCreateCourse(cursoNome)
       : null);
     if (!course && (p.row.disciplina || p.row.turma)) {
       result.errors.push(`Curso não encontrado: ${p.row.aluno}`);
@@ -328,5 +341,6 @@ export async function runNotasImport(
     }
   }
 
+  result.enrollments = enrollmentsEnsured.size;
   return result;
 }

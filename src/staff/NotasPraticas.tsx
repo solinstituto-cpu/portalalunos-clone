@@ -60,7 +60,7 @@ export default function NotasPraticas() {
     createMissingDisciplina: true,
   });
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[] } | null>(null);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[]; created?: { courses: number; turmas: number; disciplinas: number }; enrollments?: number } | null>(null);
   const [refreshGradesTrigger, setRefreshGradesTrigger] = useState(0);
 
   // ============= LOAD DATA =============
@@ -536,6 +536,12 @@ export default function NotasPraticas() {
             {importResult && (
               <div className="p-4 bg-gray-50 rounded-lg text-sm">
                 <strong>Resultado:</strong> {importResult.imported} importadas, {importResult.skipped} ignoradas.
+                {importResult.created && (Object.values(importResult.created).some((v) => v > 0) || (importResult.enrollments ?? 0) > 0) && (
+                  <span className="ml-2">
+                    Criados: {importResult.created.courses} curso(s), {importResult.created.turmas} turma(s), {importResult.created.disciplinas} disciplina(s).
+                    {(importResult.enrollments ?? 0) > 0 && ` ${importResult.enrollments} vínculo(s) aluno-turma.`}
+                  </span>
+                )}
                 {importResult.errors.length > 0 && (
                   <div className="mt-2 text-red-600 max-h-24 overflow-y-auto">
                     {importResult.errors.slice(0, 5).map((e, i) => (
