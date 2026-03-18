@@ -23,6 +23,7 @@ import {
   upsertEvent,
   findEventByTurmaDisciplinaDateTime,
   ensureStudentEnrolledInTurma,
+  updateDisciplinaCourseId,
   type StudentItem,
   type CourseItem,
   type TurmaItem,
@@ -359,10 +360,19 @@ export async function runFrequenciaImport(
 
   const getOrCreateDisciplina = async (nome: string, courseId: string): Promise<DisciplinaItem | null> => {
     const key = nome.trim().toLowerCase();
-    const existing = [...disciplinaById.values()].find(
+    const existingByCourse = [...disciplinaById.values()].find(
       (d) => d.name.trim().toLowerCase() === key && d.course_id === courseId
     );
-    if (existing) return existing;
+    if (existingByCourse) return existingByCourse;
+    const existingAny = [...disciplinaById.values()].find((d) => d.name.trim().toLowerCase() === key);
+    if (existingAny) {
+      if (!existingAny.course_id || existingAny.course_id !== courseId) {
+        await updateDisciplinaCourseId(existingAny.id, courseId);
+        existingAny.course_id = courseId;
+        disciplinaById.set(existingAny.id, existingAny);
+      }
+      return existingAny;
+    }
     if (!options.createMissingDisciplina) return null;
     const created = await upsertDisciplina({
       name: nome.trim(),
@@ -377,15 +387,37 @@ export async function runFrequenciaImport(
     return null;
   };
 
-  const getOrCreateTurma = async (nome: string, courseId: string): Promise<TurmaItem | null> => {
+  const getOrCreateTurma = async (nome: string, courseId: string, disciplinaId?: string): Promise<TurmaItem | null> => {
     const key = nome.trim().toLowerCase();
     const existing = [...turmaById.values()].find((t) => t.name.trim().toLowerCase() === key);
-    if (existing) return existing;
+    if (existing) {
+      const needsUpdate: Partial<TurmaItem> = {};
+      if (!existing.course_id || existing.course_id !== courseId) {
+        needsUpdate.course_id = courseId;
+      }
+      if (disciplinaId) {
+        const discIds = Array.isArray(existing.disciplina_ids) ? existing.disciplina_ids : (existing.disciplina_id ? [existing.disciplina_id] : []);
+        if (!discIds.includes(disciplinaId)) {
+          needsUpdate.disciplina_ids = [...discIds, disciplinaId];
+          needsUpdate.disciplina_id = discIds[0] ?? disciplinaId;
+        }
+      }
+      if (Object.keys(needsUpdate).length > 0) {
+        const updated = await upsertTurma({ ...existing, ...needsUpdate });
+        if (updated) {
+          turmaById.set(updated.id, updated);
+          return updated;
+        }
+      }
+      return existing;
+    }
     if (!options.createMissingTurma) return null;
     const created = await upsertTurma({
       name: nome.trim(),
       course_id: courseId,
       status: 'ativa',
+      disciplina_id: disciplinaId ?? undefined,
+      disciplina_ids: disciplinaId ? [disciplinaId] : [],
     });
     if (created) {
       turmaById.set(created.id, created);
@@ -480,9 +512,26 @@ export async function runFrequenciaImport(
       ? await getOrCreateDisciplina(p.row.disciplina, course.id)
       : null);
 
-    const turma = p.turmaMatch ?? (p.row.turma && course
-      ? await getOrCreateTurma(p.row.turma, course.id)
+    let turma = p.turmaMatch ?? (p.row.turma && course
+      ? await getOrCreateTurma(p.row.turma, course.id, disciplina?.id)
       : null);
+    if (turma && disciplina?.id) {
+      const discIds = Array.isArray(turma.disciplina_ids) ? turma.disciplina_ids : (turma.disciplina_id ? [turma.disciplina_id] : []);
+      if (!discIds.includes(disciplina.id)) {
+        const updated = await upsertTurma({ ...turma, disciplina_ids: [...discIds, disciplina.id], disciplina_id: discIds[0] ?? disciplina.id });
+        if (updated) {
+          turmaById.set(updated.id, updated);
+          turma = updated;
+        }
+      }
+      if (course?.id && (!turma.course_id || turma.course_id !== course.id)) {
+        const updated = await upsertTurma({ ...turma, course_id: course.id });
+        if (updated) {
+          turmaById.set(updated.id, updated);
+          turma = updated;
+        }
+      }
+    }
 
     const teacher = p.teacherMatch ?? (p.row.professor ? await getOrCreateTeacher(p.row.professor) : null);
 

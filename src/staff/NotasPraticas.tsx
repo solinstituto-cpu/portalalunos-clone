@@ -224,7 +224,7 @@ export default function NotasPraticas() {
       const rows = parseNotasCSV(text);
       if (rows.length === 0) {
         setImportPreview(null);
-        alert('Nenhuma linha válida. Formato: aluno;disciplina;turma;nota;tipo (tipo: pratica ou prova)');
+        alert('Nenhuma linha válida. Formato: aluno;disciplina;turma;curso;nota;tipo (curso opcional, tipo: pratica ou prova)');
         return;
       }
       const preview = await previewNotasImport(rows);
@@ -505,7 +505,7 @@ export default function NotasPraticas() {
         {importSectionOpen && (
           <div className="px-6 pb-6 pt-0 border-t border-gray-100 space-y-4">
             <p className="text-sm text-gray-600">
-              Formato: <code className="bg-gray-100 px-1 rounded">aluno;disciplina;turma;nota;tipo</code> — tipo: pratica ou prova. Nota 0-10.
+              Formato: <code className="bg-gray-100 px-1 rounded">aluno;disciplina;turma;curso;nota;tipo</code> — curso opcional. Tipo: pratica ou prova. Nota 0-10.
             </p>
             <div className="flex flex-wrap gap-4 items-end">
               <div>

@@ -373,7 +373,7 @@ export default function Frequencia() {
       const rows = parseFrequenciaCSV(text);
       if (rows.length === 0) {
         setImportPreview(null);
-        alert('Nenhuma linha válida encontrada no CSV. Verifique o formato: aluno;status;data_aula;horario;professor;disciplina;turma');
+        alert('Nenhuma linha válida encontrada no CSV. Verifique o formato: aluno;status;data_aula;horario;professor;disciplina;turma;curso');
         return;
       }
       const preview = await previewFrequenciaImport(rows);
@@ -472,7 +472,7 @@ export default function Frequencia() {
         {importSectionOpen && (
           <div className="px-6 pb-6 pt-0 border-t border-gray-100 space-y-4">
             <p className="text-sm text-gray-600">
-              Formato: <code className="bg-gray-100 px-1 rounded">aluno;status;data_aula;horario;professor;disciplina;turma</code> — Status: presente, ausente, justificado, atrasado. Alunos são encontrados por nome (exato ou normalizado para caracteres como ë, ®).
+              Formato: <code className="bg-gray-100 px-1 rounded">aluno;status;data_aula;horario;professor;disciplina;turma;curso</code> — Status: presente, ausente, justificado, atrasado. Curso opcional (se ausente, usa a primeira parte da turma). Alunos são encontrados por nome (exato ou normalizado para caracteres como ë, ®).
             </p>
             <div className="flex flex-wrap gap-4 items-end">
               <div>
