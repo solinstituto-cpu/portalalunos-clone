@@ -18,6 +18,13 @@ import {
   type PracticalGrade,
   type StudentGradeSummary
 } from '../features/exercicios';
+import {
+  parseNotasCSV,
+  previewNotasImport,
+  runNotasImport,
+  type NotaImportPreview,
+  type NotaImportOptions,
+} from '../features/frequencia/importNotasService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import jsPDF from 'jspdf';
 
@@ -43,6 +50,18 @@ export default function NotasPraticas() {
   const [editingStudent, setEditingStudent] = useState<string | null>(null);
   const [editGrade, setEditGrade] = useState('');
   const [editObservations, setEditObservations] = useState('');
+
+  // Import
+  const [importSectionOpen, setImportSectionOpen] = useState(false);
+  const [importPreview, setImportPreview] = useState<NotaImportPreview[] | null>(null);
+  const [importOptions, setImportOptions] = useState<NotaImportOptions>({
+    createMissingCourse: true,
+    createMissingTurma: true,
+    createMissingDisciplina: true,
+  });
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[] } | null>(null);
+  const [refreshGradesTrigger, setRefreshGradesTrigger] = useState(0);
 
   // ============= LOAD DATA =============
   const loadData = useCallback(async () => {
@@ -107,7 +126,7 @@ export default function NotasPraticas() {
     };
 
     loadGrades();
-  }, [selectedDisciplina, selectedTurma, students]);
+  }, [selectedDisciplina, selectedTurma, students, refreshGradesTrigger]);
 
   // ============= HELPERS =============
   const getTurmaName = (id?: string) => turmas.find(t => t.id === id)?.name || '-';
@@ -194,6 +213,50 @@ export default function NotasPraticas() {
     setEditingStudent(null);
     setEditGrade('');
     setEditObservations('');
+  };
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportResult(null);
+    try {
+      const text = await file.text();
+      const rows = parseNotasCSV(text);
+      if (rows.length === 0) {
+        setImportPreview(null);
+        alert('Nenhuma linha válida. Formato: aluno;disciplina;turma;nota;tipo (tipo: pratica ou prova)');
+        return;
+      }
+      const preview = await previewNotasImport(rows);
+      setImportPreview(preview);
+    } catch (err) {
+      console.error(err);
+      setImportPreview(null);
+      alert('Erro ao ler o arquivo.');
+    }
+  };
+
+  const handleRunNotasImport = async () => {
+    if (!importPreview || importPreview.filter((p) => !p.error).length === 0) {
+      alert('Nenhuma linha válida para importar.');
+      return;
+    }
+    setImporting(true);
+    setImportResult(null);
+    try {
+      const result = await runNotasImport(
+        importPreview.filter((p) => !p.error).map((p) => p.row),
+        importOptions
+      );
+      setImportResult(result);
+      await loadData();
+      setRefreshGradesTrigger((t) => t + 1);
+      if (result.imported > 0) alert(`Importação concluída! ${result.imported} notas importadas.`);
+    } catch (err) {
+      console.error(err);
+      alert('Erro ao importar.');
+    }
+    setImporting(false);
   };
 
   const getGradeColor = (grade: number | null | undefined): string => {
@@ -425,6 +488,97 @@ export default function NotasPraticas() {
               <DocumentArrowDownIcon className="w-5 h-5" />
               Exportar PDF
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* Importação CSV */}
+      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setImportSectionOpen((v) => !v)}
+          className="w-full px-6 py-4 flex items-center justify-between hover:bg-gray-50 transition-colors"
+        >
+          <span className="font-semibold text-gray-800">📥 Importar Notas por CSV</span>
+          <span className="text-gray-500">{importSectionOpen ? '▼' : '▶'}</span>
+        </button>
+        {importSectionOpen && (
+          <div className="px-6 pb-6 pt-0 border-t border-gray-100 space-y-4">
+            <p className="text-sm text-gray-600">
+              Formato: <code className="bg-gray-100 px-1 rounded">aluno;disciplina;turma;nota;tipo</code> — tipo: pratica ou prova. Nota 0-10.
+            </p>
+            <div className="flex flex-wrap gap-4 items-end">
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Arquivo CSV</label>
+                <input type="file" accept=".csv,.txt" onChange={handleImportFileChange} className="block w-full text-sm" />
+              </div>
+              {importPreview && (
+                <>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={importOptions.createMissingCourse}
+                      onChange={(e) => setImportOptions((o) => ({ ...o, createMissingCourse: e.target.checked }))}
+                    />
+                    <span className="text-sm">Criar curso/turma/disciplina se não existir</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleRunNotasImport}
+                    disabled={importing || importPreview.filter((p) => !p.error).length === 0}
+                    className="px-5 py-2.5 bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white rounded-xl font-semibold"
+                  >
+                    {importing ? 'Importando...' : 'Importar'}
+                  </button>
+                </>
+              )}
+            </div>
+            {importResult && (
+              <div className="p-4 bg-gray-50 rounded-lg text-sm">
+                <strong>Resultado:</strong> {importResult.imported} importadas, {importResult.skipped} ignoradas.
+                {importResult.errors.length > 0 && (
+                  <div className="mt-2 text-red-600 max-h-24 overflow-y-auto">
+                    {importResult.errors.slice(0, 5).map((e, i) => (
+                      <div key={i}>{e}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {importPreview && importPreview.length > 0 && (
+              <div className="border rounded-lg overflow-auto max-h-32 text-xs">
+                <table className="min-w-full">
+                  <thead className="bg-gray-100">
+                    <tr>
+                      <th className="px-2 py-1 text-left">Aluno</th>
+                      <th className="px-2 py-1 text-left">Match</th>
+                      <th className="px-2 py-1 text-left">Nota</th>
+                      <th className="px-2 py-1 text-left">Tipo</th>
+                      <th className="px-2 py-1 text-left">Erro</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importPreview.slice(0, 15).map((p, i) => (
+                      <tr key={i} className={p.error ? 'bg-red-50' : ''}>
+                        <td className="px-2 py-1">{p.row.aluno}</td>
+                        <td className="px-2 py-1">
+                          {p.studentMatch ? (
+                            <span className={p.studentMatchType === 'normalized' ? 'text-amber-600' : 'text-green-600'}>
+                              ✓ {p.studentMatch.name}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-2 py-1">{p.row.nota}</td>
+                        <td className="px-2 py-1">{p.row.tipo}</td>
+                        <td className="px-2 py-1 text-red-600">{p.error || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -6,6 +6,13 @@ import {
   type DisciplinaItem, type CourseItem, type TeacherItem
 } from '../lib/supabaseService';
 import Modal from '../components/Modal';
+import {
+  parseFrequenciaCSV,
+  previewFrequenciaImport,
+  runFrequenciaImport,
+  type FrequenciaImportPreview,
+  type FrequenciaImportOptions,
+} from '../features/frequencia/importFrequenciaService';
 
 type AttendanceStatus = 'presente' | 'ausente' | 'justificado' | 'atrasado';
 
@@ -46,6 +53,20 @@ export default function Frequencia() {
   const [manualDate, setManualDate] = useState(new Date().toISOString().split('T')[0]);
   const [manualTurma, setManualTurma] = useState('');
   const [manualDisciplina, setManualDisciplina] = useState('');
+
+  // Importação CSV
+  const [importSectionOpen, setImportSectionOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPreview, setImportPreview] = useState<FrequenciaImportPreview[] | null>(null);
+  const [importOptions, setImportOptions] = useState<FrequenciaImportOptions>({
+    createMissingCourse: true,
+    createMissingTurma: true,
+    createMissingDisciplina: true,
+    createMissingTeacher: true,
+    createEvents: true,
+  });
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[]; created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number } } | null>(null);
 
   useEffect(() => {
     loadData();
@@ -341,6 +362,52 @@ export default function Frequencia() {
     openAttendanceModal(virtualEvent);
   };
 
+  // Importação: carregar arquivo e gerar preview
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportFile(file);
+    setImportResult(null);
+    try {
+      const text = await file.text();
+      const rows = parseFrequenciaCSV(text);
+      if (rows.length === 0) {
+        setImportPreview(null);
+        alert('Nenhuma linha válida encontrada no CSV. Verifique o formato: aluno;status;data_aula;horario;professor;disciplina;turma');
+        return;
+      }
+      const preview = await previewFrequenciaImport(rows);
+      setImportPreview(preview);
+    } catch (err) {
+      console.error(err);
+      setImportPreview(null);
+      alert('Erro ao ler o arquivo.');
+    }
+  };
+
+  const handleRunImport = async () => {
+    if (!importPreview || importPreview.length === 0) return;
+    const validRows = importPreview.filter((p) => !p.error).map((p) => p.row);
+    if (validRows.length === 0) {
+      alert('Nenhuma linha válida para importar. Corrija os erros no preview.');
+      return;
+    }
+    setImporting(true);
+    setImportResult(null);
+    try {
+      const result = await runFrequenciaImport(validRows, importOptions);
+      setImportResult(result);
+      await loadData();
+      if (result.imported > 0) {
+        alert(`Importação concluída! ${result.imported} registros importados.${result.errors.length ? `\n${result.errors.length} avisos.` : ''}`);
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Erro ao importar.');
+    }
+    setImporting(false);
+  };
+
   // Filtrar disciplinas por curso selecionado
   const filteredDisciplinas = useMemo(() => {
     if (!filterCourse) return disciplinas;
@@ -390,6 +457,149 @@ export default function Frequencia() {
             + Lançar Frequência Manual
           </button>
         </div>
+      </div>
+
+      {/* Importação CSV */}
+      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setImportSectionOpen((v) => !v)}
+          className="w-full px-6 py-4 flex items-center justify-between hover:bg-gray-50 transition-colors"
+        >
+          <span className="font-semibold text-gray-800">📥 Importar Frequência por CSV</span>
+          <span className="text-gray-500">{importSectionOpen ? '▼' : '▶'}</span>
+        </button>
+        {importSectionOpen && (
+          <div className="px-6 pb-6 pt-0 border-t border-gray-100 space-y-4">
+            <p className="text-sm text-gray-600">
+              Formato: <code className="bg-gray-100 px-1 rounded">aluno;status;data_aula;horario;professor;disciplina;turma</code> — Status: presente, ausente, justificado, atrasado. Alunos são encontrados por nome (exato ou normalizado para caracteres como ë, ®).
+            </p>
+            <div className="flex flex-wrap gap-4 items-end">
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Arquivo CSV</label>
+                <input
+                  type="file"
+                  accept=".csv,.txt"
+                  onChange={handleImportFileChange}
+                  className="block w-full text-sm"
+                />
+              </div>
+              {importPreview && (
+                <>
+                  <div className="flex flex-wrap gap-4 items-center">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={importOptions.createMissingCourse}
+                        onChange={(e) => setImportOptions((o) => ({ ...o, createMissingCourse: e.target.checked }))}
+                      />
+                      <span className="text-sm">Criar curso se não existir</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={importOptions.createMissingTurma}
+                        onChange={(e) => setImportOptions((o) => ({ ...o, createMissingTurma: e.target.checked }))}
+                      />
+                      <span className="text-sm">Criar turma</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={importOptions.createMissingDisciplina}
+                        onChange={(e) => setImportOptions((o) => ({ ...o, createMissingDisciplina: e.target.checked }))}
+                      />
+                      <span className="text-sm">Criar disciplina</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={importOptions.createMissingTeacher}
+                        onChange={(e) => setImportOptions((o) => ({ ...o, createMissingTeacher: e.target.checked }))}
+                      />
+                      <span className="text-sm">Criar professor</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={importOptions.createEvents}
+                        onChange={(e) => setImportOptions((o) => ({ ...o, createEvents: e.target.checked }))}
+                      />
+                      <span className="text-sm">Criar aulas na agenda</span>
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRunImport}
+                    disabled={importing || importPreview.filter((p) => !p.error).length === 0}
+                    className="px-5 py-2.5 bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white rounded-xl font-semibold"
+                  >
+                    {importing ? 'Importando...' : 'Importar'}
+                  </button>
+                </>
+              )}
+            </div>
+            {importResult && (
+              <div className="p-4 bg-gray-50 rounded-lg text-sm">
+                <strong>Resultado:</strong> {importResult.imported} importados, {importResult.skipped} ignorados.
+                {Object.values(importResult.created).some((v) => v > 0) && (
+                  <span className="ml-2">
+                    Criados: {importResult.created.courses} curso(s), {importResult.created.turmas} turma(s), {importResult.created.disciplinas} disciplina(s), {importResult.created.teachers} professor(es), {importResult.created.events} aula(s).
+                  </span>
+                )}
+                {importResult.errors.length > 0 && (
+                  <div className="mt-2 text-red-600 max-h-24 overflow-y-auto">
+                    {importResult.errors.slice(0, 5).map((e, i) => (
+                      <div key={i}>{e}</div>
+                    ))}
+                    {importResult.errors.length > 5 && (
+                      <div>... e mais {importResult.errors.length - 5} avisos</div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {importPreview && importPreview.length > 0 && (
+              <div className="border rounded-lg overflow-auto max-h-48">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-gray-100 sticky top-0">
+                    <tr>
+                      <th className="px-2 py-1.5 text-left">Aluno</th>
+                      <th className="px-2 py-1.5 text-left">Match</th>
+                      <th className="px-2 py-1.5 text-left">Data</th>
+                      <th className="px-2 py-1.5 text-left">Status</th>
+                      <th className="px-2 py-1.5 text-left">Erro</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importPreview.slice(0, 20).map((p, i) => (
+                      <tr key={i} className={p.error ? 'bg-red-50' : ''}>
+                        <td className="px-2 py-1">{p.row.aluno}</td>
+                        <td className="px-2 py-1">
+                          {p.studentMatch ? (
+                            <span className={p.studentMatchType === 'normalized' ? 'text-amber-600' : 'text-green-600'}>
+                              ✓ {p.studentMatch.name} {p.studentMatchType === 'normalized' && '(normalizado)'}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-2 py-1">{p.row.data_aula}</td>
+                        <td className="px-2 py-1">{p.row.status}</td>
+                        <td className="px-2 py-1 text-red-600">{p.error || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {importPreview.length > 20 && (
+                  <div className="px-2 py-1 bg-gray-50 text-gray-500 text-xs">
+                    ... e mais {importPreview.length - 20} linhas
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Estatísticas */}
