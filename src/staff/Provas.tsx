@@ -85,6 +85,8 @@ export default function ProvasGestao() {
   const [gradeFilterTurmaId, setGradeFilterTurmaId] = useState('');
   const [gradeFilterDisciplinaId, setGradeFilterDisciplinaId] = useState('');
   const [gradeFilterStudentId, setGradeFilterStudentId] = useState('');
+  const [turmaExamFilterStatus, setTurmaExamFilterStatus] = useState<'agendada' | 'em-andamento' | 'finalizada' | null>(null);
+  const [gradeStatsFilter, setGradeStatsFilter] = useState<'approved' | 'below_avg' | 'recovery' | 'reproved' | null>(null);
 
   // Forms
   const [showExamForm, setShowExamForm] = useState(false);
@@ -682,6 +684,79 @@ Algumas questões podem se repetir entre tentativas.`);
   const filteredTurmaExams = filterText.trim()
     ? turmaExams.filter(te => match(filterText, te.examTitle, getTurmaNameById(te.turmaId), getDisciplinaNameById(te.disciplinaId), te.questionCount, te.duration, te.status, new Date(te.startDate).toLocaleDateString('pt-BR')))
     : turmaExams;
+
+  const displayedTurmaExams = turmaExamFilterStatus
+    ? filteredTurmaExams.filter(te => te.status === turmaExamFilterStatus)
+    : filteredTurmaExams;
+
+  const turmaExamStatsData = useMemo(() => {
+    const agendadas = filteredTurmaExams.filter(te => te.status === 'agendada').length;
+    const emAndamento = filteredTurmaExams.filter(te => te.status === 'em-andamento').length;
+    const finalizadas = filteredTurmaExams.filter(te => te.status === 'finalizada').length;
+    return {
+      total: filteredTurmaExams.length,
+      agendadas,
+      emAndamento,
+      finalizadas
+    };
+  }, [filteredTurmaExams]);
+
+  const gradeStatsData = useMemo(() => {
+    const MEDIA = 7;
+    const RECUPERACAO_MIN = 5;
+    let aprovadosProva = 0;
+    let abaixoMediaProva = 0;
+    let recuperacaoProva = 0;
+    let reprovadosProva = 0;
+    let aprovadosManual = 0;
+    let abaixoMediaManual = 0;
+    let recuperacaoManual = 0;
+    let reprovadosManual = 0;
+    for (const g of gradesFilteredBySelectorsProva) {
+      if (g.grade >= MEDIA) aprovadosProva++;
+      else abaixoMediaProva++;
+      if (g.grade >= RECUPERACAO_MIN && g.grade < MEDIA) recuperacaoProva++;
+      else if (g.grade < RECUPERACAO_MIN) reprovadosProva++;
+    }
+    for (const g of gradesFilteredBySelectorsManual) {
+      const s = g.score ?? 0;
+      if (s >= MEDIA) aprovadosManual++;
+      else abaixoMediaManual++;
+      if (s >= RECUPERACAO_MIN && s < MEDIA) recuperacaoManual++;
+      else if (s < RECUPERACAO_MIN) reprovadosManual++;
+    }
+    return {
+      totalProva: gradesFilteredBySelectorsProva.length,
+      totalManual: gradesFilteredBySelectorsManual.length,
+      total: gradesFilteredBySelectorsProva.length + gradesFilteredBySelectorsManual.length,
+      aprovados: aprovadosProva + aprovadosManual,
+      abaixoMedia: abaixoMediaProva + abaixoMediaManual,
+      recuperacao: recuperacaoProva + recuperacaoManual,
+      reprovados: reprovadosProva + reprovadosManual
+    };
+  }, [gradesFilteredBySelectorsProva, gradesFilteredBySelectorsManual]);
+
+  const gradeMatchesFilter = (grade: number | null | undefined, filter: typeof gradeStatsFilter): boolean => {
+    if (!filter) return true;
+    const g = grade ?? 0;
+    switch (filter) {
+      case 'approved': return g >= 7;
+      case 'below_avg': return g < 7;
+      case 'recovery': return g >= 5 && g < 7;
+      case 'reproved': return g < 5;
+      default: return true;
+    }
+  };
+
+  const displayedStudentGrades = useMemo(() => {
+    if (!gradeStatsFilter) return filteredStudentGrades;
+    return filteredStudentGrades.filter(g => gradeMatchesFilter(g.grade, gradeStatsFilter));
+  }, [filteredStudentGrades, gradeStatsFilter]);
+
+  const displayedManualGrades = useMemo(() => {
+    if (!gradeStatsFilter) return filteredManualGrades;
+    return filteredManualGrades.filter(g => gradeMatchesFilter(g.score, gradeStatsFilter));
+  }, [filteredManualGrades, gradeStatsFilter]);
 
   const getTurmaExamStatusLabel = (status: string) => {
     switch (status) {
@@ -1348,6 +1423,80 @@ Algumas questões podem se repetir entre tentativas.`);
             </div>
           ) : (
             <>
+              {/* Cards e gráfico - Provas por Turma */}
+              <div className="p-4 space-y-4 border-b border-gray-200">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setTurmaExamFilterStatus(null)}
+                    className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${!turmaExamFilterStatus ? 'ring-2 ring-green-500 border-green-300 bg-green-50' : 'border-gray-200 bg-white hover:border-green-200'}`}
+                  >
+                    <div className="text-2xl font-bold text-gray-900">{turmaExamStatsData.total}</div>
+                    <div className="text-xs text-gray-500">Total</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTurmaExamFilterStatus(turmaExamFilterStatus === 'agendada' ? null : 'agendada')}
+                    className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${turmaExamFilterStatus === 'agendada' ? 'ring-2 ring-yellow-500 border-yellow-300 bg-yellow-50' : 'border-yellow-200 bg-white hover:border-yellow-100'}`}
+                  >
+                    <div className="text-2xl font-bold text-yellow-600">{turmaExamStatsData.agendadas}</div>
+                    <div className="text-xs text-gray-500">Agendadas</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTurmaExamFilterStatus(turmaExamFilterStatus === 'em-andamento' ? null : 'em-andamento')}
+                    className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${turmaExamFilterStatus === 'em-andamento' ? 'ring-2 ring-blue-500 border-blue-300 bg-blue-50' : 'border-blue-200 bg-white hover:border-blue-100'}`}
+                  >
+                    <div className="text-2xl font-bold text-blue-600">{turmaExamStatsData.emAndamento}</div>
+                    <div className="text-xs text-gray-500">Em andamento</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTurmaExamFilterStatus(turmaExamFilterStatus === 'finalizada' ? null : 'finalizada')}
+                    className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${turmaExamFilterStatus === 'finalizada' ? 'ring-2 ring-green-500 border-green-300 bg-green-50' : 'border-green-200 bg-white hover:border-green-100'}`}
+                  >
+                    <div className="text-2xl font-bold text-green-600">{turmaExamStatsData.finalizadas}</div>
+                    <div className="text-xs text-gray-500">Finalizadas</div>
+                  </button>
+                </div>
+                {turmaExamStatsData.total > 0 && (
+                  <div className="bg-gray-50 rounded-xl p-4">
+                    <h3 className="font-semibold text-gray-700 mb-3">Distribuição por status</h3>
+                    <div className="space-y-2">
+                      {[
+                        { label: 'Agendadas', value: turmaExamStatsData.agendadas, key: 'agendada' as const, color: 'from-yellow-500 to-amber-500' },
+                        { label: 'Em andamento', value: turmaExamStatsData.emAndamento, key: 'em-andamento' as const, color: 'from-blue-500 to-indigo-500' },
+                        { label: 'Finalizadas', value: turmaExamStatsData.finalizadas, key: 'finalizada' as const, color: 'from-green-500 to-emerald-500' },
+                      ].filter(d => d.value > 0).map((d) => {
+                        const pct = turmaExamStatsData.total > 0 ? (d.value / turmaExamStatsData.total) * 100 : 0;
+                        return (
+                          <button
+                            key={d.key}
+                            type="button"
+                            onClick={() => setTurmaExamFilterStatus(turmaExamFilterStatus === d.key ? null : d.key)}
+                            className="w-full flex items-center gap-3 text-left hover:bg-white/60 rounded-lg p-1 -m-1 transition-colors"
+                          >
+                            <span className="w-32 shrink-0 text-sm text-gray-700">{d.label}</span>
+                            <div className="flex-1 h-6 min-w-0 rounded bg-gray-200 overflow-hidden">
+                              <div className={`h-full rounded bg-gradient-to-r ${d.color} transition-all`} style={{ width: `${pct}%` }} />
+                            </div>
+                            <span className="w-10 text-right text-sm font-medium">{d.value}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {turmaExamFilterStatus && (
+                      <button
+                        type="button"
+                        onClick={() => setTurmaExamFilterStatus(null)}
+                        className="mt-3 text-sm text-green-600 hover:text-green-700 font-medium"
+                      >
+                        Limpar filtro
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
               <div className="p-4 border-b border-gray-200">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Filtrar por qualquer coluna</label>
                 <input
@@ -1357,8 +1506,8 @@ Algumas questões podem se repetir entre tentativas.`);
                   placeholder="Título, turma, disciplina, status..."
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                 />
-                {filterText.trim() && (
-                  <p className="text-xs text-gray-500 mt-1">{filteredTurmaExams.length} de {turmaExams.length} resultado(s)</p>
+                {(filterText.trim() || turmaExamFilterStatus) && (
+                  <p className="text-xs text-gray-500 mt-1">{displayedTurmaExams.length} de {turmaExams.length} resultado(s)</p>
                 )}
               </div>
               <div className="max-h-[60vh] overflow-y-auto overflow-x-auto">
@@ -1375,7 +1524,7 @@ Algumas questões podem se repetir entre tentativas.`);
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {filteredTurmaExams.map((turmaExam) => (
+                  {displayedTurmaExams.map((turmaExam) => (
                     <tr key={turmaExam.id} className="hover:bg-green-50">
                       <td className="px-6 py-4">
                         <div className="font-medium text-gray-900">{turmaExam.examTitle}</div>
@@ -1430,8 +1579,10 @@ Algumas questões podem se repetir entre tentativas.`);
                 </tbody>
               </table>
               </div>
-              {turmaExams.length > 0 && filteredTurmaExams.length === 0 && (
-                <p className="text-center text-gray-500 py-4">Nenhum resultado para &quot;{filterText}&quot;</p>
+              {turmaExams.length > 0 && displayedTurmaExams.length === 0 && (
+                <p className="text-center text-gray-500 py-4">
+                  {turmaExamFilterStatus ? `Nenhuma prova com status "${getTurmaExamStatusLabel(turmaExamFilterStatus)}"` : `Nenhum resultado para "${filterText}"`}
+                </p>
               )}
             </>
           )}
@@ -1446,14 +1597,14 @@ Algumas questões podem se repetir entre tentativas.`);
                 <h3 className="text-lg font-medium text-gray-900">Histórico de Notas dos Alunos</h3>
                 <p className="text-sm text-gray-500 mt-1">Notas de provas (portal) e notas manuais (lançamento direto). No boletim do aluno, a nota da prova tem prioridade sobre a manual quando existir.</p>
               </div>
-              {(filteredStudentGrades.length > 0 || filteredManualGrades.length > 0) && (
+              {(displayedStudentGrades.length > 0 || displayedManualGrades.length > 0) && (
                 <button
                   type="button"
                   onClick={() => {
                     const BOM = '\uFEFF';
                     const headers = ['Origem', 'Aluno', 'Curso', 'Turma', 'Disciplina', 'Prova', 'Nota', 'Pontos', 'Status', 'Data'];
                     const rows: string[][] = [];
-                    filteredStudentGrades.forEach((g) => {
+                    displayedStudentGrades.forEach((g) => {
                       const student = getStudentById(g.studentId);
                       const te = getTurmaExamById(g.turmaExamId);
                       const turma = te ? turmas.find((t) => t.id === te.turmaId) : null;
@@ -1471,7 +1622,7 @@ Algumas questões podem se repetir entre tentativas.`);
                         new Date(g.startedAt).toLocaleDateString('pt-BR')
                       ]);
                     });
-                    filteredManualGrades.forEach((g) => {
+                    displayedManualGrades.forEach((g) => {
                       const student = getStudentByUserIdOrId(g.student_id || '');
                       const courseName = (g.course_id && courses.find((c) => c.id === g.course_id)?.name) || '';
                       const discName = (g.disciplina_id && disciplinas.find((d) => d.id === g.disciplina_id)?.name) || '';
@@ -1503,7 +1654,90 @@ Algumas questões podem se repetir entre tentativas.`);
               )}
             </div>
             {(studentGrades.length > 0 || supabaseGrades.length > 0) && (
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 space-y-4">
+                {/* Cards e gráfico - Histórico de Notas */}
+                {gradeStatsData.total > 0 && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setGradeStatsFilter(null)}
+                        className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${!gradeStatsFilter ? 'ring-2 ring-purple-500 border-purple-300 bg-purple-50' : 'border-gray-200 bg-white hover:border-purple-200'}`}
+                      >
+                        <div className="text-2xl font-bold text-gray-900">{gradeStatsData.total}</div>
+                        <div className="text-xs text-gray-500">Total de notas</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGradeStatsFilter(gradeStatsFilter === 'approved' ? null : 'approved')}
+                        className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${gradeStatsFilter === 'approved' ? 'ring-2 ring-green-500 border-green-300 bg-green-50' : 'border-green-200 bg-white hover:border-green-100'}`}
+                      >
+                        <div className="text-2xl font-bold text-green-600">{gradeStatsData.aprovados}</div>
+                        <div className="text-xs text-gray-500">Aprovados (≥7)</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGradeStatsFilter(gradeStatsFilter === 'below_avg' ? null : 'below_avg')}
+                        className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${gradeStatsFilter === 'below_avg' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-amber-200 bg-white hover:border-amber-100'}`}
+                      >
+                        <div className="text-2xl font-bold text-amber-600">{gradeStatsData.abaixoMedia}</div>
+                        <div className="text-xs text-gray-500">Abaixo da média</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGradeStatsFilter(gradeStatsFilter === 'recovery' ? null : 'recovery')}
+                        className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${gradeStatsFilter === 'recovery' ? 'ring-2 ring-yellow-500 border-yellow-300 bg-yellow-50' : 'border-yellow-200 bg-white hover:border-yellow-100'}`}
+                      >
+                        <div className="text-2xl font-bold text-yellow-600">{gradeStatsData.recuperacao}</div>
+                        <div className="text-xs text-gray-500">Recuperação (5-7)</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGradeStatsFilter(gradeStatsFilter === 'reproved' ? null : 'reproved')}
+                        className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${gradeStatsFilter === 'reproved' ? 'ring-2 ring-red-500 border-red-300 bg-red-50' : 'border-red-200 bg-white hover:border-red-100'}`}
+                      >
+                        <div className="text-2xl font-bold text-red-600">{gradeStatsData.reprovados}</div>
+                        <div className="text-xs text-gray-500">Reprovados (&lt;5)</div>
+                      </button>
+                    </div>
+                    <div className="bg-gray-50 rounded-xl p-4">
+                      <h3 className="font-semibold text-gray-700 mb-3">Distribuição das notas</h3>
+                      <div className="space-y-2">
+                        {[
+                          { label: 'Aprovados (≥7)', value: gradeStatsData.aprovados, key: 'approved' as const, color: 'from-green-500 to-emerald-500' },
+                          { label: 'Abaixo da média', value: gradeStatsData.abaixoMedia, key: 'below_avg' as const, color: 'from-amber-500 to-orange-500' },
+                          { label: 'Recuperação (5-7)', value: gradeStatsData.recuperacao, key: 'recovery' as const, color: 'from-yellow-500 to-amber-500' },
+                          { label: 'Reprovados (&lt;5)', value: gradeStatsData.reprovados, key: 'reproved' as const, color: 'from-red-500 to-rose-500' },
+                        ].filter(d => d.value > 0).map((d) => {
+                          const pct = gradeStatsData.total > 0 ? (d.value / gradeStatsData.total) * 100 : 0;
+                          return (
+                            <button
+                              key={d.key}
+                              type="button"
+                              onClick={() => setGradeStatsFilter(gradeStatsFilter === d.key ? null : d.key)}
+                              className="w-full flex items-center gap-3 text-left hover:bg-white/60 rounded-lg p-1 -m-1 transition-colors"
+                            >
+                              <span className="w-40 shrink-0 text-sm text-gray-700">{d.label}</span>
+                              <div className="flex-1 h-6 min-w-0 rounded bg-gray-200 overflow-hidden">
+                                <div className={`h-full rounded bg-gradient-to-r ${d.color} transition-all`} style={{ width: `${pct}%` }} />
+                              </div>
+                              <span className="w-10 text-right text-sm font-medium">{d.value}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {gradeStatsFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setGradeStatsFilter(null)}
+                          className="mt-3 text-sm text-purple-600 hover:text-purple-700 font-medium"
+                        >
+                          Limpar filtro
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-gray-600 mb-1">Curso</label>
@@ -1572,6 +1806,7 @@ Algumas questões podem se repetir entre tentativas.`);
                         setGradeFilterTurmaId('');
                         setGradeFilterDisciplinaId('');
                         setGradeFilterStudentId('');
+                        setGradeStatsFilter(null);
                         setFilterText('');
                       }}
                       className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
@@ -1591,7 +1826,7 @@ Algumas questões podem se repetir entre tentativas.`);
                   />
                 </div>
                 <p className="text-xs text-gray-500">
-                  Exibindo: Provas {filteredStudentGrades.length} de {gradesFilteredBySelectorsProva.length} (após seletores) · Manuais {filteredManualGrades.length} de {gradesFilteredBySelectorsManual.length}. O CSV exporta somente o que está filtrado.
+                  Exibindo: Provas {displayedStudentGrades.length} de {gradesFilteredBySelectorsProva.length} (após seletores) · Manuais {displayedManualGrades.length} de {gradesFilteredBySelectorsManual.length}. O CSV exporta somente o que está filtrado.
                 </p>
               </div>
             )}
@@ -1622,7 +1857,7 @@ Algumas questões podem se repetir entre tentativas.`);
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-200">
-                        {filteredStudentGrades.map((grade) => {
+                        {displayedStudentGrades.map((grade) => {
                           const student = getStudentById(grade.studentId);
                           const turmaExam = getTurmaExamById(grade.turmaExamId);
                           return (
@@ -1647,8 +1882,10 @@ Algumas questões podem se repetir entre tentativas.`);
                       </tbody>
                     </table>
                   </div>
-                  {filterText.trim() && filteredStudentGrades.length === 0 && (
-                    <p className="text-center text-gray-500 py-2 text-sm">Nenhuma nota de prova para &quot;{filterText}&quot;</p>
+                  {(filterText.trim() || gradeStatsFilter) && displayedStudentGrades.length === 0 && (
+                    <p className="text-center text-gray-500 py-2 text-sm">
+                      {gradeStatsFilter ? `Nenhuma nota ${gradeStatsFilter === 'approved' ? 'aprovada' : gradeStatsFilter === 'reproved' ? 'reprovada' : gradeStatsFilter === 'recovery' ? 'em recuperação' : 'abaixo da média'}` : `Nenhuma nota de prova para "${filterText}"`}
+                    </p>
                   )}
                 </div>
               )}
@@ -1668,7 +1905,7 @@ Algumas questões podem se repetir entre tentativas.`);
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-200">
-                        {filteredManualGrades.map((g) => {
+                        {displayedManualGrades.map((g) => {
                           const student = getStudentByUserIdOrId(g.student_id || '');
                           const courseName = (g.course_id && courses.find((c) => c.id === g.course_id)?.name) || '—';
                           const discName = (g.disciplina_id && disciplinas.find((d) => d.id === g.disciplina_id)?.name) || '—';
@@ -1691,7 +1928,7 @@ Algumas questões podem se repetir entre tentativas.`);
                       </tbody>
                     </table>
                   </div>
-                  {filteredManualGrades.length === 0 && (gradesFilteredBySelectorsManual.length > 0 || filterText.trim()) && (
+                  {displayedManualGrades.length === 0 && (gradesFilteredBySelectorsManual.length > 0 || filterText.trim() || gradeStatsFilter) && (
                     <p className="text-center text-gray-500 py-2 text-sm">Nenhuma nota manual com os filtros aplicados.</p>
                   )}
                 </div>

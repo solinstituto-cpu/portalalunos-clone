@@ -78,6 +78,8 @@ export default function ExerciciosGestao() {
   const [statsView, setStatsView] = useState<'exercises' | 'students'>('exercises');
   const [statsFilterDisciplina, setStatsFilterDisciplina] = useState('');
   const [loadingStats, setLoadingStats] = useState(false);
+  const [exerciseStatsFilter, setExerciseStatsFilter] = useState<'high_completion' | 'in_progress' | 'high_avg' | 'low_avg' | null>(null);
+  const [studentStatsFilter, setStudentStatsFilter] = useState<'completed' | 'in_progress' | 'with_bonus' | 'high_avg' | 'low_avg' | null>(null);
 
   // Modals
   const [showQuestionForm, setShowQuestionForm] = useState(false);
@@ -140,6 +142,53 @@ export default function ExerciciosGestao() {
       loadStats();
     }
   }, [activeTab, loadStats]);
+
+  useEffect(() => {
+    setExerciseStatsFilter(null);
+    setStudentStatsFilter(null);
+  }, [statsView, statsFilterDisciplina]);
+
+  const exerciseStatsData = useMemo(() => {
+    const total = exerciseStats.length;
+    const highCompletion = exerciseStats.filter(s => s.completionRate >= 70).length;
+    const inProgress = exerciseStats.filter(s => s.studentsInProgress > 0).length;
+    const highAvg = exerciseStats.filter(s => s.averageScore >= 70).length;
+    const lowAvg = exerciseStats.filter(s => s.averageScore < 50 && s.studentsCompleted > 0).length;
+    return { total, highCompletion, inProgress, highAvg, lowAvg };
+  }, [exerciseStats]);
+
+  const studentStatsData = useMemo(() => {
+    const total = studentStats.length;
+    const completed = studentStats.filter(s => s.completedExercises === s.totalExercises && s.totalExercises > 0).length;
+    const inProgress = studentStats.filter(s => s.completedExercises < s.totalExercises && s.totalExercises > 0).length;
+    const withBonus = studentStats.filter(s => s.totalBonusEarned > 0).length;
+    const highAvg = studentStats.filter(s => s.averageScore >= 70).length;
+    const lowAvg = studentStats.filter(s => s.averageScore < 50 && s.completedExercises > 0).length;
+    return { total, completed, inProgress, withBonus, highAvg, lowAvg };
+  }, [studentStats]);
+
+  const displayedExerciseStats = useMemo(() => {
+    if (!exerciseStatsFilter) return exerciseStats;
+    switch (exerciseStatsFilter) {
+      case 'high_completion': return exerciseStats.filter(s => s.completionRate >= 70);
+      case 'in_progress': return exerciseStats.filter(s => s.studentsInProgress > 0);
+      case 'high_avg': return exerciseStats.filter(s => s.averageScore >= 70);
+      case 'low_avg': return exerciseStats.filter(s => s.averageScore < 50 && s.studentsCompleted > 0);
+      default: return exerciseStats;
+    }
+  }, [exerciseStats, exerciseStatsFilter]);
+
+  const displayedStudentStats = useMemo(() => {
+    if (!studentStatsFilter) return studentStats;
+    switch (studentStatsFilter) {
+      case 'completed': return studentStats.filter(s => s.completedExercises === s.totalExercises && s.totalExercises > 0);
+      case 'in_progress': return studentStats.filter(s => s.completedExercises < s.totalExercises && s.totalExercises > 0);
+      case 'with_bonus': return studentStats.filter(s => s.totalBonusEarned > 0);
+      case 'high_avg': return studentStats.filter(s => s.averageScore >= 70);
+      case 'low_avg': return studentStats.filter(s => s.averageScore < 50 && s.completedExercises > 0);
+      default: return studentStats;
+    }
+  }, [studentStats, studentStatsFilter]);
 
   // ============= HELPERS =============
   const getDisciplinaName = (id?: string) => disciplinas.find(d => d.id === id)?.name || '-';
@@ -878,7 +927,91 @@ export default function ExerciciosGestao() {
               <>
                 {/* Stats por Exercício */}
                 {statsView === 'exercises' && (
-                  <div className="overflow-x-auto">
+                  <div className="space-y-4">
+                    {/* Cards e gráfico - Por Exercício */}
+                    {exerciseStats.length > 0 && (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setExerciseStatsFilter(null)}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${!exerciseStatsFilter ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+                          >
+                            <div className="text-2xl font-bold text-gray-900">{exerciseStatsData.total}</div>
+                            <div className="text-xs text-gray-500">Total exercícios</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExerciseStatsFilter(exerciseStatsFilter === 'high_completion' ? null : 'high_completion')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${exerciseStatsFilter === 'high_completion' ? 'ring-2 ring-green-500 border-green-300 bg-green-50' : 'border-green-200 bg-white hover:border-green-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-green-600">{exerciseStatsData.highCompletion}</div>
+                            <div className="text-xs text-gray-500">Alta conclusão (≥70%)</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExerciseStatsFilter(exerciseStatsFilter === 'in_progress' ? null : 'in_progress')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${exerciseStatsFilter === 'in_progress' ? 'ring-2 ring-blue-500 border-blue-300 bg-blue-50' : 'border-blue-200 bg-white hover:border-blue-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-blue-600">{exerciseStatsData.inProgress}</div>
+                            <div className="text-xs text-gray-500">Em progresso</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExerciseStatsFilter(exerciseStatsFilter === 'high_avg' ? null : 'high_avg')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${exerciseStatsFilter === 'high_avg' ? 'ring-2 ring-emerald-500 border-emerald-300 bg-emerald-50' : 'border-emerald-200 bg-white hover:border-emerald-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-emerald-600">{exerciseStatsData.highAvg}</div>
+                            <div className="text-xs text-gray-500">Média alta (≥70%)</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExerciseStatsFilter(exerciseStatsFilter === 'low_avg' ? null : 'low_avg')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${exerciseStatsFilter === 'low_avg' ? 'ring-2 ring-red-500 border-red-300 bg-red-50' : 'border-red-200 bg-white hover:border-red-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-red-600">{exerciseStatsData.lowAvg}</div>
+                            <div className="text-xs text-gray-500">Média baixa (&lt;50%)</div>
+                          </button>
+                        </div>
+                        <div className="bg-gray-50 rounded-xl p-4">
+                          <h3 className="font-semibold text-gray-700 mb-3">Distribuição por exercício</h3>
+                          <div className="space-y-2">
+                            {[
+                              { label: 'Alta conclusão (≥70%)', value: exerciseStatsData.highCompletion, key: 'high_completion' as const, color: 'from-green-500 to-emerald-500' },
+                              { label: 'Em progresso', value: exerciseStatsData.inProgress, key: 'in_progress' as const, color: 'from-blue-500 to-indigo-500' },
+                              { label: 'Média alta (≥70%)', value: exerciseStatsData.highAvg, key: 'high_avg' as const, color: 'from-emerald-500 to-teal-500' },
+                              { label: 'Média baixa (&lt;50%)', value: exerciseStatsData.lowAvg, key: 'low_avg' as const, color: 'from-red-500 to-rose-500' },
+                            ].filter(d => d.value > 0).map((d) => {
+                              const pct = exerciseStatsData.total > 0 ? (d.value / exerciseStatsData.total) * 100 : 0;
+                              return (
+                                <button
+                                  key={d.key}
+                                  type="button"
+                                  onClick={() => setExerciseStatsFilter(exerciseStatsFilter === d.key ? null : d.key)}
+                                  className="w-full flex items-center gap-3 text-left hover:bg-white/60 rounded-lg p-1 -m-1 transition-colors"
+                                >
+                                  <span className="w-44 shrink-0 text-sm text-gray-700">{d.label}</span>
+                                  <div className="flex-1 h-6 min-w-0 rounded bg-gray-200 overflow-hidden">
+                                    <div className={`h-full rounded bg-gradient-to-r ${d.color} transition-all`} style={{ width: `${pct}%` }} />
+                                  </div>
+                                  <span className="w-10 text-right text-sm font-medium">{d.value}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {exerciseStatsFilter && (
+                            <button
+                              type="button"
+                              onClick={() => setExerciseStatsFilter(null)}
+                              className="mt-3 text-sm text-orange-600 hover:text-orange-700 font-medium"
+                            >
+                              Limpar filtro
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <div className="overflow-x-auto">
                     {exerciseStats.length === 0 ? (
                       <div className="text-center text-gray-500 py-8">
                         Nenhuma estatística disponível
@@ -897,7 +1030,7 @@ export default function ExerciciosGestao() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-200">
-                          {exerciseStats.map(stat => (
+                          {displayedExerciseStats.map(stat => (
                             <tr key={stat.exerciseId} className="hover:bg-gray-50">
                               <td className="px-4 py-3 font-medium text-gray-800">{stat.exerciseTitle}</td>
                               <td className="px-4 py-3 text-gray-600">{stat.disciplinaName || '-'}</td>
@@ -930,11 +1063,105 @@ export default function ExerciciosGestao() {
                       </table>
                     )}
                   </div>
+                  </div>
                 )}
 
                 {/* Stats por Aluno */}
                 {statsView === 'students' && (
-                  <div className="overflow-x-auto">
+                  <div className="space-y-4">
+                    {/* Cards e gráfico - Por Aluno */}
+                    {studentStats.length > 0 && (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatsFilter(null)}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${!studentStatsFilter ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+                          >
+                            <div className="text-2xl font-bold text-gray-900">{studentStatsData.total}</div>
+                            <div className="text-xs text-gray-500">Total alunos</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatsFilter(studentStatsFilter === 'completed' ? null : 'completed')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${studentStatsFilter === 'completed' ? 'ring-2 ring-green-500 border-green-300 bg-green-50' : 'border-green-200 bg-white hover:border-green-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-green-600">{studentStatsData.completed}</div>
+                            <div className="text-xs text-gray-500">Concluídos</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatsFilter(studentStatsFilter === 'in_progress' ? null : 'in_progress')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${studentStatsFilter === 'in_progress' ? 'ring-2 ring-blue-500 border-blue-300 bg-blue-50' : 'border-blue-200 bg-white hover:border-blue-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-blue-600">{studentStatsData.inProgress}</div>
+                            <div className="text-xs text-gray-500">Em progresso</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatsFilter(studentStatsFilter === 'with_bonus' ? null : 'with_bonus')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${studentStatsFilter === 'with_bonus' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-amber-200 bg-white hover:border-amber-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-amber-600">{studentStatsData.withBonus}</div>
+                            <div className="text-xs text-gray-500">Com bônus</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatsFilter(studentStatsFilter === 'high_avg' ? null : 'high_avg')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${studentStatsFilter === 'high_avg' ? 'ring-2 ring-emerald-500 border-emerald-300 bg-emerald-50' : 'border-emerald-200 bg-white hover:border-emerald-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-emerald-600">{studentStatsData.highAvg}</div>
+                            <div className="text-xs text-gray-500">Média alta</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatsFilter(studentStatsFilter === 'low_avg' ? null : 'low_avg')}
+                            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${studentStatsFilter === 'low_avg' ? 'ring-2 ring-red-500 border-red-300 bg-red-50' : 'border-red-200 bg-white hover:border-red-100'}`}
+                          >
+                            <div className="text-2xl font-bold text-red-600">{studentStatsData.lowAvg}</div>
+                            <div className="text-xs text-gray-500">Média baixa</div>
+                          </button>
+                        </div>
+                        <div className="bg-gray-50 rounded-xl p-4">
+                          <h3 className="font-semibold text-gray-700 mb-3">Distribuição por aluno</h3>
+                          <div className="space-y-2">
+                            {[
+                              { label: 'Concluídos', value: studentStatsData.completed, key: 'completed' as const, color: 'from-green-500 to-emerald-500' },
+                              { label: 'Em progresso', value: studentStatsData.inProgress, key: 'in_progress' as const, color: 'from-blue-500 to-indigo-500' },
+                              { label: 'Com bônus', value: studentStatsData.withBonus, key: 'with_bonus' as const, color: 'from-amber-500 to-orange-500' },
+                              { label: 'Média alta (≥70%)', value: studentStatsData.highAvg, key: 'high_avg' as const, color: 'from-emerald-500 to-teal-500' },
+                              { label: 'Média baixa (&lt;50%)', value: studentStatsData.lowAvg, key: 'low_avg' as const, color: 'from-red-500 to-rose-500' },
+                            ].filter(d => d.value > 0).map((d) => {
+                              const pct = studentStatsData.total > 0 ? (d.value / studentStatsData.total) * 100 : 0;
+                              return (
+                                <button
+                                  key={d.key}
+                                  type="button"
+                                  onClick={() => setStudentStatsFilter(studentStatsFilter === d.key ? null : d.key)}
+                                  className="w-full flex items-center gap-3 text-left hover:bg-white/60 rounded-lg p-1 -m-1 transition-colors"
+                                >
+                                  <span className="w-40 shrink-0 text-sm text-gray-700">{d.label}</span>
+                                  <div className="flex-1 h-6 min-w-0 rounded bg-gray-200 overflow-hidden">
+                                    <div className={`h-full rounded bg-gradient-to-r ${d.color} transition-all`} style={{ width: `${pct}%` }} />
+                                  </div>
+                                  <span className="w-10 text-right text-sm font-medium">{d.value}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {studentStatsFilter && (
+                            <button
+                              type="button"
+                              onClick={() => setStudentStatsFilter(null)}
+                              className="mt-3 text-sm text-orange-600 hover:text-orange-700 font-medium"
+                            >
+                              Limpar filtro
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <div className="overflow-x-auto">
                     {studentStats.length === 0 ? (
                       <div className="text-center text-gray-500 py-8">
                         Nenhuma estatística disponível
@@ -953,7 +1180,7 @@ export default function ExerciciosGestao() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-200">
-                          {studentStats.map(stat => (
+                          {displayedStudentStats.map(stat => (
                             <tr key={stat.studentId} className="hover:bg-gray-50">
                               <td className="px-4 py-3 font-medium text-gray-800">{stat.studentName}</td>
                               <td className="px-4 py-3 text-gray-600 text-sm">{stat.studentEmail || '-'}</td>
@@ -992,6 +1219,7 @@ export default function ExerciciosGestao() {
                         </tbody>
                       </table>
                     )}
+                  </div>
                   </div>
                 )}
               </>

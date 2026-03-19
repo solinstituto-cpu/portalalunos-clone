@@ -113,11 +113,12 @@ export default function NotasPraticas() {
       });
       setPracticalGrades(grades);
 
-      // Calculate grades for each student
       const filteredStudents = getFilteredStudents();
       const gradesMap = new Map<string, StudentGradeSummary>();
-      
+      const studentIdsWithGrade = new Set(grades.map((g: PracticalGrade) => g.student_id));
+
       for (const student of filteredStudents) {
+        if (!studentIdsWithGrade.has(student.id)) continue;
         try {
           const calculated = await calculateStudentGrade(student.id, selectedDisciplina);
           if (calculated) {
@@ -159,6 +160,18 @@ export default function NotasPraticas() {
 
   const baseFilteredStudents = getFilteredStudents();
 
+  const getStudentPracticalGrade = (studentId: string): PracticalGrade | undefined => {
+    return practicalGrades.find(g => g.student_id === studentId && g.disciplina_id === selectedDisciplina);
+  };
+
+  const getNotaForStats = (studentId: string): number | null => {
+    const calc = calculatedGrades.get(studentId);
+    if (calc?.media_final != null && !Number.isNaN(calc.media_final)) return calc.media_final;
+    const prac = getStudentPracticalGrade(studentId);
+    if (prac?.grade != null && !Number.isNaN(prac.grade)) return prac.grade;
+    return null;
+  };
+
   const statsData = useMemo(() => {
     const MEDIA = 7;
     const RECUPERACAO_MIN = 5;
@@ -170,41 +183,35 @@ export default function NotasPraticas() {
     let reprovados = 0;
     let semNota = 0;
     for (const s of baseFilteredStudents) {
-      const calc = calculatedGrades.get(s.id);
-      const media = calc?.media_final;
+      const nota = getNotaForStats(s.id);
       total++;
-      if (media != null && !Number.isNaN(media)) {
+      if (nota != null) {
         comNota++;
-        if (media >= MEDIA) aprovados++;
+        if (nota >= MEDIA) aprovados++;
         else abaixoMedia++;
-        if (media >= RECUPERACAO_MIN && media < MEDIA) recuperacao++;
-        else if (media < RECUPERACAO_MIN) reprovados++;
+        if (nota >= RECUPERACAO_MIN && nota < MEDIA) recuperacao++;
+        else if (nota < RECUPERACAO_MIN) reprovados++;
       } else {
         semNota++;
       }
     }
     return { total, comNota, aprovados, abaixoMedia, recuperacao, reprovados, semNota };
-  }, [baseFilteredStudents, calculatedGrades]);
+  }, [baseFilteredStudents, calculatedGrades, practicalGrades, selectedDisciplina]);
 
   const displayedStudents = useMemo(() => {
     if (!statsFilter) return baseFilteredStudents;
     return baseFilteredStudents.filter(s => {
-      const calc = calculatedGrades.get(s.id);
-      const media = calc?.media_final;
+      const nota = getNotaForStats(s.id);
       switch (statsFilter) {
-        case 'approved': return media != null && media >= 7;
-        case 'below_avg': return media != null && media < 7;
-        case 'recovery': return media != null && media >= 5 && media < 7;
-        case 'reproved': return media != null && media < 5;
-        case 'no_grade': return media == null || Number.isNaN(media);
+        case 'approved': return nota != null && nota >= 7;
+        case 'below_avg': return nota != null && nota < 7;
+        case 'recovery': return nota != null && nota >= 5 && nota < 7;
+        case 'reproved': return nota != null && nota < 5;
+        case 'no_grade': return nota == null;
         default: return true;
       }
     });
-  }, [baseFilteredStudents, calculatedGrades, statsFilter]);
-
-  const getStudentPracticalGrade = (studentId: string): PracticalGrade | undefined => {
-    return practicalGrades.find(g => g.student_id === studentId && g.disciplina_id === selectedDisciplina);
-  };
+  }, [baseFilteredStudents, calculatedGrades, practicalGrades, selectedDisciplina, statsFilter]);
 
   const handleStartEdit = (studentId: string) => {
     const existing = getStudentPracticalGrade(studentId);
