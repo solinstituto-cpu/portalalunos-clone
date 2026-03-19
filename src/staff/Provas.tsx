@@ -709,6 +709,11 @@ Algumas questões podem se repetir entre tentativas.`);
     };
   }, [filteredTurmaExams]);
 
+  const getStudentById = (studentId: string) => students.find(s => s.id === studentId);
+  const getStudentByUserIdOrId = (userIdOrId: string) =>
+    students.find(s => (s as { user_id?: string }).user_id === userIdOrId || s.id === userIdOrId);
+  const getTurmaExamById = (turmaExamId: string) => turmaExams.find(te => te.id === turmaExamId);
+
   // Filtro por seletores (Curso, Turma, Disciplina, Aluno) para Histórico de Notas - deve vir antes de gradeStatsData/displayedStudentGrades
   const gradeBelongsToStudent = (userIdOrStudentId: string, filterStudentId: string) => {
     const gradeStudent = getStudentByUserIdOrId(userIdOrStudentId) || getStudentById(userIdOrStudentId);
@@ -827,18 +832,6 @@ Algumas questões podem se repetir entre tentativas.`);
       case 'finalizada': return 'bg-green-100 text-green-800';
       default: return 'bg-gray-100 text-gray-800';
     }
-  };
-
-  const getStudentById = (studentId: string) => {
-    return students.find(s => s.id === studentId);
-  };
-
-  const getStudentByUserIdOrId = (userIdOrId: string) => {
-    return students.find(s => (s as { user_id?: string }).user_id === userIdOrId || s.id === userIdOrId);
-  };
-
-  const getTurmaExamById = (turmaExamId: string) => {
-    return turmaExams.find(te => te.id === turmaExamId);
   };
 
   // Função para verificar se há questões suficientes
