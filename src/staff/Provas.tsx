@@ -87,6 +87,8 @@ export default function ProvasGestao() {
   const [gradeFilterStudentId, setGradeFilterStudentId] = useState('');
   const [turmaExamFilterStatus, setTurmaExamFilterStatus] = useState<'agendada' | 'em-andamento' | 'finalizada' | null>(null);
   const [gradeStatsFilter, setGradeStatsFilter] = useState<'approved' | 'below_avg' | 'recovery' | 'reproved' | null>(null);
+  const [questionFilterDisciplina, setQuestionFilterDisciplina] = useState('');
+  const [questionFilterCourse, setQuestionFilterCourse] = useState('');
 
   // Forms
   const [showExamForm, setShowExamForm] = useState(false);
@@ -689,6 +691,34 @@ Algumas questões podem se repetir entre tentativas.`);
   const filteredQuestions = filterText.trim()
     ? questions.filter(q => match(filterText, q.question, getDisciplinaNameById(q.disciplinaId), getTypeLabel(q.type), getDifficultyLabel(q.difficulty), q.points))
     : questions;
+
+  const questionStatsByDisciplina = useMemo(() => {
+    const map = new Map<string, { name: string; count: number }>();
+    for (const d of disciplinas) {
+      const count = questions.filter(q => q.disciplinaId === d.id).length;
+      if (count > 0) map.set(d.id, { name: d.name, count });
+    }
+    return Array.from(map.entries()).map(([id, { name, count }]) => ({ disciplinaId: id, disciplinaName: name, count }));
+  }, [questions, disciplinas]);
+
+  const questionStatsByCourse = useMemo(() => {
+    const map = new Map<string, { name: string; count: number }>();
+    for (const c of courses || []) {
+      const count = questions.filter(q => {
+        const d = disciplinas.find(d => d.id === q.disciplinaId);
+        return d?.courseId === c.id;
+      }).length;
+      if (count > 0) map.set(c.id, { name: c.name, count });
+    }
+    return Array.from(map.entries()).map(([id, { name, count }]) => ({ courseId: id, courseName: name, count }));
+  }, [questions, disciplinas, courses]);
+
+  const displayedQuestions = useMemo(() => {
+    let list = filteredQuestions;
+    if (questionFilterDisciplina) list = list.filter(q => q.disciplinaId === questionFilterDisciplina);
+    if (questionFilterCourse) list = list.filter(q => disciplinas.find(d => d.id === q.disciplinaId)?.courseId === questionFilterCourse);
+    return list;
+  }, [filteredQuestions, questionFilterDisciplina, questionFilterCourse, disciplinas]);
   const filteredTurmaExams = filterText.trim()
     ? turmaExams.filter(te => match(filterText, te.examTitle, getTurmaNameById(te.turmaId), getDisciplinaNameById(te.disciplinaId), te.questionCount, te.duration, te.status, new Date(te.startDate).toLocaleDateString('pt-BR')))
     : turmaExams;
@@ -1322,6 +1352,51 @@ Algumas questões podem se repetir entre tentativas.`);
             </div>
           ) : (
             <>
+              {/* Cards - questões por disciplina e por curso */}
+              <div className="p-4 space-y-3 border-b border-gray-200">
+                <div className="flex flex-wrap gap-2 items-center">
+                  <button
+                    type="button"
+                    onClick={() => { setQuestionFilterDisciplina(''); setQuestionFilterCourse(''); }}
+                    className={`rounded-xl border p-3 text-left transition-all hover:shadow-md min-w-[100px] ${!questionFilterDisciplina && !questionFilterCourse ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+                  >
+                    <div className="text-xl font-bold text-gray-900">{questions.length}</div>
+                    <div className="text-xs text-gray-500">Total questões</div>
+                  </button>
+                  {questionStatsByDisciplina.length > 0 && (
+                    <>
+                      <span className="text-xs text-gray-500 self-center">Por disciplina:</span>
+                      {questionStatsByDisciplina.map(({ disciplinaId, disciplinaName, count }) => (
+                        <button
+                          key={disciplinaId}
+                          type="button"
+                          onClick={() => { setQuestionFilterDisciplina(questionFilterDisciplina === disciplinaId ? '' : disciplinaId); setQuestionFilterCourse(''); }}
+                          className={`rounded-lg border px-3 py-2 text-left transition-all hover:shadow min-w-[100px] ${questionFilterDisciplina === disciplinaId ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+                        >
+                          <span className="font-bold text-orange-600">{count}</span>
+                          <span className="text-xs text-gray-600 ml-1 truncate max-w-[120px] block" title={disciplinaName}>{disciplinaName}</span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+                {questionStatsByCourse.length > 0 && (
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <span className="text-xs text-gray-500">Por curso:</span>
+                    {questionStatsByCourse.map(({ courseId, courseName, count }) => (
+                      <button
+                        key={courseId}
+                        type="button"
+                        onClick={() => { setQuestionFilterCourse(questionFilterCourse === courseId ? '' : courseId); setQuestionFilterDisciplina(''); }}
+                        className={`rounded-lg border px-3 py-2 text-left transition-all hover:shadow min-w-[100px] ${questionFilterCourse === courseId ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+                      >
+                        <span className="font-bold text-orange-600">{count}</span>
+                        <span className="text-xs text-gray-600 ml-1 truncate max-w-[120px] block" title={courseName}>{courseName}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div className="p-4 border-b border-gray-200">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Filtrar por qualquer coluna</label>
                 <input
@@ -1331,8 +1406,8 @@ Algumas questões podem se repetir entre tentativas.`);
                   placeholder="Pergunta, disciplina, tipo, dificuldade..."
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                 />
-                {filterText.trim() && (
-                  <p className="text-xs text-gray-500 mt-1">{filteredQuestions.length} de {questions.length} resultado(s)</p>
+                {(filterText.trim() || questionFilterDisciplina || questionFilterCourse) && (
+                  <p className="text-xs text-gray-500 mt-1">{displayedQuestions.length} de {questions.length} resultado(s)</p>
                 )}
               </div>
               <div className="max-h-[60vh] overflow-y-auto overflow-x-auto">
@@ -1348,7 +1423,7 @@ Algumas questões podem se repetir entre tentativas.`);
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {filteredQuestions.map((question) => (
+                  {displayedQuestions.map((question) => (
                     <tr key={question.id} className="hover:bg-orange-50">
                       <td className="px-6 py-4">
                         <div className="font-medium text-gray-900 max-w-xs truncate">
@@ -1398,8 +1473,10 @@ Algumas questões podem se repetir entre tentativas.`);
                 </tbody>
               </table>
               </div>
-              {questions.length > 0 && filteredQuestions.length === 0 && (
-                <p className="text-center text-gray-500 py-4">Nenhum resultado para &quot;{filterText}&quot;</p>
+              {questions.length > 0 && displayedQuestions.length === 0 && (
+                <p className="text-center text-gray-500 py-4">
+                  {questionFilterDisciplina ? `Nenhuma questão na disciplina ${disciplinas.find(d => d.id === questionFilterDisciplina)?.name || ''}` : questionFilterCourse ? `Nenhuma questão no curso ${courses.find(c => c.id === questionFilterCourse)?.name || ''}` : filterText ? `Nenhum resultado para "${filterText}"` : 'Nenhum resultado'}
+                </p>
               )}
             </>
           )}
