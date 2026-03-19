@@ -72,6 +72,11 @@ export default function Frequencia() {
     loadData();
   }, []);
 
+  useEffect(() => {
+    setEventsPage(0);
+    setListaPage(0);
+  }, [filterCourse, filterTurma, filterDisciplina, filterDateStart, filterDateEnd]);
+
   const loadData = async () => {
     setLoading(true);
     try {
@@ -103,47 +108,92 @@ export default function Frequencia() {
     setLoading(false);
   };
 
-  // Agrupar eventos por data para exibição
-  const eventsByDate = useMemo(() => {
-    const filtered = events.filter(e => {
-      // Filtrar apenas aulas (não feriados, etc)
+  const eventById = useMemo(() => new Map(events.map(e => [e.id, e])), [events]);
+
+  const matchesFilter = (a: AttendanceItem) => {
+    const ev = a.event_id ? eventById.get(a.event_id) : null;
+    const cid = a.course_id || ev?.course_id;
+    const tid = a.turma_id || ev?.turma_id;
+    const did = a.disciplina_id || ev?.disciplina_id;
+    if (filterCourse && cid !== filterCourse) return false;
+    if (filterTurma && tid !== filterTurma) return false;
+    if (filterDisciplina && did !== filterDisciplina) return false;
+    if (filterDateStart && a.date < filterDateStart) return false;
+    if (filterDateEnd && a.date > filterDateEnd) return false;
+    return true;
+  };
+
+  const filteredAttendance = useMemo(
+    () => attendance.filter(matchesFilter),
+    [attendance, filterCourse, filterTurma, filterDisciplina, filterDateStart, filterDateEnd, eventById]
+  );
+
+  const filteredEventsAll = useMemo(() => {
+    return events.filter(e => {
       if (e.type === 'feriado' || e.type === 'recesso') return false;
-      
       if (filterTurma && e.turma_id !== filterTurma) return false;
       if (filterDisciplina && e.disciplina_id !== filterDisciplina) return false;
       if (filterCourse && e.course_id !== filterCourse) return false;
-      
       const eventDate = new Date(e.start_time).toISOString().split('T')[0];
       if (filterDateStart && eventDate < filterDateStart) return false;
       if (filterDateEnd && eventDate > filterDateEnd) return false;
-      
       return true;
     });
+  }, [events, filterTurma, filterDisciplina, filterCourse, filterDateStart, filterDateEnd]);
 
-    // Agrupar por data
+  const filteredEventIds = useMemo(() => new Set(filteredEventsAll.map(e => e.id)), [filteredEventsAll]);
+
+  const [eventsPage, setEventsPage] = useState(0);
+  const [listaPage, setListaPage] = useState(0);
+  const [viewTab, setViewTab] = useState<'aulas' | 'lista'>('aulas');
+  const EVENTS_PER_PAGE = 20;
+  const LISTA_PAGE_SIZE = 50;
+  const eventsByDate = useMemo(() => {
     const grouped: Record<string, EventItem[]> = {};
-    for (const event of filtered) {
+    for (const event of filteredEventsAll) {
       const date = new Date(event.start_time).toISOString().split('T')[0];
       if (!grouped[date]) grouped[date] = [];
       grouped[date].push(event);
     }
-
-    // Ordenar por data decrescente
     return Object.entries(grouped)
-      .sort(([a], [b]) => b.localeCompare(a))
-      .slice(0, 50); // Limitar a 50 datas
-  }, [events, filterTurma, filterDisciplina, filterCourse, filterDateStart, filterDateEnd]);
+      .sort(([a], [b]) => b.localeCompare(a));
+  }, [filteredEventsAll]);
 
-  // Estatísticas gerais
+  const eventsByDatePaged = useMemo(
+    () => eventsByDate.slice(eventsPage * EVENTS_PER_PAGE, (eventsPage + 1) * EVENTS_PER_PAGE),
+    [eventsByDate, eventsPage]
+  );
+  const totalEventsPages = Math.ceil(eventsByDate.length / EVENTS_PER_PAGE) || 1;
+
   const stats = useMemo(() => {
-    const total = attendance.length;
-    const presentes = attendance.filter(a => a.status === 'presente').length;
-    const ausentes = attendance.filter(a => a.status === 'ausente').length;
-    const justificados = attendance.filter(a => a.status === 'justificado').length;
-    const atrasados = attendance.filter(a => a.status === 'atrasado').length;
-    
+    const total = filteredAttendance.length;
+    const presentes = filteredAttendance.filter(a => a.status === 'presente').length;
+    const ausentes = filteredAttendance.filter(a => a.status === 'ausente').length;
+    const justificados = filteredAttendance.filter(a => a.status === 'justificado').length;
+    const atrasados = filteredAttendance.filter(a => a.status === 'atrasado').length;
     return { total, presentes, ausentes, justificados, atrasados };
-  }, [attendance]);
+  }, [filteredAttendance]);
+
+  const chartData = useMemo(() => [
+    { label: 'Presentes', value: stats.presentes, color: 'from-green-500 to-emerald-500' },
+    { label: 'Ausências', value: stats.ausentes, color: 'from-red-500 to-rose-500' },
+    { label: 'Justificados', value: stats.justificados, color: 'from-yellow-500 to-amber-500' },
+    { label: 'Atrasados', value: stats.atrasados, color: 'from-blue-500 to-indigo-500' },
+  ].filter(d => d.value > 0), [stats]);
+
+  const attendanceByDate = useMemo(() => {
+    const byDate: Record<string, { presentes: number; ausentes: number; total: number }> = {};
+    for (const a of filteredAttendance) {
+      if (!byDate[a.date]) byDate[a.date] = { presentes: 0, ausentes: 0, total: 0 };
+      byDate[a.date].total++;
+      if (a.status === 'presente' || a.status === 'justificado' || a.status === 'atrasado') byDate[a.date].presentes++;
+      else byDate[a.date].ausentes++;
+    }
+    return Object.entries(byDate)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, 14)
+      .map(([date, v]) => ({ date, ...v }));
+  }, [filteredAttendance]);
 
   // Funções auxiliares
   const getTurmaName = (id?: string) => turmas.find(t => t.id === id)?.name || '—';
@@ -170,19 +220,9 @@ export default function Frequencia() {
     };
   };
 
-  // Eventos filtrados (lista plana) para export
-  const filteredEventsFlat = useMemo(
-    () => eventsByDate.flatMap(([, evs]) => evs),
-    [eventsByDate]
-  );
-  const filteredEventIds = useMemo(() => new Set(filteredEventsFlat.map(e => e.id)), [filteredEventsFlat]);
-  const eventById = useMemo(() => new Map(filteredEventsFlat.map(e => [e.id, e])), [filteredEventsFlat]);
-
   // Registros de frequência que respeitam os filtros (para CSV)
   const exportAttendanceRows = useMemo(() => {
-    const list = attendance.filter(
-      a => a.event_id && filteredEventIds.has(a.event_id)
-    );
+    const list = filteredAttendance;
     const getCourse = (id?: string) => courses.find(c => c.id === id)?.name || '—';
     const getTurma = (id?: string) => turmas.find(t => t.id === id)?.name || '—';
     const getDisc = (id?: string) => disciplinas.find(d => d.id === id)?.name || '—';
@@ -190,7 +230,7 @@ export default function Frequencia() {
     const getStud = (id?: string) => students.find(s => s.id === id)?.name ?? studentUsers.find(u => u.id === id)?.name ?? (id || '—');
     return list
       .map(a => {
-        const ev = eventById.get(a.event_id!);
+        const ev = a.event_id ? eventById.get(a.event_id) : null;
         const dateStr = a.date ? new Date(a.date + 'T12:00:00').toLocaleDateString('pt-BR') : '—';
         const timeStr = ev?.start_time ? new Date(ev.start_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—';
         const statusLabel = a.status === 'presente' ? 'Presente' : a.status === 'ausente' ? 'Ausente' : a.status === 'justificado' ? 'Justificado' : 'Atrasado';
@@ -209,7 +249,7 @@ export default function Frequencia() {
         };
       })
       .sort((x, y) => y.sortKey.localeCompare(x.sortKey));
-  }, [attendance, filteredEventIds, eventById, courses, turmas, disciplinas, teachers, students, studentUsers]);
+  }, [filteredAttendance, eventById, courses, turmas, disciplinas, teachers, students, studentUsers]);
 
   const exportFrequenciaCSV = () => {
     const BOM = '\uFEFF';
@@ -627,6 +667,71 @@ export default function Frequencia() {
         </div>
       </div>
 
+      {/* Gráficos */}
+      {(chartData.length > 0 || attendanceByDate.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {chartData.length > 0 && (
+            <div className="bg-white rounded-xl border border-gray-200 p-4">
+              <h3 className="font-semibold text-gray-700 mb-3">Distribuição por status</h3>
+              <div className="space-y-2">
+                {chartData.map((d, i) => {
+                  const pct = stats.total > 0 ? (d.value / stats.total) * 100 : 0;
+                  return (
+                    <div key={i} className="flex items-center gap-3">
+                      <span className="w-24 shrink-0 text-sm text-gray-700">{d.label}</span>
+                      <div className="flex-1 h-6 min-w-0 rounded bg-gray-100 overflow-hidden">
+                        <div className={`h-full rounded bg-gradient-to-r ${d.color}`} style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="w-12 text-right text-sm font-medium">{d.value}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {attendanceByDate.length > 0 && (
+            <div className="bg-white rounded-xl border border-gray-200 p-4">
+              <h3 className="font-semibold text-gray-700 mb-3">Últimas 14 datas (presenças x ausências)</h3>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {attendanceByDate.map((d, i) => {
+                  const max = Math.max(1, ...attendanceByDate.map(x => x.total));
+                  const pct = (d.total / max) * 100;
+                  const presPct = d.total > 0 ? (d.presentes / d.total) * 100 : 0;
+                  return (
+                    <div key={i} className="flex items-center gap-3">
+                      <span className="w-24 shrink-0 text-xs text-gray-600">
+                        {new Date(d.date + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}
+                      </span>
+                      <div className="flex-1 h-5 min-w-0 rounded bg-gray-100 overflow-hidden flex">
+                        <div className="bg-green-500" style={{ width: `${presPct}%` }} />
+                        <div className="bg-red-500" style={{ width: `${100 - presPct}%` }} />
+                      </div>
+                      <span className="w-16 text-right text-xs">{d.presentes}/{d.total}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Abas: Aulas | Lista de Frequências */}
+      <div className="flex gap-2 border-b border-gray-200">
+        <button
+          onClick={() => { setViewTab('aulas'); setEventsPage(0); }}
+          className={`px-4 py-2 font-medium ${viewTab === 'aulas' ? 'border-b-2 border-orange-500 text-orange-600' : 'text-gray-500 hover:text-gray-700'}`}
+        >
+          Aulas e Eventos
+        </button>
+        <button
+          onClick={() => { setViewTab('lista'); setListaPage(0); }}
+          className={`px-4 py-2 font-medium ${viewTab === 'lista' ? 'border-b-2 border-orange-500 text-orange-600' : 'text-gray-500 hover:text-gray-700'}`}
+        >
+          Lista de Frequências ({filteredAttendance.length})
+        </button>
+      </div>
+
       {/* Filtros */}
       <div className="bg-white rounded-xl border border-gray-200 p-4">
         <h3 className="font-semibold text-gray-700 mb-3">Filtros</h3>
@@ -705,22 +810,45 @@ export default function Frequencia() {
         </div>
       </div>
 
-      {/* Lista de Aulas por Data */}
+      {viewTab === 'aulas' && (
       <div className="bg-white rounded-xl border border-gray-200">
-        <div className="px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-orange-50 to-amber-50">
-          <h3 className="font-semibold text-orange-800">Aulas e Eventos</h3>
-          <p className="text-sm text-orange-600">Clique em uma aula para lançar ou editar a frequência</p>
+        <div className="px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-orange-50 to-amber-50 flex justify-between items-center">
+          <div>
+            <h3 className="font-semibold text-orange-800">Aulas e Eventos</h3>
+            <p className="text-sm text-orange-600">Clique em uma aula para lançar ou editar a frequência</p>
+          </div>
+          {totalEventsPages > 1 && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setEventsPage(p => Math.max(0, p - 1))}
+                disabled={eventsPage === 0}
+                className="px-3 py-1 border rounded disabled:opacity-50"
+              >
+                Anterior
+              </button>
+              <span className="text-sm text-gray-600">
+                {eventsPage + 1} / {totalEventsPages}
+              </span>
+              <button
+                onClick={() => setEventsPage(p => Math.min(totalEventsPages - 1, p + 1))}
+                disabled={eventsPage >= totalEventsPages - 1}
+                className="px-3 py-1 border rounded disabled:opacity-50"
+              >
+                Próxima
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="divide-y divide-gray-100 max-h-[600px] overflow-y-auto">
-          {eventsByDate.length === 0 ? (
+          {eventsByDatePaged.length === 0 ? (
             <div className="p-8 text-center text-gray-500">
               <div className="text-5xl mb-3">📅</div>
               <p>Nenhuma aula encontrada com os filtros selecionados.</p>
               <p className="text-sm mt-1">Cadastre aulas na Agenda ou ajuste os filtros.</p>
             </div>
           ) : (
-            eventsByDate.map(([date, dayEvents]) => (
+            eventsByDatePaged.map(([date, dayEvents]) => (
               <div key={date} className="p-4">
                 {/* Data */}
                 <div className="flex items-center gap-2 mb-3">
@@ -782,6 +910,84 @@ export default function Frequencia() {
           )}
         </div>
       </div>
+      )}
+
+      {viewTab === 'lista' && (
+      <div className="bg-white rounded-xl border border-gray-200">
+        <div className="px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-orange-50 to-amber-50 flex justify-between items-center">
+          <h3 className="font-semibold text-orange-800">Lista de Frequências</h3>
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-gray-600">
+              {filteredAttendance.length} registro(s)
+            </span>
+            {Math.ceil(filteredAttendance.length / LISTA_PAGE_SIZE) > 1 && (
+              <>
+                <button
+                  onClick={() => setListaPage(p => Math.max(0, p - 1))}
+                  disabled={listaPage === 0}
+                  className="px-3 py-1 border rounded disabled:opacity-50 text-sm"
+                >
+                  Anterior
+                </button>
+                <span className="text-sm">
+                  {listaPage + 1} / {Math.ceil(filteredAttendance.length / LISTA_PAGE_SIZE)}
+                </span>
+                <button
+                  onClick={() => setListaPage(p => Math.min(Math.ceil(filteredAttendance.length / LISTA_PAGE_SIZE) - 1, p + 1))}
+                  disabled={listaPage >= Math.ceil(filteredAttendance.length / LISTA_PAGE_SIZE) - 1}
+                  className="px-3 py-1 border rounded disabled:opacity-50 text-sm"
+                >
+                  Próxima
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+          <table className="min-w-full text-sm">
+            <thead className="bg-gray-50 sticky top-0">
+              <tr>
+                <th className="px-3 py-2 text-left">Data</th>
+                <th className="px-3 py-2 text-left">Aluno</th>
+                <th className="px-3 py-2 text-left">Turma</th>
+                <th className="px-3 py-2 text-left">Disciplina</th>
+                <th className="px-3 py-2 text-left">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredAttendance
+                .slice(listaPage * LISTA_PAGE_SIZE, (listaPage + 1) * LISTA_PAGE_SIZE)
+                .map(a => {
+                  const ev = a.event_id ? eventById.get(a.event_id) : null;
+                  const aluno = students.find(s => s.id === a.student_id)?.name ?? studentUsers.find(u => u.id === a.student_id || u.id === a.user_id)?.name ?? '—';
+                  return (
+                    <tr key={a.id} className="border-t border-gray-100 hover:bg-gray-50">
+                      <td className="px-3 py-2">{a.date ? new Date(a.date + 'T12:00:00').toLocaleDateString('pt-BR') : '—'}</td>
+                      <td className="px-3 py-2">{aluno}</td>
+                      <td className="px-3 py-2">{getTurmaName(a.turma_id || ev?.turma_id)}</td>
+                      <td className="px-3 py-2">{getDisciplinaName(a.disciplina_id || ev?.disciplina_id)}</td>
+                      <td className="px-3 py-2">
+                        <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                          a.status === 'presente' ? 'bg-green-100 text-green-700' :
+                          a.status === 'ausente' ? 'bg-red-100 text-red-700' :
+                          a.status === 'justificado' ? 'bg-yellow-100 text-yellow-700' : 'bg-blue-100 text-blue-700'
+                        }`}>
+                          {a.status === 'presente' ? 'Presente' : a.status === 'ausente' ? 'Ausente' : a.status === 'justificado' ? 'Justificado' : 'Atrasado'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        </div>
+        {filteredAttendance.length === 0 && (
+          <div className="p-8 text-center text-gray-500">
+            Nenhum registro de frequência com os filtros selecionados.
+          </div>
+        )}
+      </div>
+      )}
 
       {/* Modal de Lançamento de Frequência */}
       <Modal

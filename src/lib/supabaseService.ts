@@ -1759,17 +1759,14 @@ export interface AttendanceItem {
   created_at?: string;
 }
 
+/** Busca TODAS as frequências com paginação (evita limite 1000 do Supabase). */
 export async function getAttendance(): Promise<AttendanceItem[]> {
-  const { data, error } = await supabase
-    .from('attendance')
-    .select('*')
-    .order('date', { ascending: false });
-  
-  if (error) {
-    if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência:', error);
-    return [];
-  }
-  return data || [];
+  return fetchAllWithPagination<AttendanceItem>(
+    'attendance',
+    '*',
+    'date',
+    false
+  );
 }
 
 export async function getAttendanceByEvent(eventId: string): Promise<AttendanceItem[]> {
@@ -1786,18 +1783,28 @@ export async function getAttendanceByEvent(eventId: string): Promise<AttendanceI
   return data || [];
 }
 
+/** Busca todas as frequências do aluno com paginação (evita limite 1000). */
 export async function getAttendanceByStudent(studentId: string): Promise<AttendanceItem[]> {
-  const { data, error } = await supabase
-    .from('attendance')
-    .select('*')
-    .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
-    .order('date', { ascending: false });
-  
-  if (error) {
-    if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência do aluno:', error);
-    return [];
+  const all: AttendanceItem[] = [];
+  let from = 0;
+  while (true) {
+    const to = from + SUPABASE_PAGE_SIZE - 1;
+    const { data, error } = await supabase
+      .from('attendance')
+      .select('*')
+      .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+      .order('date', { ascending: false })
+      .range(from, to);
+    if (error) {
+      if (error.code !== 'PGRST205') console.error('Erro ao carregar frequência do aluno:', error);
+      return all;
+    }
+    const page = (data || []) as AttendanceItem[];
+    all.push(...page);
+    if (page.length < SUPABASE_PAGE_SIZE) break;
+    from += SUPABASE_PAGE_SIZE;
   }
-  return data || [];
+  return all;
 }
 
 export async function getAttendanceByTurma(turmaId: string): Promise<AttendanceItem[]> {

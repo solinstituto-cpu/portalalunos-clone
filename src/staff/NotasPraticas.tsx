@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   AcademicCapIcon,
   MagnifyingGlassIcon,
@@ -45,6 +45,7 @@ export default function NotasPraticas() {
   const [selectedDisciplina, setSelectedDisciplina] = useState('');
   const [selectedTurma, setSelectedTurma] = useState('');
   const [filterText, setFilterText] = useState('');
+  const [statsFilter, setStatsFilter] = useState<'all' | 'below_avg' | 'recovery' | 'reproved' | 'no_grade' | 'approved' | null>(null);
 
   // Edit state
   const [editingStudent, setEditingStudent] = useState<string | null>(null);
@@ -93,6 +94,10 @@ export default function NotasPraticas() {
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    setStatsFilter(null);
+  }, [selectedDisciplina, selectedTurma]);
 
   // Load practical grades when filters change
   useEffect(() => {
@@ -151,6 +156,51 @@ export default function NotasPraticas() {
 
     return filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [students, selectedTurma, filterText]);
+
+  const baseFilteredStudents = getFilteredStudents();
+
+  const statsData = useMemo(() => {
+    const MEDIA = 7;
+    const RECUPERACAO_MIN = 5;
+    let total = 0;
+    let comNota = 0;
+    let aprovados = 0;
+    let abaixoMedia = 0;
+    let recuperacao = 0;
+    let reprovados = 0;
+    let semNota = 0;
+    for (const s of baseFilteredStudents) {
+      const calc = calculatedGrades.get(s.id);
+      const media = calc?.media_final;
+      total++;
+      if (media != null && !Number.isNaN(media)) {
+        comNota++;
+        if (media >= MEDIA) aprovados++;
+        else abaixoMedia++;
+        if (media >= RECUPERACAO_MIN && media < MEDIA) recuperacao++;
+        else if (media < RECUPERACAO_MIN) reprovados++;
+      } else {
+        semNota++;
+      }
+    }
+    return { total, comNota, aprovados, abaixoMedia, recuperacao, reprovados, semNota };
+  }, [baseFilteredStudents, calculatedGrades]);
+
+  const displayedStudents = useMemo(() => {
+    if (!statsFilter) return baseFilteredStudents;
+    return baseFilteredStudents.filter(s => {
+      const calc = calculatedGrades.get(s.id);
+      const media = calc?.media_final;
+      switch (statsFilter) {
+        case 'approved': return media != null && media >= 7;
+        case 'below_avg': return media != null && media < 7;
+        case 'recovery': return media != null && media >= 5 && media < 7;
+        case 'reproved': return media != null && media < 5;
+        case 'no_grade': return media == null || Number.isNaN(media);
+        default: return true;
+      }
+    });
+  }, [baseFilteredStudents, calculatedGrades, statsFilter]);
 
   const getStudentPracticalGrade = (studentId: string): PracticalGrade | undefined => {
     return practicalGrades.find(g => g.student_id === studentId && g.disciplina_id === selectedDisciplina);
@@ -269,7 +319,7 @@ export default function NotasPraticas() {
   const exportCSV = () => {
     const BOM = '\uFEFF';
     const headers = ['Aluno', 'Email', 'Turma', 'Nota Prática', 'Nota Prova', 'Bônus', 'Nota Final', 'Observações'];
-    const dataRows = filteredStudents.map((student) => {
+    const dataRows = displayedStudents.map((student) => {
       const practicalGrade = getStudentPracticalGrade(student.id);
       const calculated = calculatedGrades.get(student.id);
       return [
@@ -339,26 +389,26 @@ export default function NotasPraticas() {
     const filtrosLinha = [
       `Disciplina: ${currentDisciplina?.name || '—'}`,
       selectedTurma ? `Turma: ${turmas.find((t) => t.id === selectedTurma)?.name || selectedTurma}` : 'Turma: Todas',
-      `Alunos: ${filteredStudents.length}`,
+      `Alunos: ${displayedStudents.length}`,
     ].join('  ·  ');
     doc.text(filtrosLinha, margin, y);
     y += 8;
-    if (filteredStudents.length > 0) {
+    if (displayedStudents.length > 0) {
       const mediaGeral =
-        filteredStudents.reduce((s, st) => s + (calculatedGrades.get(st.id)?.media_final ?? 0), 0) /
-        filteredStudents.length;
+        displayedStudents.reduce((s, st) => s + (calculatedGrades.get(st.id)?.media_final ?? 0), 0) /
+        displayedStudents.length;
       doc.setFillColor(240, 253, 244); // green-50
       doc.rect(margin, y - 3, pageW - 2 * margin, 8, 'F');
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
-      doc.text(`Total: ${filteredStudents.length} aluno(s)  ·  Média das notas finais: ${fmt.format(mediaGeral)}`, margin + 4, y + 2);
+      doc.text(`Total: ${displayedStudents.length} aluno(s)  ·  Média das notas finais: ${fmt.format(mediaGeral)}`, margin + 4, y + 2);
       doc.setFont('helvetica', 'normal');
       y += 12;
     } else {
       y += 4;
     }
 
-    if (filteredStudents.length === 0) {
+    if (displayedStudents.length === 0) {
       doc.setFont('helvetica', 'italic');
       doc.setTextColor(100, 100, 100);
       doc.text('Nenhum aluno encontrado com os filtros aplicados.', margin, y);
@@ -384,7 +434,7 @@ export default function NotasPraticas() {
     y += 10;
     doc.setFont('helvetica', 'normal');
 
-    filteredStudents.forEach((student, idx) => {
+    displayedStudents.forEach((student, idx) => {
       if (y > pageH - 28) {
         doc.addPage();
         y = 20;
@@ -445,8 +495,14 @@ export default function NotasPraticas() {
     doc.save(`notas_praticas_${new Date().toISOString().slice(0, 10)}.pdf`);
   };
 
-  const filteredStudents = getFilteredStudents();
   const currentDisciplina = disciplinas.find(d => d.id === selectedDisciplina);
+  const chartData = [
+    { label: 'Aprovados (≥7)', value: statsData.aprovados, key: 'approved' as const, color: 'from-green-500 to-emerald-500' },
+    { label: 'Abaixo da média (<7)', value: statsData.abaixoMedia, key: 'below_avg' as const, color: 'from-amber-500 to-orange-500' },
+    { label: 'Recuperação (5-7)', value: statsData.recuperacao, key: 'recovery' as const, color: 'from-yellow-500 to-amber-500' },
+    { label: 'Reprovados (<5)', value: statsData.reprovados, key: 'reproved' as const, color: 'from-red-500 to-rose-500' },
+    { label: 'Sem nota', value: statsData.semNota, key: 'no_grade' as const, color: 'from-gray-400 to-gray-500' },
+  ].filter(d => d.value > 0);
 
   if (loading) {
     return (
@@ -474,7 +530,7 @@ export default function NotasPraticas() {
             <button
               type="button"
               onClick={exportCSV}
-              disabled={filteredStudents.length === 0}
+              disabled={displayedStudents.length === 0}
               className="inline-flex items-center gap-2 px-4 py-2 bg-green-100 text-green-800 rounded-lg hover:bg-green-200 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium border border-green-200"
             >
               <ArrowDownTrayIcon className="w-5 h-5" />
@@ -597,8 +653,99 @@ export default function NotasPraticas() {
             Configure disciplinas com "Nota Prática" habilitada na página de Disciplinas.
           </p>
         </div>
-      ) : (
+          ) : (
         <>
+          {/* Cards de estatísticas interativos */}
+          {selectedDisciplina && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStatsFilter(null)}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${!statsFilter ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+                >
+                  <div className="text-2xl font-bold text-gray-900">{statsData.total}</div>
+                  <div className="text-xs text-gray-500">Total de alunos</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsFilter('approved')}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'approved' ? 'ring-2 ring-green-500 border-green-300 bg-green-50' : 'border-green-200 bg-white hover:border-green-100'}`}
+                >
+                  <div className="text-2xl font-bold text-green-600">{statsData.aprovados}</div>
+                  <div className="text-xs text-gray-500">Aprovados (≥7)</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsFilter('below_avg')}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'below_avg' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-amber-200 bg-white hover:border-amber-100'}`}
+                >
+                  <div className="text-2xl font-bold text-amber-600">{statsData.abaixoMedia}</div>
+                  <div className="text-xs text-gray-500">Abaixo da média</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsFilter('recovery')}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'recovery' ? 'ring-2 ring-yellow-500 border-yellow-300 bg-yellow-50' : 'border-yellow-200 bg-white hover:border-yellow-100'}`}
+                >
+                  <div className="text-2xl font-bold text-yellow-600">{statsData.recuperacao}</div>
+                  <div className="text-xs text-gray-500">Recuperação</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsFilter('reproved')}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'reproved' ? 'ring-2 ring-red-500 border-red-300 bg-red-50' : 'border-red-200 bg-white hover:border-red-100'}`}
+                >
+                  <div className="text-2xl font-bold text-red-600">{statsData.reprovados}</div>
+                  <div className="text-xs text-gray-500">Reprovados</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsFilter('no_grade')}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'no_grade' ? 'ring-2 ring-gray-500 border-gray-300 bg-gray-50' : 'border-gray-200 bg-white hover:border-gray-100'}`}
+                >
+                  <div className="text-2xl font-bold text-gray-600">{statsData.semNota}</div>
+                  <div className="text-xs text-gray-500">Sem nota</div>
+                </button>
+              </div>
+
+              {/* Gráfico de distribuição */}
+              {chartData.length > 0 && (
+                <div className="bg-white rounded-xl border border-gray-200 p-4">
+                  <h3 className="font-semibold text-gray-700 mb-3">Distribuição das notas</h3>
+                  <div className="space-y-2">
+                    {chartData.map((d) => {
+                      const pct = statsData.total > 0 ? (d.value / statsData.total) * 100 : 0;
+                      return (
+                        <button
+                          key={d.key}
+                          type="button"
+                          onClick={() => setStatsFilter(statsFilter === d.key ? null : d.key)}
+                          className="w-full flex items-center gap-3 text-left hover:bg-gray-50 rounded-lg p-1 -m-1 transition-colors"
+                        >
+                          <span className="w-36 shrink-0 text-sm text-gray-700">{d.label}</span>
+                          <div className="flex-1 h-6 min-w-0 rounded bg-gray-100 overflow-hidden">
+                            <div className={`h-full rounded bg-gradient-to-r ${d.color} transition-all`} style={{ width: `${pct}%` }} />
+                          </div>
+                          <span className="w-10 text-right text-sm font-medium">{d.value}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {statsFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setStatsFilter(null)}
+                      className="mt-3 text-sm text-orange-600 hover:text-orange-700 font-medium"
+                    >
+                      Limpar filtro rápido
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Filters */}
           <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-4">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -671,14 +818,14 @@ export default function NotasPraticas() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredStudents.length === 0 ? (
+                {displayedStudents.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
                       Nenhum aluno encontrado
                     </td>
                   </tr>
                 ) : (
-                  filteredStudents.map(student => {
+                  displayedStudents.map(student => {
                     const practicalGrade = getStudentPracticalGrade(student.id);
                     const calculated = calculatedGrades.get(student.id);
                     const isEditing = editingStudent === student.id;
