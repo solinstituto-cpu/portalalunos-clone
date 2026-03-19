@@ -670,6 +670,14 @@ Algumas questões podem se repetir entre tentativas.`);
     }
   };
 
+  const getGradeStatusLabel = (status: string) => {
+    switch (status) {
+      case 'em-andamento': return 'Em Andamento';
+      case 'finalizada': return 'Finalizada';
+      default: return status;
+    }
+  };
+
   const match = (q: string, ...parts: (string | number | undefined)[]) => {
     const s = parts.map(p => String(p ?? '').toLowerCase()).join(' ');
     return s.includes(q.toLowerCase());
@@ -700,6 +708,46 @@ Algumas questões podem se repetir entre tentativas.`);
       finalizadas
     };
   }, [filteredTurmaExams]);
+
+  // Filtro por seletores (Curso, Turma, Disciplina, Aluno) para Histórico de Notas - deve vir antes de gradeStatsData/displayedStudentGrades
+  const gradeBelongsToStudent = (userIdOrStudentId: string, filterStudentId: string) => {
+    const gradeStudent = getStudentByUserIdOrId(userIdOrStudentId) || getStudentById(userIdOrStudentId);
+    return gradeStudent?.id === filterStudentId;
+  };
+
+  const gradesFilteredBySelectorsProva = studentGrades.filter((grade) => {
+    const te = getTurmaExamById(grade.turmaExamId);
+    const turma = te ? turmas.find((t) => t.id === te.turmaId) : null;
+    if (gradeFilterCourseId && (!turma || turma.courseId !== gradeFilterCourseId)) return false;
+    if (gradeFilterTurmaId && (!te || te.turmaId !== gradeFilterTurmaId)) return false;
+    if (gradeFilterDisciplinaId && (!te || te.disciplinaId !== gradeFilterDisciplinaId)) return false;
+    if (gradeFilterStudentId && !gradeBelongsToStudent(grade.studentId, gradeFilterStudentId)) return false;
+    return true;
+  });
+
+  const gradesFilteredBySelectorsManual = supabaseGrades.filter((g) => {
+    if (gradeFilterCourseId && g.course_id !== gradeFilterCourseId) return false;
+    if (gradeFilterDisciplinaId && g.disciplina_id !== gradeFilterDisciplinaId) return false;
+    if (gradeFilterStudentId && !gradeBelongsToStudent(g.student_id || '', gradeFilterStudentId)) return false;
+    return true;
+  });
+
+  const filteredStudentGrades = filterText.trim()
+    ? gradesFilteredBySelectorsProva.filter(grade => {
+        const student = getStudentById(grade.studentId);
+        const te = getTurmaExamById(grade.turmaExamId);
+        return match(filterText, student?.name, te?.examTitle, te ? getTurmaNameById(te.turmaId) : '', grade.grade, grade.earnedPoints, grade.totalPoints, getGradeStatusLabel(grade.status), new Date(grade.startedAt).toLocaleDateString('pt-BR'));
+      })
+    : gradesFilteredBySelectorsProva;
+
+  const filteredManualGrades = filterText.trim()
+    ? gradesFilteredBySelectorsManual.filter((g) => {
+        const student = getStudentByUserIdOrId(g.student_id || '');
+        const courseName = g.course_id && courses.find((c) => c.id === g.course_id)?.name;
+        const discName = g.disciplina_id && disciplinas.find((d) => d.id === g.disciplina_id)?.name;
+        return match(filterText, student?.name, courseName, discName, g.score, g.status, g.graded_at || g.created_at);
+      })
+    : gradesFilteredBySelectorsManual;
 
   const gradeStatsData = useMemo(() => {
     const MEDIA = 7;
@@ -781,14 +829,6 @@ Algumas questões podem se repetir entre tentativas.`);
     }
   };
 
-  const getGradeStatusLabel = (status: string) => {
-    switch (status) {
-      case 'em-andamento': return 'Em Andamento';
-      case 'finalizada': return 'Finalizada';
-      default: return status;
-    }
-  };
-
   const getStudentById = (studentId: string) => {
     return students.find(s => s.id === studentId);
   };
@@ -800,46 +840,6 @@ Algumas questões podem se repetir entre tentativas.`);
   const getTurmaExamById = (turmaExamId: string) => {
     return turmaExams.find(te => te.id === turmaExamId);
   };
-
-  // Filtro por seletores (Curso, Turma, Disciplina, Aluno) para Histórico de Notas
-  const gradeBelongsToStudent = (userIdOrStudentId: string, filterStudentId: string) => {
-    const gradeStudent = getStudentByUserIdOrId(userIdOrStudentId) || getStudentById(userIdOrStudentId);
-    return gradeStudent?.id === filterStudentId;
-  };
-
-  const gradesFilteredBySelectorsProva = studentGrades.filter((grade) => {
-    const te = getTurmaExamById(grade.turmaExamId);
-    const turma = te ? turmas.find((t) => t.id === te.turmaId) : null;
-    if (gradeFilterCourseId && (!turma || turma.courseId !== gradeFilterCourseId)) return false;
-    if (gradeFilterTurmaId && (!te || te.turmaId !== gradeFilterTurmaId)) return false;
-    if (gradeFilterDisciplinaId && (!te || te.disciplinaId !== gradeFilterDisciplinaId)) return false;
-    if (gradeFilterStudentId && !gradeBelongsToStudent(grade.studentId, gradeFilterStudentId)) return false;
-    return true;
-  });
-
-  const gradesFilteredBySelectorsManual = supabaseGrades.filter((g) => {
-    if (gradeFilterCourseId && g.course_id !== gradeFilterCourseId) return false;
-    if (gradeFilterDisciplinaId && g.disciplina_id !== gradeFilterDisciplinaId) return false;
-    if (gradeFilterStudentId && !gradeBelongsToStudent(g.student_id || '', gradeFilterStudentId)) return false;
-    return true;
-  });
-
-  const filteredStudentGrades = filterText.trim()
-    ? gradesFilteredBySelectorsProva.filter(grade => {
-        const student = getStudentById(grade.studentId);
-        const te = getTurmaExamById(grade.turmaExamId);
-        return match(filterText, student?.name, te?.examTitle, te ? getTurmaNameById(te.turmaId) : '', grade.grade, grade.earnedPoints, grade.totalPoints, getGradeStatusLabel(grade.status), new Date(grade.startedAt).toLocaleDateString('pt-BR'));
-      })
-    : gradesFilteredBySelectorsProva;
-
-  const filteredManualGrades = filterText.trim()
-    ? gradesFilteredBySelectorsManual.filter((g) => {
-        const student = getStudentByUserIdOrId(g.student_id || '');
-        const courseName = g.course_id && courses.find((c) => c.id === g.course_id)?.name;
-        const discName = g.disciplina_id && disciplinas.find((d) => d.id === g.disciplina_id)?.name;
-        return match(filterText, student?.name, courseName, discName, g.score, g.status, g.graded_at || g.created_at);
-      })
-    : gradesFilteredBySelectorsManual;
 
   // Função para verificar se há questões suficientes
   const getQuestionBankStatus = (disciplinaId: string, examValue: number, maxAttempts: number) => {

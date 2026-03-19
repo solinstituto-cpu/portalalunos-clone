@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
 import { 
   getEvents, upsertEvent, deleteEvent, 
@@ -182,6 +182,8 @@ export default function Agenda() {
   const [filterReportCourse, setFilterReportCourse] = useState('');
   const [filterReportDisciplina, setFilterReportDisciplina] = useState('');
   const [filterReportProfessor, setFilterReportProfessor] = useState('');
+  const [agendaCardFilter, setAgendaCardFilter] = useState<'this_week' | 'this_month' | 'year' | 'custom' | null>(null);
+  const [customAgendaMonth, setCustomAgendaMonth] = useState('');
   // Arrastar e soltar: mover evento para outro dia (modal "apenas este" vs "recorrência")
   const [showDropModal, setShowDropModal] = useState(false);
   const [dropEventId, setDropEventId] = useState<string | null>(null);
@@ -968,6 +970,89 @@ export default function Agenda() {
     if (ids.length) disciplinasForModal = disciplinasForModal.filter((d) => ids.includes(d.id));
   }
 
+  const activeEvents = events.filter((e) => e.status !== 'cancelado');
+
+  const agendaStats = useMemo(() => {
+    const now = new Date();
+    const thisYear = now.getFullYear();
+    const thisMonth = now.getMonth() + 1;
+    const inPeriod = (e: EventItem, startStr: string, endStr: string) => {
+      const ms = new Date(e.start_time).getTime();
+      const start = new Date(startStr + 'T00:00:00').getTime();
+      const end = new Date(endStr + 'T23:59:59').getTime();
+      return ms >= start && ms <= end;
+    };
+    const weekStart = startOfWeek(now);
+    const weekEnd = addDays(weekStart, 6);
+    const weekStartStr = toLocalDateString(weekStart);
+    const weekEndStr = toLocalDateString(weekEnd);
+    const thisWeekCount = activeEvents.filter((e) => inPeriod(e, weekStartStr, weekEndStr)).length;
+    const thisMonthStart = `${thisYear}-${String(thisMonth).padStart(2, '0')}-01`;
+    const thisMonthEnd = new Date(thisYear, thisMonth, 0).toISOString().slice(0, 10);
+    const thisMonthCount = activeEvents.filter((e) => inPeriod(e, thisMonthStart, thisMonthEnd)).length;
+    const yearCount = activeEvents.filter((e) => inPeriod(e, `${thisYear}-01-01`, `${thisYear}-12-31`)).length;
+    return { thisWeekCount, thisMonthCount, yearCount };
+  }, [activeEvents]);
+
+  const customMonthCount = useMemo(() => {
+    if (!customAgendaMonth) return 0;
+    const [y, m] = customAgendaMonth.split('-').map(Number);
+    const start = `${y}-${String(m).padStart(2, '0')}-01`;
+    const end = new Date(y, m, 0).toISOString().slice(0, 10);
+    return activeEvents.filter((e) => {
+      const ms = new Date(e.start_time).getTime();
+      return ms >= new Date(start + 'T00:00:00').getTime() && ms <= new Date(end + 'T23:59:59').getTime();
+    }).length;
+  }, [activeEvents, customAgendaMonth]);
+
+  const applyAgendaCardFilter = (type: 'this_week' | 'this_month' | 'year') => {
+    const now = new Date();
+    const thisYear = now.getFullYear();
+    const thisMonth = now.getMonth() + 1;
+    if (type === 'this_week') {
+      const ws = startOfWeek(now);
+      const we = addDays(ws, 6);
+      setFilterReportStart(toLocalDateString(ws));
+      setFilterReportEnd(toLocalDateString(we));
+      setAgendaCardFilter('this_week');
+      setCustomAgendaMonth('');
+    } else if (type === 'this_month') {
+      setFilterReportStart(`${thisYear}-${String(thisMonth).padStart(2, '0')}-01`);
+      setFilterReportEnd(new Date(thisYear, thisMonth, 0).toISOString().slice(0, 10));
+      setAgendaCardFilter('this_month');
+      setCustomAgendaMonth('');
+    } else if (type === 'year') {
+      setFilterReportStart(`${thisYear}-01-01`);
+      setFilterReportEnd(`${thisYear}-12-31`);
+      setAgendaCardFilter('year');
+      setCustomAgendaMonth('');
+    }
+  };
+
+  const handleCustomAgendaMonthChange = (yyyyMm: string) => {
+    setCustomAgendaMonth(yyyyMm);
+    if (yyyyMm) {
+      const [y, m] = yyyyMm.split('-').map(Number);
+      setFilterReportStart(`${y}-${String(m).padStart(2, '0')}-01`);
+      setFilterReportEnd(new Date(y, m, 0).toISOString().slice(0, 10));
+      setAgendaCardFilter('custom');
+    } else {
+      setAgendaCardFilter(null);
+    }
+  };
+
+  const agendaMonthOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = [];
+    const y = new Date().getFullYear();
+    const monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    for (let year = y - 1; year <= y + 1; year++) {
+      for (let m = 1; m <= 12; m++) {
+        opts.push({ value: `${year}-${String(m).padStart(2, '0')}`, label: `${monthNames[m - 1]}/${year}` });
+      }
+    }
+    return opts;
+  }, []);
+
   // Relatório: eventos filtrados (mesma lógica da aba Relatórios)
   const eventsForReport = events.filter((e) => {
     if (filterReportStart) {
@@ -1037,6 +1122,52 @@ export default function Agenda() {
         </button>
       </div>
 
+      {/* Cards interativos - total de aulas */}
+      {activeEvents.length > 0 && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <button
+            type="button"
+            onClick={() => applyAgendaCardFilter('this_week')}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${agendaCardFilter === 'this_week' ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+          >
+            <div className="text-2xl font-bold text-orange-600">{agendaStats.thisWeekCount}</div>
+            <div className="text-xs text-gray-500">Aulas esta semana</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => applyAgendaCardFilter('this_month')}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${agendaCardFilter === 'this_month' ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+          >
+            <div className="text-2xl font-bold text-orange-600">{agendaStats.thisMonthCount}</div>
+            <div className="text-xs text-gray-500">Aulas este mês</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => applyAgendaCardFilter('year')}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${agendaCardFilter === 'year' ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+          >
+            <div className="text-2xl font-bold text-orange-600">{agendaStats.yearCount}</div>
+            <div className="text-xs text-gray-500">Aulas este ano</div>
+          </button>
+          <div className="rounded-xl border border-gray-200 bg-white p-4">
+            <label className="block text-xs text-gray-500 mb-1">Escolher mês</label>
+            <select
+              value={customAgendaMonth}
+              onChange={(e) => handleCustomAgendaMonthChange(e.target.value)}
+              className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm"
+            >
+              <option value="">Selecionar...</option>
+              {agendaMonthOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            {customAgendaMonth && (
+              <div className="text-lg font-bold text-orange-600 mt-1">{customMonthCount}</div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Exportar relatório da Agenda (filtros por data, curso, disciplina, professor) */}
       <div className="bg-white rounded-xl shadow border border-gray-200 p-4">
         <h2 className="text-base font-semibold text-gray-900 mb-3">Exportar relatório da Agenda</h2>
@@ -1104,7 +1235,7 @@ export default function Agenda() {
       </div>
 
       <WeekCalendar 
-        events={events.map(ev => {
+        events={eventsForReport.map(ev => {
           const turma = turmas.find(t => t.id === ev.turma_id);
           const courseName = turma?.course_id ? courses.find(c => c.id === turma.course_id)?.name : undefined;
           const course = ev.course_id ? courses.find(c => c.id === ev.course_id) : undefined;

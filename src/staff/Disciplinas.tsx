@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { 
   getDisciplinas, getCourses, upsertDisciplina, deleteDisciplina,
   type DisciplinaItem, type CourseItem 
@@ -14,6 +14,7 @@ export default function Disciplinas() {
   const [filterText, setFilterText] = useState('');
   const [filterCourse, setFilterCourse] = useState('');
   const [filterStatus, setFilterStatus] = useState<'todos' | 'ativa' | 'inativa'>('todos');
+  const [filterComNotaPratica, setFilterComNotaPratica] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState<{
@@ -130,9 +131,25 @@ export default function Disciplinas() {
     return courses.find(c => c.id === courseId)?.name || 'Curso não encontrado';
   };
 
+  const disciplinaStats = useMemo(() => {
+    const byCourse = new Map<string, number>();
+    for (const c of courses || []) {
+      byCourse.set(c.id, disciplinas.filter((d) => d.course_id === c.id).length);
+    }
+    const ativas = disciplinas.filter((d) => d.status === 'ativa').length;
+    const comNotaPratica = disciplinas.filter((d) => d.has_practical_grade).length;
+    return {
+      total: disciplinas.length,
+      byCourse: Array.from(byCourse.entries()).filter(([, n]) => n > 0).map(([id, count]) => ({ courseId: id, courseName: getCourseNameById(id), count })),
+      ativas,
+      comNotaPratica,
+    };
+  }, [disciplinas, courses]);
+
   const filteredDisciplinas = disciplinas.filter((d) => {
     if (filterCourse && d.course_id !== filterCourse) return false;
     if (filterStatus !== 'todos' && d.status !== filterStatus) return false;
+    if (filterComNotaPratica && !d.has_practical_grade) return false;
     if (filterText.trim()) {
       const k = filterText.toLowerCase().trim();
       const courseName = getCourseNameById(d.course_id).toLowerCase();
@@ -195,6 +212,47 @@ export default function Disciplinas() {
           </button>
         </div>
       </div>
+
+      {/* Cards interativos */}
+      {disciplinas.length > 0 && (
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => { setFilterCourse(''); setFilterStatus('todos'); setFilterComNotaPratica(false); }}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md min-w-[120px] ${!filterCourse && filterStatus === 'todos' && !filterComNotaPratica ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+          >
+            <div className="text-2xl font-bold text-gray-900">{disciplinaStats.total}</div>
+            <div className="text-xs text-gray-500">Total</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setFilterCourse(''); setFilterStatus(filterStatus === 'ativa' ? 'todos' : 'ativa'); setFilterComNotaPratica(false); }}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md min-w-[120px] ${filterStatus === 'ativa' && !filterCourse && !filterComNotaPratica ? 'ring-2 ring-green-500 border-green-300 bg-green-50' : 'border-green-200 bg-white hover:border-green-100'}`}
+          >
+            <div className="text-2xl font-bold text-green-600">{disciplinaStats.ativas}</div>
+            <div className="text-xs text-gray-500">Ativas</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setFilterCourse(''); setFilterStatus('todos'); setFilterComNotaPratica(!filterComNotaPratica); }}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md min-w-[120px] ${filterComNotaPratica ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-amber-200 bg-white hover:border-amber-100'}`}
+          >
+            <div className="text-2xl font-bold text-amber-600">{disciplinaStats.comNotaPratica}</div>
+            <div className="text-xs text-gray-500">Com nota prática</div>
+          </button>
+          {disciplinaStats.byCourse.map(({ courseId, courseName, count }) => (
+            <button
+              key={courseId}
+              type="button"
+              onClick={() => { setFilterCourse(filterCourse === courseId ? '' : courseId); setFilterStatus('todos'); setFilterComNotaPratica(false); }}
+              className={`rounded-xl border p-4 text-left transition-all hover:shadow-md min-w-[120px] ${filterCourse === courseId ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+            >
+              <div className="text-2xl font-bold text-orange-600">{count}</div>
+              <div className="text-xs text-gray-500 truncate max-w-[100px]" title={courseName}>{courseName}</div>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Form Modal */}
       {showForm && (

@@ -34,6 +34,8 @@ export default function TeacherDisciplinePage() {
   const [selectedTeacher, setSelectedTeacher] = useState<TeacherItem | null>(null);
   const [selectedDisciplinas, setSelectedDisciplinas] = useState<string[]>([]);
   const [filterCourseId, setFilterCourseId] = useState<string>('');
+  const [filterTeacherCourse, setFilterTeacherCourse] = useState<string>('');
+  const [filterTeacherDisciplina, setFilterTeacherDisciplina] = useState<string>('');
   const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [filterText, setFilterText] = useState('');
@@ -166,16 +168,51 @@ export default function TeacherDisciplinePage() {
     URL.revokeObjectURL(link.href);
   };
 
-  const filteredTeachers = filterText.trim()
-    ? teachers.filter((t) => {
-        const q = filterText.toLowerCase();
+  const teacherStatsByCourse = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of courses || []) {
+      const count = teachers.filter((t) =>
+        (t.specialties || []).some((discId) => disciplinas.find((d) => d.id === discId)?.course_id === c.id)
+      ).length;
+      if (count > 0) map.set(c.id, count);
+    }
+    return Array.from(map.entries()).map(([id, count]) => ({ courseId: id, courseName: getCourseName(id), count }));
+  }, [teachers, disciplinas, courses]);
+
+  const teacherStatsByDisciplina = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of disciplinas) {
+      const count = teachers.filter((t) => (t.specialties || []).includes(d.id)).length;
+      if (count > 0) map.set(d.id, count);
+    }
+    return Array.from(map.entries())
+      .map(([id, count]) => ({ disciplinaId: id, disciplinaName: getDisciplinaName(id), count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+  }, [teachers, disciplinas]);
+
+  const filteredTeachers = useMemo(() => {
+    let list = teachers;
+    if (filterTeacherCourse) {
+      list = list.filter((t) =>
+        (t.specialties || []).some((discId) => disciplinas.find((d) => d.id === discId)?.course_id === filterTeacherCourse)
+      );
+    }
+    if (filterTeacherDisciplina) {
+      list = list.filter((t) => (t.specialties || []).includes(filterTeacherDisciplina));
+    }
+    if (filterText.trim()) {
+      const q = filterText.toLowerCase();
+      list = list.filter((t) => {
         const name = (t.name || '').toLowerCase();
         const email = (t.email || '').toLowerCase();
         const count = (t.specialties?.length ?? 0).toString();
         const discNames = (t.specialties || []).map(id => getDisciplinaName(id)).join(' ').toLowerCase();
         return name.includes(q) || email.includes(q) || count.includes(q) || discNames.includes(q);
-      })
-    : teachers;
+      });
+    }
+    return list;
+  }, [teachers, filterTeacherCourse, filterTeacherDisciplina, filterText, disciplinas]);
 
   if (loading) {
     return (
@@ -207,12 +244,55 @@ export default function TeacherDisciplinePage() {
         )}
       </div>
 
+      {/* Cards interativos */}
+      {teachers.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => { setFilterTeacherCourse(''); setFilterTeacherDisciplina(''); }}
+              className={`rounded-xl border p-4 text-left transition-all hover:shadow-md min-w-[140px] ${!filterTeacherCourse && !filterTeacherDisciplina ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+            >
+              <div className="text-2xl font-bold text-gray-900">{teachers.length}</div>
+              <div className="text-xs text-gray-500">Total professores</div>
+            </button>
+            {teacherStatsByCourse.map(({ courseId, courseName, count }) => (
+              <button
+                key={courseId}
+                type="button"
+                onClick={() => { setFilterTeacherCourse(filterTeacherCourse === courseId ? '' : courseId); setFilterTeacherDisciplina(''); }}
+                className={`rounded-xl border p-4 text-left transition-all hover:shadow-md min-w-[140px] ${filterTeacherCourse === courseId ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+              >
+                <div className="text-2xl font-bold text-orange-600">{count}</div>
+                <div className="text-xs text-gray-500 truncate max-w-[120px]" title={courseName}>{courseName}</div>
+              </button>
+            ))}
+          </div>
+          {teacherStatsByDisciplina.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <span className="text-xs text-gray-500 self-center mr-2">Por disciplina:</span>
+              {teacherStatsByDisciplina.map(({ disciplinaId, disciplinaName, count }) => (
+                <button
+                  key={disciplinaId}
+                  type="button"
+                  onClick={() => { setFilterTeacherDisciplina(filterTeacherDisciplina === disciplinaId ? '' : disciplinaId); setFilterTeacherCourse(''); }}
+                  className={`rounded-lg border px-3 py-2 text-left transition-all hover:shadow ${filterTeacherDisciplina === disciplinaId ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-100'}`}
+                >
+                  <span className="font-semibold text-orange-600">{count}</span>
+                  <span className="text-xs text-gray-600 ml-1 truncate max-w-[100px]" title={disciplinaName}>{disciplinaName}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Lista de Professores */}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200">
           <div className="p-6 border-b border-gray-200">
             <h2 className="text-lg font-semibold text-gray-900">
-              Professores ({teachers.length})
+              Professores ({filteredTeachers.length}{filterTeacherCourse || filterTeacherDisciplina ? ` de ${teachers.length}` : ''})
             </h2>
             {teachers.length > 0 && (
               <div className="mt-3">
@@ -224,7 +304,7 @@ export default function TeacherDisciplinePage() {
                   placeholder="Nome, e-mail ou disciplinas..."
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                 />
-                {filterText.trim() && (
+                {(filterText.trim() || filterTeacherCourse || filterTeacherDisciplina) && (
                   <p className="text-xs text-gray-500 mt-1">{filteredTeachers.length} de {teachers.length} resultado(s)</p>
                 )}
               </div>
@@ -268,7 +348,9 @@ export default function TeacherDisciplinePage() {
                 </div>
               ))}
               {teachers.length > 0 && filteredTeachers.length === 0 && (
-                <p className="text-center text-gray-500 py-4">Nenhum resultado para &quot;{filterText}&quot;</p>
+                <p className="text-center text-gray-500 py-4">
+                  {filterTeacherCourse ? `Nenhum professor no curso ${getCourseName(filterTeacherCourse)}` : filterTeacherDisciplina ? `Nenhum professor na disciplina ${getDisciplinaName(filterTeacherDisciplina)}` : filterText ? `Nenhum resultado para "${filterText}"` : 'Nenhum resultado'}
+                </p>
               )}
             </div>
           </div>

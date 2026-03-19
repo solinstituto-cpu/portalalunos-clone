@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { planningService } from '../services/planningService';
 import {
   getTeachers,
@@ -62,6 +62,8 @@ export default function PlanejamentoFinanceiroPage() {
   const [filterProfessor, setFilterProfessor] = useState('');
   const [filterTurma, setFilterTurma] = useState('');
   const [filterModalidade, setFilterModalidade] = useState('');
+  const [cardFilter, setCardFilter] = useState<'this_month' | 'next_month' | 'year' | 'custom' | null>(null);
+  const [customMonth, setCustomMonth] = useState(''); // YYYY-MM
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -128,6 +130,65 @@ export default function PlanejamentoFinanceiroPage() {
   });
 
   const totalGeral = filteredRows.reduce((s, r) => s + r.valorTotal, 0);
+
+  const now = new Date();
+  const thisYear = now.getFullYear();
+  const thisMonth = now.getMonth() + 1;
+  const nextMonth = now.getMonth() === 11 ? { year: now.getFullYear() + 1, month: 1 } : { year: now.getFullYear(), month: now.getMonth() + 2 };
+
+  const financeStats = useMemo(() => {
+    const overlapsPeriod = (r: FinanceRow, startStr: string, endStr: string) => {
+      const lessonEnd = r.lesson.endDate || r.lesson.date;
+      const start = new Date(startStr + 'T00:00:00').getTime();
+      const end = new Date(endStr + 'T23:59:59').getTime();
+      return lessonEnd >= start && r.lesson.date <= end;
+    };
+    const thisMonthStart = `${thisYear}-${String(thisMonth).padStart(2, '0')}-01`;
+    const thisMonthEnd = new Date(thisYear, thisMonth, 0).toISOString().slice(0, 10);
+    const nextMonthStart = `${nextMonth.year}-${String(nextMonth.month).padStart(2, '0')}-01`;
+    const nextMonthEnd = new Date(nextMonth.year, nextMonth.month, 0).toISOString().slice(0, 10);
+    const thisMonthTotal = rows.filter((r) => overlapsPeriod(r, thisMonthStart, thisMonthEnd)).reduce((s, r) => s + r.valorTotal, 0);
+    const nextMonthTotal = rows.filter((r) => overlapsPeriod(r, nextMonthStart, nextMonthEnd)).reduce((s, r) => s + r.valorTotal, 0);
+    const yearTotal = rows.filter((r) => overlapsPeriod(r, `${thisYear}-01-01`, `${thisYear}-12-31`)).reduce((s, r) => s + r.valorTotal, 0);
+    return { thisMonthTotal, nextMonthTotal, yearTotal };
+  }, [rows, thisYear, thisMonth, nextMonth.year, nextMonth.month]);
+
+  const applyCardFilter = (type: 'this_month' | 'next_month' | 'year') => {
+    if (type === 'this_month') {
+      const start = `${thisYear}-${String(thisMonth).padStart(2, '0')}-01`;
+      const end = new Date(thisYear, thisMonth, 0).toISOString().slice(0, 10);
+      setFilterDataInicial(start);
+      setFilterDataFinal(end);
+      setCardFilter('this_month');
+      setCustomMonth('');
+    } else if (type === 'next_month') {
+      const start = `${nextMonth.year}-${String(nextMonth.month).padStart(2, '0')}-01`;
+      const end = new Date(nextMonth.year, nextMonth.month, 0).toISOString().slice(0, 10);
+      setFilterDataInicial(start);
+      setFilterDataFinal(end);
+      setCardFilter('next_month');
+      setCustomMonth('');
+    } else if (type === 'year') {
+      setFilterDataInicial(`${thisYear}-01-01`);
+      setFilterDataFinal(`${thisYear}-12-31`);
+      setCardFilter('year');
+      setCustomMonth('');
+    }
+  };
+
+  const handleCustomMonthChange = (yyyyMm: string) => {
+    setCustomMonth(yyyyMm);
+    if (yyyyMm) {
+      const [y, m] = yyyyMm.split('-').map(Number);
+      const start = `${y}-${String(m).padStart(2, '0')}-01`;
+      const end = new Date(y, m, 0).toISOString().slice(0, 10);
+      setFilterDataInicial(start);
+      setFilterDataFinal(end);
+      setCardFilter('custom');
+    } else {
+      setCardFilter(null);
+    }
+  };
 
   // Opções únicas para os selects (a partir dos lessons carregados)
   const uniqueCourses = Array.from(
@@ -308,7 +369,23 @@ export default function PlanejamentoFinanceiroPage() {
     setFilterProfessor('');
     setFilterTurma('');
     setFilterModalidade('');
+    setCardFilter(null);
+    setCustomMonth('');
   };
+
+  const monthOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = [];
+    const start = new Date(thisYear - 1, 0, 1);
+    const end = new Date(thisYear + 1, 11, 1);
+    for (let d = new Date(start); d <= end; d.setMonth(d.getMonth() + 1)) {
+      const y = d.getFullYear();
+      const m = d.getMonth() + 1;
+      const val = `${y}-${String(m).padStart(2, '0')}`;
+      const monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+      opts.push({ value: val, label: `${monthNames[m - 1]}/${y}` });
+    }
+    return opts;
+  }, [thisYear]);
 
   const hasActiveFilters =
     filterDataInicial ||
@@ -336,6 +413,51 @@ export default function PlanejamentoFinanceiroPage() {
           para definir um valor manual por item. O total acima considera os filtros aplicados.
         </p>
       </div>
+
+      {/* Cards interativos */}
+      {rows.length > 0 && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => applyCardFilter('this_month')}
+              className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'this_month' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-gray-200 bg-white hover:border-amber-200'}`}
+            >
+              <div className="text-xl font-bold text-amber-700">{fmt.format(financeStats.thisMonthTotal)}</div>
+              <div className="text-xs text-gray-500">Total este mês</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCardFilter('next_month')}
+              className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'next_month' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-gray-200 bg-white hover:border-amber-200'}`}
+            >
+              <div className="text-xl font-bold text-amber-700">{fmt.format(financeStats.nextMonthTotal)}</div>
+              <div className="text-xs text-gray-500">Total mês que vem</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCardFilter('year')}
+              className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'year' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-gray-200 bg-white hover:border-amber-200'}`}
+            >
+              <div className="text-xl font-bold text-amber-700">{fmt.format(financeStats.yearTotal)}</div>
+              <div className="text-xs text-gray-500">Total previsto ano</div>
+            </button>
+            <div className="rounded-xl border border-gray-200 bg-white p-4">
+              <label className="block text-xs text-gray-500 mb-1">Escolher mês</label>
+              <select
+                value={customMonth}
+                onChange={(e) => handleCustomMonthChange(e.target.value)}
+                className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm"
+              >
+                <option value="">Selecionar...</option>
+                {monthOptions.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Filtros */}
       <div className="bg-white rounded-lg border border-gray-200 p-4">

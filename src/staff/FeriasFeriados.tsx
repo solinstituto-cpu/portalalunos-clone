@@ -1,6 +1,24 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { currentUserHasPermission } from '../lib/storage';
 import { getHolidays, upsertHoliday, deleteHoliday, type HolidayItem } from '../lib/supabaseService';
+
+function getMonthBounds(offset: number): { start: string; end: string } {
+  const d = new Date();
+  d.setMonth(d.getMonth() + offset);
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const start = `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  const end = `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  return { start, end };
+}
+
+function holidayOverlapsMonth(h: HolidayItem, year: number, month: number): boolean {
+  const firstDay = `${year}-${String(month).padStart(2, '0')}-01`;
+  const lastDay = new Date(year, month, 0).getDate();
+  const lastDayStr = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  return h.start_date <= lastDayStr && h.end_date >= firstDay;
+}
 
 export default function FeriasFeriados() {
   const [holidays, setHolidays] = useState<HolidayItem[]>([]);
@@ -9,6 +27,7 @@ export default function FeriasFeriados() {
   const [filterType, setFilterType] = useState<string>('');
   const [filterDateStart, setFilterDateStart] = useState('');
   const [filterDateEnd, setFilterDateEnd] = useState('');
+  const [cardFilter, setCardFilter] = useState<'this_month' | 'next_month' | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingHoliday, setEditingHoliday] = useState<HolidayItem | null>(null);
   const [formData, setFormData] = useState({
@@ -108,6 +127,20 @@ export default function FeriasFeriados() {
     return type === 'feriado' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800';
   };
 
+  const now = new Date();
+  const thisMonth = { year: now.getFullYear(), month: now.getMonth() + 1 };
+  const nextMonth = now.getMonth() === 11 ? { year: now.getFullYear() + 1, month: 1 } : { year: now.getFullYear(), month: now.getMonth() + 2 };
+
+  const statsData = useMemo(() => {
+    const thisMonthCount = holidays.filter((h) => holidayOverlapsMonth(h, thisMonth.year, thisMonth.month)).length;
+    const nextMonthCount = holidays.filter((h) => holidayOverlapsMonth(h, nextMonth.year, nextMonth.month)).length;
+    return {
+      total: holidays.length,
+      thisMonth: thisMonthCount,
+      nextMonth: nextMonthCount,
+    };
+  }, [holidays, thisMonth.year, thisMonth.month, nextMonth.year, nextMonth.month]);
+
   const filteredHolidays = holidays.filter((h) => {
     if (filterType) {
       const t = h.type === 'recesso' ? 'ferias' : h.type;
@@ -125,6 +158,19 @@ export default function FeriasFeriados() {
     }
     return true;
   });
+
+  const applyCardFilter = (type: 'this_month' | 'next_month' | 'total') => {
+    if (type === 'total') {
+      setFilterDateStart('');
+      setFilterDateEnd('');
+      setCardFilter(null);
+      return;
+    }
+    const bounds = type === 'this_month' ? getMonthBounds(0) : getMonthBounds(1);
+    setFilterDateStart(bounds.start);
+    setFilterDateEnd(bounds.end);
+    setCardFilter(type);
+  };
 
   const exportFériasFeriadosCSV = () => {
     const BOM = '\uFEFF';
@@ -179,6 +225,36 @@ export default function FeriasFeriados() {
         </div>
       </div>
 
+      {/* Cards interativos */}
+      {!loading && holidays.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <button
+            type="button"
+            onClick={() => applyCardFilter('this_month')}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'this_month' ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+          >
+            <div className="text-2xl font-bold text-orange-600">{statsData.thisMonth}</div>
+            <div className="text-xs text-gray-500">Feriados este mês</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => applyCardFilter('total')}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${!cardFilter ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+          >
+            <div className="text-2xl font-bold text-gray-900">{statsData.total}</div>
+            <div className="text-xs text-gray-500">Total cadastrado</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => applyCardFilter('next_month')}
+            className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'next_month' ? 'ring-2 ring-orange-500 border-orange-300 bg-orange-50' : 'border-gray-200 bg-white hover:border-orange-200'}`}
+          >
+            <div className="text-2xl font-bold text-orange-600">{statsData.nextMonth}</div>
+            <div className="text-xs text-gray-500">Feriados mês que vem</div>
+          </button>
+        </div>
+      )}
+
       <div className="bg-white rounded-lg shadow overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold text-gray-900 mb-3">Períodos Cadastrados</h2>
@@ -229,7 +305,7 @@ export default function FeriasFeriados() {
                 <div className="flex items-end gap-2">
                   <button
                     type="button"
-                    onClick={() => { setFilterType(''); setFilterDateStart(''); setFilterDateEnd(''); setFilterText(''); }}
+                    onClick={() => { setFilterType(''); setFilterDateStart(''); setFilterDateEnd(''); setFilterText(''); setCardFilter(null); }}
                     className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50"
                   >
                     Limpar filtros
