@@ -180,6 +180,7 @@ export default function Agenda() {
   const [filterReportStart, setFilterReportStart] = useState('');
   const [filterReportEnd, setFilterReportEnd] = useState('');
   const [filterReportCourse, setFilterReportCourse] = useState('');
+  const [filterReportTurma, setFilterReportTurma] = useState('');
   const [filterReportDisciplina, setFilterReportDisciplina] = useState('');
   const [filterReportProfessor, setFilterReportProfessor] = useState('');
   const [agendaCardFilter, setAgendaCardFilter] = useState<'this_week' | 'this_month' | 'year' | 'custom' | null>(null);
@@ -1053,7 +1054,63 @@ export default function Agenda() {
     return opts;
   }, []);
 
-  // Relatório: eventos filtrados (mesma lógica da aba Relatórios)
+  /** Turmas do curso selecionado (ou todas se nenhum curso) — exportação / visão da agenda */
+  const reportTurmasOptions = useMemo(() => {
+    const list = turmas.filter((t) => t.status === 'ativa' || t.status === 'concluida');
+    if (!filterReportCourse) return list;
+    return list.filter((t) => t.course_id === filterReportCourse);
+  }, [turmas, filterReportCourse]);
+
+  /** Disciplinas: da turma (disciplina_ids) ou, sem turma, do curso */
+  const reportDisciplinasOptions = useMemo(() => {
+    if (filterReportTurma) {
+      const t = turmas.find((x) => x.id === filterReportTurma);
+      if (!t) return disciplinas;
+      const ids = new Set<string>();
+      if (Array.isArray(t.disciplina_ids) && t.disciplina_ids.length > 0) {
+        t.disciplina_ids.forEach((id) => ids.add(id));
+      }
+      if (t.disciplina_id) ids.add(t.disciplina_id);
+      let list =
+        ids.size > 0
+          ? disciplinas.filter((d) => ids.has(d.id))
+          : disciplinas.filter(
+              (d) =>
+                !filterReportCourse || !d.course_id || d.course_id === filterReportCourse
+            );
+      if (filterReportCourse) {
+        list = list.filter((d) => !d.course_id || d.course_id === filterReportCourse);
+      }
+      return list;
+    }
+    if (filterReportCourse) {
+      return disciplinas.filter((d) => !d.course_id || d.course_id === filterReportCourse);
+    }
+    return disciplinas;
+  }, [disciplinas, turmas, filterReportTurma, filterReportCourse]);
+
+  /** Professores que já ministram a disciplina filtrada (agenda); senão todos ativos */
+  const reportProfessorsOptions = useMemo(() => {
+    const base = teachers.filter((t) => t.status === 'ativo');
+    if (!filterReportDisciplina) return base;
+    const ids = new Set<string>();
+    for (const ev of events) {
+      if (ev.status === 'cancelado') continue;
+      if (ev.disciplina_id !== filterReportDisciplina) continue;
+      if (filterReportTurma && ev.turma_id !== filterReportTurma) continue;
+      if (filterReportCourse) {
+        const tm = turmas.find((x) => x.id === ev.turma_id);
+        const courseOk =
+          tm?.course_id === filterReportCourse || ev.course_id === filterReportCourse;
+        if (!courseOk) continue;
+      }
+      if (ev.teacher_id) ids.add(ev.teacher_id);
+    }
+    if (ids.size === 0) return base;
+    return base.filter((t) => ids.has(t.id));
+  }, [teachers, events, filterReportDisciplina, filterReportTurma, filterReportCourse, turmas]);
+
+  // Relatório: eventos filtrados (cascata: curso → turma → disciplina → professor)
   const eventsForReport = events.filter((e) => {
     if (filterReportStart) {
       const startMs = new Date(e.start_time).getTime();
@@ -1067,8 +1124,11 @@ export default function Agenda() {
     }
     if (filterReportCourse) {
       const turma = turmas.find((t) => t.id === e.turma_id);
-      if (turma?.course_id !== filterReportCourse) return false;
+      const courseOk =
+        turma?.course_id === filterReportCourse || e.course_id === filterReportCourse;
+      if (!courseOk) return false;
     }
+    if (filterReportTurma && e.turma_id !== filterReportTurma) return false;
     if (filterReportDisciplina && e.disciplina_id !== filterReportDisciplina) return false;
     if (filterReportProfessor && e.teacher_id !== filterReportProfessor) return false;
     return true;
@@ -1168,10 +1228,13 @@ export default function Agenda() {
         </div>
       )}
 
-      {/* Exportar relatório da Agenda (filtros por data, curso, disciplina, professor) */}
+      {/* Exportar relatório da Agenda (filtros em cascata: curso → turma → disciplina → professor) */}
       <div className="bg-white rounded-xl shadow border border-gray-200 p-4">
         <h2 className="text-base font-semibold text-gray-900 mb-3">Exportar relatório da Agenda</h2>
-        <p className="text-sm text-gray-500 mb-3">Filtros opcionais por período, curso, disciplina e professor. O CSV exporta os eventos conforme os filtros.</p>
+        <p className="text-sm text-gray-500 mb-3">
+          Filtros opcionais em cascata: <strong>Curso</strong> restringe as <strong>turmas</strong>; a turma restringe as <strong>disciplinas</strong> vinculadas a ela;
+          com disciplina escolhida, <strong>Professor</strong> lista quem já tem aula nessa disciplina (na agenda). O CSV e a visualização do calendário abaixo seguem os mesmos filtros.
+        </p>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <label className="text-xs font-medium text-gray-600">Início:</label>
@@ -1193,8 +1256,13 @@ export default function Agenda() {
           </div>
           <select
             value={filterReportCourse}
-            onChange={(e) => setFilterReportCourse(e.target.value)}
-            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+            onChange={(e) => {
+              setFilterReportCourse(e.target.value);
+              setFilterReportTurma('');
+              setFilterReportDisciplina('');
+              setFilterReportProfessor('');
+            }}
+            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[140px]"
             title="Curso"
           >
             <option value="">Curso: Todos</option>
@@ -1203,24 +1271,42 @@ export default function Agenda() {
             ))}
           </select>
           <select
+            value={filterReportTurma}
+            onChange={(e) => {
+              setFilterReportTurma(e.target.value);
+              setFilterReportDisciplina('');
+              setFilterReportProfessor('');
+            }}
+            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[140px]"
+            title="Turma"
+          >
+            <option value="">Turma: Todas</option>
+            {reportTurmasOptions.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </select>
+          <select
             value={filterReportDisciplina}
-            onChange={(e) => setFilterReportDisciplina(e.target.value)}
-            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+            onChange={(e) => {
+              setFilterReportDisciplina(e.target.value);
+              setFilterReportProfessor('');
+            }}
+            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[140px]"
             title="Disciplina"
           >
             <option value="">Disciplina: Todas</option>
-            {disciplinas.map((d) => (
+            {reportDisciplinasOptions.map((d) => (
               <option key={d.id} value={d.id}>{d.name}</option>
             ))}
           </select>
           <select
             value={filterReportProfessor}
             onChange={(e) => setFilterReportProfessor(e.target.value)}
-            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+            className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[140px]"
             title="Professor"
           >
             <option value="">Professor: Todos</option>
-            {teachers.filter((t) => t.status === 'ativo').map((t) => (
+            {reportProfessorsOptions.map((t) => (
               <option key={t.id} value={t.id}>{t.name}</option>
             ))}
           </select>

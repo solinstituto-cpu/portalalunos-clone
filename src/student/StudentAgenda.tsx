@@ -2,8 +2,8 @@ import { useEffect, useState, useMemo } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
   getEvents, getDisciplinas, getTurmas, getTeachers, getStudentEnrollments,
-  getEnrollmentsFromTable, getCourses, getRooms,
-  type EventItem, type DisciplinaItem, type TurmaItem, type TeacherItem 
+  getEnrollmentsFromTable, getCourses, getRooms, eventMatchesStudentEnrollments,
+  type EventItem, type DisciplinaItem, type TurmaItem, type TeacherItem, type StudentEnrollment
 } from '../lib/supabaseService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import { useTheme } from '../contexts/ThemeContext';
@@ -114,18 +114,26 @@ export default function StudentAgenda() {
         setAgendaEndHour(schoolSettings.agenda_end_hour ?? 22);
       }
 
-      const enrolledTurmaIds = enrollments.length > 0 ? new Set(enrollments.map((e) => e.turma_id).filter(Boolean)) : null;
-      const enrolledCourseIds = enrollments.length > 0 ? new Set(enrollments.map((e) => e.course_id).filter(Boolean)) : null;
+      const turmaIdLegacy = isPreviewWithStudent ? currentStudent!.turmaId : user!.turmaId;
+      const courseIdLegacy = isPreviewWithStudent ? currentStudent!.courseId : user!.courseId;
 
       const studentEvents = allEvents.filter((event) => {
         if (!event.turma_id && !event.course_id) return true;
-        if (enrolledTurmaIds?.size && event.turma_id && enrolledTurmaIds.has(event.turma_id)) return true;
-        if (enrolledCourseIds?.size && event.course_id && enrolledCourseIds.has(event.course_id)) return true;
-        if (!enrolledTurmaIds?.size) {
-          const turmaId = isPreviewWithStudent ? currentStudent!.turmaId : user!.turmaId;
-          const courseId = isPreviewWithStudent ? currentStudent!.courseId : user!.courseId;
-          return event.turma_id === turmaId || event.course_id === courseId;
+        if (enrollments.length > 0) return eventMatchesStudentEnrollments(event, enrollments);
+        if (turmaIdLegacy) {
+          const synthetic: StudentEnrollment[] = [
+            {
+              id: 'legacy',
+              user_id: effectiveId,
+              student_id: effectiveId,
+              course_id: courseIdLegacy || '',
+              turma_id: turmaIdLegacy,
+              disciplina_ids: [],
+            },
+          ];
+          return eventMatchesStudentEnrollments(event, synthetic);
         }
+        if (courseIdLegacy) return event.course_id === courseIdLegacy;
         return false;
       }).sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
 

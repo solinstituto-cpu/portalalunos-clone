@@ -18,6 +18,8 @@ import {
   getAttendanceByStudent,
   getEnrollmentsFromTable,
   getFinancePaymentsForStudent,
+  eventMatchesStudentEnrollments,
+  type StudentEnrollment,
 } from '../lib/supabaseService';
 import { getRecadosUnreadCount } from '../features/recados/recadosService';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
@@ -282,21 +284,38 @@ export default function Dashboard({ role }: { role?: string | null }) {
         const now = new Date();
         const weekStart = startOfWeekMs(now);
         const weekEnd = endOfWeekMs(now);
-        const enrolledTurmaIds = new Set(enrollments.map((e: { turma_id: string }) => e.turma_id));
+        const enrolledTurmaIds = new Set(
+          enrollments.map((e: { turma_id: string }) => e.turma_id).filter(Boolean)
+        );
         const enrolledCourseIds = new Set(enrollments.map((e: { course_id: string }) => e.course_id));
         if (currentStudent?.turmaId) enrolledTurmaIds.add(currentStudent.turmaId);
         if (currentStudent?.courseId) enrolledCourseIds.add(currentStudent.courseId);
         if (user?.turmaId) enrolledTurmaIds.add(user.turmaId);
         if (user?.courseId) enrolledCourseIds.add(user.courseId);
 
-        // Aulas esta semana: eventos do aluno (turma/curso) com start_time na semana, não cancelados
-        const aulasSemana = events.filter((ev: { status?: string; start_time: string; turma_id?: string; course_id?: string }) => {
+        const legacyTurma = user?.turmaId || currentStudent?.turmaId;
+        const legacyCourse = user?.courseId || currentStudent?.courseId;
+
+        // Aulas esta semana: só turmas (e disciplinas) da matrícula — não todo o curso
+        const aulasSemana = events.filter((ev: { status?: string; start_time: string; turma_id?: string; course_id?: string; disciplina_id?: string }) => {
           if (ev.status === 'cancelado') return false;
           const t = new Date(ev.start_time).getTime();
           if (t < weekStart || t > weekEnd) return false;
-          if (ev.turma_id && enrolledTurmaIds.has(ev.turma_id)) return true;
-          if (ev.course_id && enrolledCourseIds.has(ev.course_id)) return true;
-          return false;
+          if (enrollments.length > 0) return eventMatchesStudentEnrollments(ev, enrollments as StudentEnrollment[]);
+          if (legacyTurma) {
+            const synthetic: StudentEnrollment[] = [
+              {
+                id: 'legacy',
+                user_id: effectiveUserId || '',
+                student_id: '',
+                course_id: legacyCourse || '',
+                turma_id: legacyTurma,
+                disciplina_ids: [],
+              },
+            ];
+            return eventMatchesStudentEnrollments(ev, synthetic);
+          }
+          return Boolean(legacyCourse && ev.course_id === legacyCourse);
         });
         setStatsAulasSemana(aulasSemana.length);
 

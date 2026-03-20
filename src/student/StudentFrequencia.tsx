@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { getEvents, getDisciplinas, getStudents, getStudentEnrollments, getEnrollmentsFromTable, getAttendanceByStudent, type EventItem, type DisciplinaItem, type AttendanceItem } from '../lib/supabaseService';
+import { getEvents, getDisciplinas, getStudents, getStudentEnrollments, getEnrollmentsFromTable, getAttendanceByStudent, eventMatchesStudentEnrollments, type EventItem, type DisciplinaItem, type AttendanceItem, type StudentEnrollment } from '../lib/supabaseService';
 import { getCurrentUser } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
@@ -73,19 +73,30 @@ export default function StudentFrequencia() {
         }
       });
 
-      const enrolledTurmaIds = enrollments.length > 0 ? new Set(enrollments.map((e) => e.turma_id).filter(Boolean)) : null;
-      const enrolledCourseIds = enrollments.length > 0 ? new Set(enrollments.map((e) => e.course_id).filter(Boolean)) : null;
+      const turmaIdLegacy = isPreviewWithStudent ? currentStudent!.turmaId : user!.turmaId;
+      const courseIdLegacy = isPreviewWithStudent ? currentStudent!.courseId : user!.courseId;
 
-      const studentEvents = allEvents.filter((event) => {
-        if (enrolledTurmaIds?.size && event.turma_id && enrolledTurmaIds.has(event.turma_id)) return true;
-        if (enrolledCourseIds?.size && event.course_id && enrolledCourseIds.has(event.course_id)) return true;
-        if (!enrolledTurmaIds?.size) {
-          const turmaId = isPreviewWithStudent ? currentStudent!.turmaId : user!.turmaId;
-          const courseId = isPreviewWithStudent ? currentStudent!.courseId : user!.courseId;
-          return event.turma_id === turmaId || event.course_id === courseId;
-        }
-        return false;
-      });
+      /** Com matrícula: só aulas da(s) turma(s) do aluno (+ filtro por disciplina_ids se preenchido). Sem matrícula na API: turma do perfil (nunca só curso, que somaria todas as turmas). */
+      let studentEvents: EventItem[];
+      if (enrollments.length > 0) {
+        studentEvents = allEvents.filter((event) => eventMatchesStudentEnrollments(event, enrollments));
+      } else if (turmaIdLegacy) {
+        const synthetic: StudentEnrollment[] = [
+          {
+            id: 'legacy',
+            user_id: effectiveId,
+            student_id: student.id,
+            course_id: courseIdLegacy || '',
+            turma_id: turmaIdLegacy,
+            disciplina_ids: [],
+          },
+        ];
+        studentEvents = allEvents.filter((event) => eventMatchesStudentEnrollments(event, synthetic));
+      } else if (courseIdLegacy) {
+        studentEvents = allEvents.filter((event) => event.course_id === courseIdLegacy);
+      } else {
+        studentEvents = [];
+      }
 
       // Montar registros de presença usando a tabela attendance
       const attendanceRecords: AttendanceRecord[] = studentEvents.map(event => {

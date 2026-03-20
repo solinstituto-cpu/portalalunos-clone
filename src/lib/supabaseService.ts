@@ -577,7 +577,7 @@ export interface StudentUserItem {
 export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUserItem[]> {
   const { data, error } = await supabase
     .from('students')
-    .select('id, user_id, name, email, phone, course_ids, turma_ids, status')
+    .select('id, user_id, name, email, phone, course_id, turma_id, course_ids, turma_ids, status')
     .order('name');
   if (error) {
     console.error('Erro ao carregar alunos (students) por turma:', error);
@@ -1977,6 +1977,26 @@ export interface StudentEnrollment {
   vendido_por?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+/**
+ * Indica se um evento de agenda pertence às matrículas do aluno.
+ * Não usa apenas `course_id`: o mesmo curso tem várias turmas; contar por curso somaria aulas de todas as turmas.
+ * Regra: `turma_id` do evento deve coincidir com uma matrícula; se a matrícula tem `disciplina_ids`,
+ * o evento precisa ter `disciplina_id` nessa lista (lista vazia = todas as disciplinas da turma).
+ */
+export function eventMatchesStudentEnrollments(
+  event: Pick<EventItem, 'turma_id' | 'disciplina_id' | 'course_id'>,
+  enrollments: StudentEnrollment[]
+): boolean {
+  if (!enrollments.length) return false;
+  for (const e of enrollments) {
+    if (!e.turma_id || event.turma_id !== e.turma_id) continue;
+    const discIds = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
+    if (discIds.length === 0) return true;
+    if (event.disciplina_id && discIds.includes(event.disciplina_id)) return true;
+  }
+  return false;
 }
 
 /** Matrículas do aluno — fonte única: tabela students (course_ids, turma_ids, enrollments_extra). */

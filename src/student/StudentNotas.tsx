@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
   getGrades, getExams, getDisciplinas, getCourses, getStudents, getEvents, getStudentEnrollments,
-  getEnrollmentsFromTable, getTurmaExamsFromSupabase, getStudentAttemptsForExam,
+  getEnrollmentsFromTable, getTurmaExamsFromSupabase, getStudentAttemptsForExam, eventMatchesStudentEnrollments,
   type GradeItem, type DisciplinaItem, type CourseItem 
 } from '../lib/supabaseService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
@@ -142,11 +142,16 @@ export default function StudentNotas() {
 
       // Calcular frequência por disciplina
       const attendance: AttendanceStats[] = [];
+      const eventInStudentScope = (e: (typeof events)[0]) => {
+        if (enrollments.length > 0) return eventMatchesStudentEnrollments(e, enrollments);
+        if (enrolledTurmaIds.size > 0) return enrolledTurmaIds.has(e.turma_id || '');
+        return enrolledCourseIds.includes(e.course_id || '');
+      };
+
       for (const disciplina of courseDisciplinas) {
-        const disciplinaEvents = events.filter((e) =>
-          e.disciplina_id === disciplina.id &&
-          (enrolledTurmaIds.has(e.turma_id || '') || enrolledCourseIds.includes(e.course_id || '')) &&
-          e.status === 'concluido'
+        const disciplinaEvents = events.filter(
+          (e) =>
+            e.disciplina_id === disciplina.id && eventInStudentScope(e) && e.status === 'concluido'
         );
 
         let present = 0;

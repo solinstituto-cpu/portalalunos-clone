@@ -1,5 +1,5 @@
 import { getCurrentUser } from '../lib/storage';
-import { getCourses, getTurmas, getDisciplinas, getStudentEnrollments, getEvents, getEnrollmentsFromTable, getFinancePaymentsForStudent, type DisciplinaItem, type EventItem } from '../lib/supabaseService';
+import { getCourses, getTurmas, getDisciplinas, getStudentEnrollments, getEvents, getEnrollmentsFromTable, getFinancePaymentsForStudent, eventMatchesStudentEnrollments, type DisciplinaItem, type EventItem, type StudentEnrollment } from '../lib/supabaseService';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
@@ -145,21 +145,27 @@ export default function StudentHome() {
         enrollmentsList: enrollmentsWithData
       });
 
-      // Filtrar eventos do aluno (por turma ou curso)
-      const enrolledTurmaIds = new Set(enrollmentsWithData.map((x) => x.turma.id));
-      const enrolledCourseIds = new Set(enrollmentsWithData.map((x) => x.course.id));
-      if (currentUser.turmaId) enrolledTurmaIds.add(currentUser.turmaId);
-      if (currentUser.courseId) enrolledCourseIds.add(currentUser.courseId);
-
       const nowDate = new Date();
       const startOfToday = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 0, 0, 0, 0);
 
       const studentEvents = allEvents.filter((event) => {
         if (event.status === 'cancelado') return false;
-        // Filtrar por turma/curso do aluno
         if (!event.turma_id && !event.course_id) return true;
-        if (event.turma_id && enrolledTurmaIds.has(event.turma_id)) return true;
-        if (event.course_id && enrolledCourseIds.has(event.course_id)) return true;
+        if (enrollments.length > 0) return eventMatchesStudentEnrollments(event, enrollments);
+        if (currentUser.turmaId) {
+          const synthetic: StudentEnrollment[] = [
+            {
+              id: 'legacy',
+              user_id: currentUser.id,
+              student_id: currentUser.id,
+              course_id: currentUser.courseId || '',
+              turma_id: currentUser.turmaId,
+              disciplina_ids: [],
+            },
+          ];
+          return eventMatchesStudentEnrollments(event, synthetic);
+        }
+        if (currentUser.courseId) return event.course_id === currentUser.courseId;
         return false;
       }).filter((event) => new Date(event.start_time) >= startOfToday)
         .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())

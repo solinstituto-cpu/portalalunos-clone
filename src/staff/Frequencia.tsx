@@ -35,10 +35,11 @@ export default function Frequencia() {
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [teachers, setTeachers] = useState<TeacherItem[]>([]);
 
-  // Filtros
+  // Filtros (cascata: curso → turma → disciplina → professor)
   const [filterTurma, setFilterTurma] = useState('');
   const [filterDisciplina, setFilterDisciplina] = useState('');
   const [filterCourse, setFilterCourse] = useState('');
+  const [filterProfessor, setFilterProfessor] = useState('');
   const [filterDateStart, setFilterDateStart] = useState('');
   const [filterDateEnd, setFilterDateEnd] = useState('');
 
@@ -75,7 +76,7 @@ export default function Frequencia() {
   useEffect(() => {
     setEventsPage(0);
     setListaPage(0);
-  }, [filterCourse, filterTurma, filterDisciplina, filterDateStart, filterDateEnd]);
+  }, [filterCourse, filterTurma, filterDisciplina, filterProfessor, filterDateStart, filterDateEnd]);
 
   const loadData = async () => {
     setLoading(true);
@@ -112,12 +113,15 @@ export default function Frequencia() {
 
   const matchesFilter = (a: AttendanceItem) => {
     const ev = a.event_id ? eventById.get(a.event_id) : null;
-    const cid = a.course_id || ev?.course_id;
     const tid = a.turma_id || ev?.turma_id;
+    const turma = tid ? turmas.find((t) => t.id === tid) : undefined;
+    const cid = a.course_id || ev?.course_id || turma?.course_id;
     const did = a.disciplina_id || ev?.disciplina_id;
+    const teacherId = ev?.teacher_id;
     if (filterCourse && cid !== filterCourse) return false;
     if (filterTurma && tid !== filterTurma) return false;
     if (filterDisciplina && did !== filterDisciplina) return false;
+    if (filterProfessor && (!teacherId || teacherId !== filterProfessor)) return false;
     if (filterDateStart && a.date < filterDateStart) return false;
     if (filterDateEnd && a.date > filterDateEnd) return false;
     return true;
@@ -125,21 +129,81 @@ export default function Frequencia() {
 
   const filteredAttendance = useMemo(
     () => attendance.filter(matchesFilter),
-    [attendance, filterCourse, filterTurma, filterDisciplina, filterDateStart, filterDateEnd, eventById]
+    [attendance, filterCourse, filterTurma, filterDisciplina, filterProfessor, filterDateStart, filterDateEnd, eventById, turmas]
   );
 
+  /** Turmas do curso (ou todas ativas/concluídas) — cascata */
+  const filterTurmasOptions = useMemo(() => {
+    const list = turmas.filter((t) => t.status === 'ativa' || t.status === 'concluida');
+    if (!filterCourse) return list;
+    return list.filter((t) => t.course_id === filterCourse);
+  }, [turmas, filterCourse]);
+
+  /** Disciplinas da turma ou do curso */
+  const filterDisciplinasOptions = useMemo(() => {
+    if (filterTurma) {
+      const t = turmas.find((x) => x.id === filterTurma);
+      if (!t) return disciplinas;
+      const ids = new Set<string>();
+      if (Array.isArray(t.disciplina_ids) && t.disciplina_ids.length > 0) {
+        t.disciplina_ids.forEach((id) => ids.add(id));
+      }
+      if (t.disciplina_id) ids.add(t.disciplina_id);
+      let list =
+        ids.size > 0
+          ? disciplinas.filter((d) => ids.has(d.id))
+          : disciplinas.filter(
+              (d) => !filterCourse || !d.course_id || d.course_id === filterCourse
+            );
+      if (filterCourse) {
+        list = list.filter((d) => !d.course_id || d.course_id === filterCourse);
+      }
+      return list;
+    }
+    if (filterCourse) {
+      return disciplinas.filter((d) => !d.course_id || d.course_id === filterCourse);
+    }
+    return disciplinas;
+  }, [disciplinas, turmas, filterTurma, filterCourse]);
+
+  /** Professores com aula na disciplina (e turma/curso) na agenda; senão todos ativos */
+  const filterProfessorsOptions = useMemo(() => {
+    const base = teachers.filter((t) => t.status === 'ativo');
+    if (!filterDisciplina) return base;
+    const ids = new Set<string>();
+    for (const ev of events) {
+      if (ev.status === 'cancelado') continue;
+      if (ev.type === 'feriado' || ev.type === 'recesso') continue;
+      if (ev.disciplina_id !== filterDisciplina) continue;
+      if (filterTurma && ev.turma_id !== filterTurma) continue;
+      if (filterCourse) {
+        const tm = turmas.find((x) => x.id === ev.turma_id);
+        const courseOk = tm?.course_id === filterCourse || ev.course_id === filterCourse;
+        if (!courseOk) continue;
+      }
+      if (ev.teacher_id) ids.add(ev.teacher_id);
+    }
+    if (ids.size === 0) return base;
+    return base.filter((t) => ids.has(t.id));
+  }, [teachers, events, filterDisciplina, filterTurma, filterCourse, turmas]);
+
   const filteredEventsAll = useMemo(() => {
-    return events.filter(e => {
+    return events.filter((e) => {
       if (e.type === 'feriado' || e.type === 'recesso') return false;
       if (filterTurma && e.turma_id !== filterTurma) return false;
       if (filterDisciplina && e.disciplina_id !== filterDisciplina) return false;
-      if (filterCourse && e.course_id !== filterCourse) return false;
+      if (filterProfessor && e.teacher_id !== filterProfessor) return false;
+      if (filterCourse) {
+        const turma = turmas.find((t) => t.id === e.turma_id);
+        const courseOk = turma?.course_id === filterCourse || e.course_id === filterCourse;
+        if (!courseOk) return false;
+      }
       const eventDate = new Date(e.start_time).toISOString().split('T')[0];
       if (filterDateStart && eventDate < filterDateStart) return false;
       if (filterDateEnd && eventDate > filterDateEnd) return false;
       return true;
     });
-  }, [events, filterTurma, filterDisciplina, filterCourse, filterDateStart, filterDateEnd]);
+  }, [events, filterTurma, filterDisciplina, filterProfessor, filterCourse, filterDateStart, filterDateEnd, turmas]);
 
   const filteredEventIds = useMemo(() => new Set(filteredEventsAll.map(e => e.id)), [filteredEventsAll]);
 
@@ -258,6 +322,7 @@ export default function Frequencia() {
     if (filterCourse) filterParts.push(`Curso: ${getCourseName(filterCourse)}`);
     if (filterTurma) filterParts.push(`Turma: ${getTurmaName(filterTurma)}`);
     if (filterDisciplina) filterParts.push(`Disciplina: ${getDisciplinaName(filterDisciplina)}`);
+    if (filterProfessor) filterParts.push(`Professor: ${getTeacherName(filterProfessor)}`);
     if (filterDateStart) filterParts.push(`Data de: ${new Date(filterDateStart + 'T12:00:00').toLocaleDateString('pt-BR')}`);
     if (filterDateEnd) filterParts.push(`Data até: ${new Date(filterDateEnd + 'T12:00:00').toLocaleDateString('pt-BR')}`);
     const filterLine = filterParts.length > 0 ? filterParts.join(' | ') : 'Todos os filtros';
@@ -447,12 +512,6 @@ export default function Frequencia() {
     }
     setImporting(false);
   };
-
-  // Filtrar disciplinas por curso selecionado
-  const filteredDisciplinas = useMemo(() => {
-    if (!filterCourse) return disciplinas;
-    return disciplinas.filter(d => d.course_id === filterCourse);
-  }, [disciplinas, filterCourse]);
 
   // Disciplinas para modal manual
   const manualDisciplinas = useMemo(() => {
@@ -722,7 +781,7 @@ export default function Frequencia() {
           onClick={() => { setViewTab('aulas'); setEventsPage(0); }}
           className={`px-4 py-2 font-medium ${viewTab === 'aulas' ? 'border-b-2 border-orange-500 text-orange-600' : 'text-gray-500 hover:text-gray-700'}`}
         >
-          Aulas e Eventos
+          Aulas e Eventos ({filteredEventsAll.length})
         </button>
         <button
           onClick={() => { setViewTab('lista'); setListaPage(0); }}
@@ -732,15 +791,23 @@ export default function Frequencia() {
         </button>
       </div>
 
-      {/* Filtros */}
+      {/* Filtros em cascata: curso → turma → disciplina → professor */}
       <div className="bg-white rounded-xl border border-gray-200 p-4">
-        <h3 className="font-semibold text-gray-700 mb-3">Filtros</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <h3 className="font-semibold text-gray-700 mb-1">Filtros</h3>
+        <p className="text-xs text-gray-500 mb-3">
+          Selecione na ordem: curso restringe turmas; turma restringe disciplinas; com disciplina, professor lista quem já tem aula nessa disciplina na agenda.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3">
           <div>
             <label className="text-xs text-gray-500">Curso</label>
             <select
               value={filterCourse}
-              onChange={(e) => { setFilterCourse(e.target.value); setFilterDisciplina(''); }}
+              onChange={(e) => {
+                setFilterCourse(e.target.value);
+                setFilterTurma('');
+                setFilterDisciplina('');
+                setFilterProfessor('');
+              }}
               className="w-full border rounded-lg p-2 text-sm"
             >
               <option value="">Todos os cursos</option>
@@ -753,11 +820,15 @@ export default function Frequencia() {
             <label className="text-xs text-gray-500">Turma</label>
             <select
               value={filterTurma}
-              onChange={(e) => setFilterTurma(e.target.value)}
+              onChange={(e) => {
+                setFilterTurma(e.target.value);
+                setFilterDisciplina('');
+                setFilterProfessor('');
+              }}
               className="w-full border rounded-lg p-2 text-sm"
             >
               <option value="">Todas as turmas</option>
-              {turmas.map(t => (
+              {filterTurmasOptions.map(t => (
                 <option key={t.id} value={t.id}>{t.name}</option>
               ))}
             </select>
@@ -766,12 +837,28 @@ export default function Frequencia() {
             <label className="text-xs text-gray-500">Disciplina</label>
             <select
               value={filterDisciplina}
-              onChange={(e) => setFilterDisciplina(e.target.value)}
+              onChange={(e) => {
+                setFilterDisciplina(e.target.value);
+                setFilterProfessor('');
+              }}
               className="w-full border rounded-lg p-2 text-sm"
             >
               <option value="">Todas as disciplinas</option>
-              {filteredDisciplinas.map(d => (
+              {filterDisciplinasOptions.map(d => (
                 <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-xs text-gray-500">Professor</label>
+            <select
+              value={filterProfessor}
+              onChange={(e) => setFilterProfessor(e.target.value)}
+              className="w-full border rounded-lg p-2 text-sm"
+            >
+              <option value="">Todos os professores</option>
+              {filterProfessorsOptions.map(t => (
+                <option key={t.id} value={t.id}>{t.name}</option>
               ))}
             </select>
           </div>
@@ -793,12 +880,14 @@ export default function Frequencia() {
               className="w-full border rounded-lg p-2 text-sm"
             />
           </div>
-          <div className="flex items-end">
+          <div className="flex items-end sm:col-span-2 xl:col-span-2">
             <button
+              type="button"
               onClick={() => {
                 setFilterCourse('');
                 setFilterTurma('');
                 setFilterDisciplina('');
+                setFilterProfessor('');
                 setFilterDateStart('');
                 setFilterDateEnd('');
               }}

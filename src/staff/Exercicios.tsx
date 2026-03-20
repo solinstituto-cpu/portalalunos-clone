@@ -11,7 +11,8 @@ import {
   CheckIcon,
   GiftIcon,
   ChartBarIcon,
-  UserGroupIcon
+  UserGroupIcon,
+  EyeIcon
 } from '@heroicons/react/24/outline';
 import { getDisciplinas, getCourses, getTurmas } from '../lib/supabaseService';
 import type { DisciplinaItem, CourseItem, TurmaItem } from '../lib/supabaseService';
@@ -90,6 +91,11 @@ export default function ExerciciosGestao() {
   const [editingQuestion, setEditingQuestion] = useState<ExerciseQuestion | null>(null);
   const [editingSet, setEditingSet] = useState<ExerciseSet | null>(null);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
+
+  /** Modal: questões do exercício + respostas corretas (visão professor) */
+  const [showGabaritoModal, setShowGabaritoModal] = useState(false);
+  const [gabaritoExercise, setGabaritoExercise] = useState<Exercise | null>(null);
+  const [gabaritoLoading, setGabaritoLoading] = useState(false);
 
   // ============= LOAD DATA =============
   const loadData = useCallback(async () => {
@@ -577,6 +583,27 @@ export default function ExerciciosGestao() {
     }
   };
 
+  const openGabaritoModal = async (exercise: Exercise) => {
+    setShowGabaritoModal(true);
+    setGabaritoLoading(true);
+    setGabaritoExercise(null);
+    try {
+      const full = await getExerciseWithQuestions(exercise.id);
+      setGabaritoExercise(full);
+    } catch (err) {
+      console.error(err);
+      alert('Não foi possível carregar as questões deste exercício.');
+      setShowGabaritoModal(false);
+    } finally {
+      setGabaritoLoading(false);
+    }
+  };
+
+  const closeGabaritoModal = () => {
+    setShowGabaritoModal(false);
+    setGabaritoExercise(null);
+  };
+
   const toggleQuestionSelection = (qId: string) => {
     setExerciseForm(prev => ({
       ...prev,
@@ -855,12 +882,24 @@ export default function ExerciciosGestao() {
                     </div>
                     <div className="flex gap-2">
                       <button
+                        type="button"
+                        title="Ver questões, gabarito e o que o aluno vê"
+                        onClick={() => openGabaritoModal(e)}
+                        className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
+                      >
+                        <EyeIcon className="w-5 h-5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Editar exercício"
                         onClick={() => openExerciseForm(e)}
                         className="p-2 text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-lg"
                       >
                         <PencilIcon className="w-5 h-5" />
                       </button>
                       <button
+                        type="button"
+                        title="Excluir"
                         onClick={() => handleDeleteExercise(e.id)}
                         className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
                       >
@@ -1867,6 +1906,198 @@ export default function ExerciciosGestao() {
                 className="px-4 py-2 btn-primary-dynamic text-white rounded-lg"
               >
                 Salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============= VER QUESTÕES + GABARITO (visão professor) ============= */}
+      {showGabaritoModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900">
+                  Questões e gabarito
+                </h3>
+                {gabaritoExercise && (
+                  <p className="text-sm text-gray-600 mt-0.5">{gabaritoExercise.title}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={closeGabaritoModal}
+                className="p-2 hover:bg-gray-100 rounded-lg"
+              >
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 p-6">
+              {gabaritoLoading && (
+                <div className="flex justify-center py-16">
+                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-500" />
+                </div>
+              )}
+
+              {!gabaritoLoading && gabaritoExercise && (
+                <div className="space-y-6">
+                  <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+                    <p className="font-semibold mb-2">O que o aluno vê na tela</p>
+                    <ul className="list-disc list-inside space-y-1 text-blue-800">
+                      {gabaritoExercise.instructions ? (
+                        <li>
+                          <span className="font-medium">Instruções:</span>{' '}
+                          {gabaritoExercise.instructions}
+                        </li>
+                      ) : (
+                        <li>Sem texto extra de instruções (só título e questões).</li>
+                      )}
+                      <li>
+                        {gabaritoExercise.shuffle_questions
+                          ? 'As questões podem aparecer em ordem aleatória a cada tentativa.'
+                          : 'Ordem das questões fixa (como na lista abaixo).'}
+                      </li>
+                      <li>
+                        {gabaritoExercise.shuffle_options
+                          ? 'Alternativas de múltipla escolha embaralhadas para o aluno.'
+                          : 'Ordem das alternativas como cadastrada no banco.'}
+                      </li>
+                      <li>
+                        {gabaritoExercise.questions_per_attempt && gabaritoExercise.questions_per_attempt > 0
+                          ? `Cada tentativa sorteia ${gabaritoExercise.questions_per_attempt} questão(ões) entre as ${gabaritoExercise.questions?.length ?? 0} vinculadas.`
+                          : `Todas as ${gabaritoExercise.questions?.length ?? 0} questão(ões) vinculadas entram em cada tentativa.`}
+                      </li>
+                      <li>
+                        Após enviar:{' '}
+                        {gabaritoExercise.show_correct_answers
+                          ? 'pode ver quais estavam corretas'
+                          : 'não vê o gabarito automático'}
+                        {gabaritoExercise.show_explanation ? ' e as explicações.' : '.'}
+                      </li>
+                    </ul>
+                  </div>
+
+                  {!gabaritoExercise.questions?.length ? (
+                    <p className="text-center text-gray-500 py-8">
+                      Nenhuma questão vinculada a este exercício.
+                    </p>
+                  ) : (
+                    [...gabaritoExercise.questions]
+                      .sort(
+                        (a, b) =>
+                          ((a as ExerciseQuestion & { order_index?: number }).order_index ?? 0) -
+                          ((b as ExerciseQuestion & { order_index?: number }).order_index ?? 0)
+                      )
+                      .map((q, idx) => (
+                        <div
+                          key={q.id}
+                          className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+                        >
+                          <div className="flex items-start gap-2 mb-2">
+                            <span className="flex-shrink-0 w-8 h-8 rounded-full bg-orange-100 text-orange-800 text-sm font-bold flex items-center justify-center">
+                              {idx + 1}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-gray-900 font-medium whitespace-pre-wrap">
+                                {q.question_text}
+                              </p>
+                              <div className="flex flex-wrap gap-2 mt-2">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-xs ${DIFFICULTY_COLORS[q.difficulty]}`}
+                                >
+                                  {DIFFICULTY_LABELS[q.difficulty]}
+                                </span>
+                                <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
+                                  {q.question_type === 'multiple_choice' && 'Múltipla escolha'}
+                                  {q.question_type === 'true_false' && 'Verdadeiro / Falso'}
+                                  {q.question_type === 'essay' && 'Dissertativa'}
+                                </span>
+                                <span className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800">
+                                  {q.points} pt
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {q.question_type === 'multiple_choice' && Array.isArray(q.options) && q.options.length > 0 && (
+                            <div className="ml-10 space-y-2">
+                              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                                Alternativas (gabarito)
+                              </p>
+                              {q.options.map((opt, i) => {
+                                const raw = opt as { text?: string; isCorrect?: boolean; is_correct?: boolean };
+                                const isCor = Boolean(raw.isCorrect ?? raw.is_correct);
+                                const text = raw.text ?? '';
+                                return (
+                                <div
+                                  key={i}
+                                  className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${
+                                    isCor
+                                      ? 'bg-green-50 border border-green-300 text-green-900'
+                                      : 'bg-gray-50 border border-gray-100 text-gray-700'
+                                  }`}
+                                >
+                                  {isCor ? (
+                                    <CheckIcon className="w-5 h-5 text-green-600 shrink-0 mt-0.5" />
+                                  ) : (
+                                    <span className="w-5 h-5 shrink-0" />
+                                  )}
+                                  <span className="whitespace-pre-wrap">{text}</span>
+                                  {isCor && (
+                                    <span className="ml-auto text-xs font-semibold text-green-700 shrink-0">
+                                      Correta
+                                    </span>
+                                  )}
+                                </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {q.question_type === 'true_false' && (
+                            <div className="ml-10 mt-2 rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-900">
+                              <span className="font-semibold">Resposta correta: </span>
+                              {q.correct_answer === 'true'
+                                ? 'Verdadeiro'
+                                : q.correct_answer === 'false'
+                                  ? 'Falso'
+                                  : q.correct_answer || '(não definida)'}
+                            </div>
+                          )}
+
+                          {q.question_type === 'essay' && (
+                            <div className="ml-10 mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
+                              <span className="font-semibold">Resposta modelo / comentário: </span>
+                              <span className="whitespace-pre-wrap">
+                                {q.correct_answer?.trim()
+                                  ? q.correct_answer
+                                  : '— (correção manual ou sem modelo cadastrado)'}
+                              </span>
+                            </div>
+                          )}
+
+                          {q.explanation?.trim() && (
+                            <div className="ml-10 mt-3 text-sm text-gray-600 border-l-2 border-gray-300 pl-3">
+                              <span className="font-medium text-gray-700">Explicação: </span>
+                              {q.explanation}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3 border-t bg-gray-50 shrink-0 flex justify-end">
+              <button
+                type="button"
+                onClick={closeGabaritoModal}
+                className="px-4 py-2 bg-gray-800 text-white rounded-lg hover:bg-gray-900"
+              >
+                Fechar
               </button>
             </div>
           </div>

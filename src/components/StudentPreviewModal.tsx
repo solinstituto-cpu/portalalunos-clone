@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { getCourses, getTurmas, getStudentUsersByTurma, getAllStudentUsers } from '../lib/supabaseService';
-import type { CourseItem as ApiCourse, TurmaItem as ApiTurma } from '../lib/supabaseService';
+import { getCourses, getTurmas, getStudents } from '../lib/supabaseService';
+import type { CourseItem as ApiCourse, TurmaItem as ApiTurma, StudentItem } from '../lib/supabaseService';
 import { useStudentPreviewStore, type PreviewStudentData } from '../stores/studentPreviewStore';
 import { useTheme } from '../hooks/useTheme';
 import Modal from './Modal';
@@ -19,6 +19,8 @@ interface TurmaOption {
   courseId: string;
   description?: string;
   studentIds?: string[];
+  /** Quantidade alinhada a students.turma_id / turma_ids / turmas.student_ids */
+  enrolledCount?: number;
 }
 interface StudentOption {
   id: string;
@@ -53,14 +55,27 @@ function mapTurma(t: ApiTurma): TurmaOption {
   };
 }
 
-function mapUserToStudentOption(u: { id: string; name: string; email: string; course_id?: string | null; turma_id?: string | null; status?: string }): StudentOption {
+/** Mesma regra da tela Turmas: turma_id, turma_ids ou lista na turma */
+function studentBelongsToTurma(
+  s: StudentItem,
+  turmaId: string,
+  turmaStudentIds: string[] | undefined
+): boolean {
+  if (s.turma_id === turmaId) return true;
+  if (Array.isArray(s.turma_ids) && s.turma_ids.includes(turmaId)) return true;
+  if (turmaStudentIds?.includes(s.id)) return true;
+  return false;
+}
+
+function mapStudentRowToOption(s: StudentItem): StudentOption {
+  const u = s as StudentItem & { user_id?: string };
   return {
-    id: u.id,
-    name: u.name,
-    email: u.email,
-    courseId: u.course_id ?? undefined,
-    turmaId: u.turma_id ?? undefined,
-    status: u.status === 'active' ? 'ativo' : (u.status ?? 'ativo'),
+    id: u.user_id || s.id,
+    name: s.name,
+    email: s.email,
+    courseId: s.course_id ?? undefined,
+    turmaId: s.turma_id ?? undefined,
+    status: s.status === 'ativo' || (s.status as string) === 'active' ? 'ativo' : (s.status ?? 'ativo'),
   };
 }
 
@@ -100,57 +115,52 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
       .finally(() => setLoading(false));
   }, [isOpen]);
 
-  // Ao selecionar curso, carregar turmas do Supabase
+  // Ao selecionar curso: turmas + contagem de alunos (students.turma_id / turma_ids / turmas.student_ids)
   useEffect(() => {
     if (!selectedCourse) {
       setTurmas([]);
       return;
     }
     setLoading(true);
-    getTurmas()
-      .then((data) => {
+    Promise.all([getTurmas(), getStudents()])
+      .then(([data, studentsRows]) => {
         const filtradas = data.filter(
           (t) => t.course_id === selectedCourse.id && t.status !== 'inativa' && t.status !== 'concluida'
         );
-        setTurmas(filtradas.map(mapTurma));
+        setTurmas(
+          filtradas.map((t) => {
+            const opt = mapTurma(t);
+            const ids = new Set<string>();
+            for (const s of studentsRows) {
+              if (studentBelongsToTurma(s, t.id, t.student_ids)) ids.add(s.id);
+            }
+            return { ...opt, enrolledCount: ids.size };
+          })
+        );
       })
       .catch((err) => {
-        console.error('Erro ao carregar turmas:', err);
+        console.error('Erro ao carregar turmas/alunos:', err);
         setTurmas([]);
       })
       .finally(() => setLoading(false));
   }, [selectedCourse]);
 
-  // Ao selecionar turma: alunos com users.turma_id = turma OU id em turma.student_ids (coluna na tabela turmas)
+  // Ao selecionar turma: mesma regra da contagem (evita “0 matriculados” com lista cheia)
   useEffect(() => {
     if (!selectedTurma) {
       setStudents([]);
       return;
     }
     setLoading(true);
-    const turmaStudentIds = selectedTurma.studentIds ?? [];
-    getStudentUsersByTurma(selectedTurma.id)
-      .then((usersByTurma) => {
-        const fromTurma = usersByTurma.map(mapUserToStudentOption);
-        const idsSeen = new Set(fromTurma.map((s) => s.id));
-        const missingIds = turmaStudentIds.filter((id) => !idsSeen.has(id));
-        if (missingIds.length === 0) {
-          setStudents(fromTurma);
-          return;
-        }
-        return getAllStudentUsers().then((all) => {
-          const extra = all.filter((u) => missingIds.includes(u.id));
-          setStudents([...fromTurma, ...extra.map(mapUserToStudentOption)]);
-        });
+    getStudents()
+      .then((rows) => {
+        const inTurma = rows.filter((s) =>
+          studentBelongsToTurma(s, selectedTurma.id, selectedTurma.studentIds)
+        );
+        setStudents(inTurma.map(mapStudentRowToOption));
       })
       .catch((err) => {
         console.error('Erro ao carregar alunos:', err);
-        if (turmaStudentIds.length > 0) {
-          return getAllStudentUsers().then((all) => {
-            const byId = all.filter((u) => turmaStudentIds.includes(u.id));
-            setStudents(byId.map(mapUserToStudentOption));
-          }).catch(() => setStudents([]));
-        }
         setStudents([]);
       })
       .finally(() => setLoading(false));
@@ -358,7 +368,7 @@ export default function StudentPreviewModal({ isOpen, onClose }: StudentPreviewM
                     <div className={`text-sm mt-1 ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>{turma.description}</div>
                   )}
                   <div className={`text-xs mt-1 ${isDark ? 'text-orange-400' : 'text-orange-600'}`}>
-                    {turma.studentIds?.length ?? 0} aluno(s) matriculado(s)
+                    {turma.enrolledCount ?? turma.studentIds?.length ?? 0} aluno(s) matriculado(s)
                   </div>
                 </button>
               ))
