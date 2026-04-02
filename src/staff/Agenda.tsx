@@ -142,6 +142,12 @@ type LocalEvent = {
   recurrence_series_id?: string;
 };
 
+type GeneratedEventsResult = {
+  events: LocalEvent[];
+  targetCount: number;
+  skippedBlockedDates: string[];
+};
+
 export default function Agenda() {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
@@ -331,8 +337,9 @@ export default function Agenda() {
   }
 
   // Função para gerar eventos recorrentes (usa eventos atuais da agenda para conflitos)
-  function generateRecurrentEvents(baseEvent: Omit<LocalEvent, 'id' | 'start' | 'end'>, agendaEvents: EventItem[]): LocalEvent[] {
-    const events: LocalEvent[] = [];
+  function generateRecurrentEvents(baseEvent: Omit<LocalEvent, 'id' | 'start' | 'end'>, agendaEvents: EventItem[]): GeneratedEventsResult {
+    const createdEvents: LocalEvent[] = [];
+    const skippedBlockedDates: string[] = [];
     const startDate = parseLocalDate(form.startDate);
     const startTime = form.startTime.split(':').map(Number);
     const endTime = form.endTime.split(':').map(Number);
@@ -349,130 +356,69 @@ export default function Agenda() {
       const dateCheck = isDateBlocked(start);
       if (dateCheck.blocked) {
         alert(`Não é possível agendar nesta data. ${dateCheck.reason}`);
-        return [];
+        return { events: [], targetCount: 1, skippedBlockedDates: [] };
       }
 
-      events.push({
+      createdEvents.push({
         ...baseEvent,
         id: uid('ev'),
         start: start.getTime(),
         end: end.getTime()
       });
-      return events;
+      return { events: createdEvents, targetCount: 1, skippedBlockedDates };
     }
 
     // Lógica para eventos recorrentes: vincular todos à mesma série
     const seriesId = randomUUID();
-    const selectedDays = form.weekDays.sort();
+    const selectedDays = [...form.weekDays].sort((a, b) => a - b);
+    const isWeekendMode = form.recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0);
+    const candidateDays = isWeekendMode ? [6, 0] : selectedDays;
+    const targetCount = isWeekendMode ? form.repetitions * 2 : form.repetitions * Math.max(1, candidateDays.length);
     let currentWeek = new Date(startDate);
     currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay()); // Início da semana (domingo)
+    const maxWeeksToSearch = Math.max(104, form.repetitions * 20);
 
-    if (form.recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
-      // Final de semana (sábado e domingo juntos)
-      for (let i = 0; i < form.repetitions; i++) {
-        // Sábado
-        const saturdayStart = new Date(currentWeek);
-        saturdayStart.setDate(saturdayStart.getDate() + 6); // Sábado
-        saturdayStart.setHours(startTime[0], startTime[1], 0, 0);
-        
-        const saturdayEnd = new Date(saturdayStart);
-        saturdayEnd.setHours(endTime[0], endTime[1], 0, 0);
+    for (let week = 0; week < maxWeeksToSearch && createdEvents.length < targetCount; week++) {
+      for (const dayOfWeek of candidateDays) {
+        if (createdEvents.length >= targetCount) break;
 
-        // Domingo
-        const sundayStart = new Date(currentWeek);
-        sundayStart.setDate(sundayStart.getDate() + 7); // Domingo
-        sundayStart.setHours(startTime[0], startTime[1], 0, 0);
-        
-        const sundayEnd = new Date(sundayStart);
-        sundayEnd.setHours(endTime[0], endTime[1], 0, 0);
+        const eventDate = new Date(currentWeek);
+        eventDate.setDate(eventDate.getDate() + (isWeekendMode && dayOfWeek === 0 ? 7 : dayOfWeek));
+        if (eventDate < new Date(startDate.toDateString())) continue;
 
-        // Verificar conflitos e feriados antes de adicionar
-        const satDateCheck = isDateBlocked(saturdayStart);
-        const sunDateCheck = isDateBlocked(sundayStart);
-        
-        const satConflicts = getConflictsAgainstAgenda(agendaEvents, {
+        const eventStart = new Date(eventDate);
+        eventStart.setHours(startTime[0], startTime[1], 0, 0);
+
+        const eventEnd = new Date(eventDate);
+        eventEnd.setHours(endTime[0], endTime[1], 0, 0);
+
+        const dateCheck = isDateBlocked(eventStart);
+        if (dateCheck.blocked) {
+          const label = `${eventStart.toLocaleDateString('pt-BR')} (${dateCheck.reason})`;
+          if (!skippedBlockedDates.includes(label)) skippedBlockedDates.push(label);
+          continue;
+        }
+
+        const conflictsFound = getConflictsAgainstAgenda(agendaEvents, {
           teacherId: form.teacherId,
           roomId: form.roomId,
-          start: saturdayStart.getTime(),
-          end: saturdayEnd.getTime()
+          start: eventStart.getTime(),
+          end: eventEnd.getTime()
         });
+        if (conflictsFound.hasConflicts) continue;
 
-        const sunConflicts = getConflictsAgainstAgenda(agendaEvents, {
-          teacherId: form.teacherId,
-          roomId: form.roomId,
-          start: sundayStart.getTime(),
-          end: sundayEnd.getTime()
+        createdEvents.push({
+          ...baseEvent,
+          id: uid('ev'),
+          start: eventStart.getTime(),
+          end: eventEnd.getTime(),
+          recurrence_series_id: seriesId
         });
-
-        if (!satConflicts.hasConflicts && !satDateCheck.blocked) {
-          events.push({
-            ...baseEvent,
-            id: uid('ev'),
-            start: saturdayStart.getTime(),
-            end: saturdayEnd.getTime(),
-            recurrence_series_id: seriesId
-          });
-        }
-
-        if (!sunConflicts.hasConflicts && !sunDateCheck.blocked) {
-          events.push({
-            ...baseEvent,
-            id: uid('ev'),
-            start: sundayStart.getTime(),
-            end: sundayEnd.getTime(),
-            recurrence_series_id: seriesId
-          });
-        }
-
-        // Próximo final de semana (adicionar 7 dias)
-        currentWeek.setDate(currentWeek.getDate() + 7);
       }
-    } else {
-      // Lógica regular para dias da semana
-      for (let repetition = 0; repetition < form.repetitions; repetition++) {
-        for (const dayOfWeek of selectedDays) {
-          const eventDate = new Date(currentWeek);
-          eventDate.setDate(eventDate.getDate() + dayOfWeek);
-          
-          const eventStart = new Date(eventDate);
-          eventStart.setHours(startTime[0], startTime[1], 0, 0);
-          
-          const eventEnd = new Date(eventDate);
-          eventEnd.setHours(endTime[0], endTime[1], 0, 0);
-
-          // Verificar conflitos (agenda Supabase) e feriados antes de adicionar
-          const dateCheck = isDateBlocked(eventStart);
-          const conflicts = getConflictsAgainstAgenda(agendaEvents, {
-            teacherId: form.teacherId,
-            roomId: form.roomId,
-            start: eventStart.getTime(),
-            end: eventEnd.getTime()
-          });
-
-          if (!conflicts.hasConflicts && !dateCheck.blocked) {
-            events.push({
-              ...baseEvent,
-              id: uid('ev'),
-              start: eventStart.getTime(),
-              end: eventEnd.getTime(),
-              recurrence_series_id: seriesId
-            });
-          } else {
-            if (conflicts.hasConflicts) {
-              console.warn(`Conflito detectado para ${eventDate.toLocaleDateString()} - evento não criado`);
-            }
-            if (dateCheck.blocked) {
-              console.warn(`Data bloqueada para ${eventDate.toLocaleDateString()}: ${dateCheck.reason} - evento não criado`);
-            }
-          }
-        }
-        
-        // Próxima semana
-        currentWeek.setDate(currentWeek.getDate() + 7);
-      }
+      currentWeek.setDate(currentWeek.getDate() + 7);
     }
 
-    return events;
+    return { events: createdEvents, targetCount, skippedBlockedDates };
   }
 
   async function submit() {
@@ -542,7 +488,8 @@ export default function Agenda() {
       status: 'agendado' as const
     };
 
-    const eventsToCreate = generateRecurrentEvents(baseEvent, events);
+    const generation = generateRecurrentEvents(baseEvent, events);
+    const eventsToCreate = generation.events;
     
     if (eventsToCreate.length === 0) {
       return alert('Nenhum evento pôde ser criado devido a conflitos de agenda ou datas bloqueadas (feriados/férias).');
@@ -576,19 +523,19 @@ export default function Agenda() {
     setOpen(false);
     resetForm();
     
-    const expectedCount = form.hasRecurrence
-      ? (form.recurrenceType === 'weekend' && form.weekDays.length === 2 ? form.repetitions * 2 : form.repetitions * form.weekDays.length)
-      : 1;
+    const expectedCount = generation.targetCount;
+    const skippedPreview = generation.skippedBlockedDates.slice(0, 5).join('\n- ');
+    const hasBlockedSkips = generation.skippedBlockedDates.length > 0;
     if (eventsToCreate.length < expectedCount && form.hasRecurrence) {
       const firstDate = new Date(Math.min(...eventsToCreate.map(e => e.start)));
       const lastDate = new Date(Math.max(...eventsToCreate.map(e => e.end)));
       const firstStr = firstDate.toLocaleDateString('pt-BR');
       const lastStr = lastDate.toLocaleDateString('pt-BR');
-      alert(`${eventsToCreate.length} de ${expectedCount} aula(s) criada(s). Algumas não foram criadas (conflitos ou feriados/férias).\nInício: ${firstStr}\nTérmino: ${lastStr}`);
+      alert(`${eventsToCreate.length} de ${expectedCount} aula(s) criada(s). Algumas não foram criadas (conflitos de professor/sala).\nInício: ${firstStr}\nTérmino: ${lastStr}${hasBlockedSkips ? `\n\nDatas bloqueadas puladas (feriado/férias):\n- ${skippedPreview}${generation.skippedBlockedDates.length > 5 ? '\n- ...' : ''}` : ''}`);
     } else if (form.hasRecurrence && eventsToCreate.length > 0) {
       const firstDate = new Date(Math.min(...eventsToCreate.map(e => e.start)));
       const lastDate = new Date(Math.max(...eventsToCreate.map(e => e.end)));
-      alert(`${eventsToCreate.length} aula(s) criada(s) na agenda.\nInício: ${firstDate.toLocaleDateString('pt-BR')} (1ª aula)\nTérmino: ${lastDate.toLocaleDateString('pt-BR')} (última recorrência)\nRespeitando feriados e férias.`);
+      alert(`${eventsToCreate.length} aula(s) criada(s) na agenda.\nInício: ${firstDate.toLocaleDateString('pt-BR')} (1ª aula)\nTérmino: ${lastDate.toLocaleDateString('pt-BR')} (última recorrência)\nRespeitando feriados e férias.${hasBlockedSkips ? `\n\nDatas bloqueadas puladas:\n- ${skippedPreview}${generation.skippedBlockedDates.length > 5 ? '\n- ...' : ''}` : ''}`);
     } else {
       alert('Evento criado com sucesso!');
     }

@@ -21,9 +21,15 @@ function normalizeVotes(raw: unknown): PlanningLesson['votes'] {
 }
 import { supabase } from '../../../lib/supabase';
 import { uid } from '../../../lib/storage';
-import { getTeachers, getCourses, getTurmas, getDisciplinas, getRooms, getEvents, upsertEvent, deleteEvent, getHolidays } from '../../../lib/supabaseService';
+import { getTeachers, getCourses, getTurmas, getDisciplinas, getRooms, getEvents, upsertEvent, deleteEvent, getHolidays, findHolidayBlockingDate } from '../../../lib/supabaseService';
 
 export type ProfessorConflictItem = { type: 'agenda'; id: string; title: string; start: number; end: number } | { type: 'planejamento'; id: string; title: string; date: number; startTime: string; endTime: string };
+type AgendaGenerationSummary = {
+  firstId: string | null;
+  createdCount: number;
+  targetCount: number;
+  skippedBlockedDates: string[];
+};
 
 // Verifica conflitos do professor na Agenda (Supabase) e em outras aulas do Planejamento já com professor selecionado
 async function checkProfessorConflicts(
@@ -119,14 +125,11 @@ function getRecurrenceOccurrences(lesson: PlanningLesson): { start: Date; end: D
   const recurrenceType = lesson.recurrenceType || 'weekly';
 
   if (recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
-    const endLimit = lesson.endDate ? new Date(lesson.endDate) : null;
-    if (endLimit) endLimit.setHours(23, 59, 59, 999);
     for (let i = 0; i < total; i++) {
       for (const dayOfWeek of [6, 0]) {
         const eventDate = new Date(currentWeek);
         eventDate.setDate(currentWeek.getDate() + (dayOfWeek === 6 ? 6 : 7));
         if (eventDate < new Date(startDate.toDateString())) continue;
-        if (endLimit && eventDate.getTime() > endLimit.getTime()) continue;
         const start = new Date(eventDate);
         start.setHours(startHour, startMin, 0, 0);
         const end = new Date(eventDate);
@@ -139,16 +142,12 @@ function getRecurrenceOccurrences(lesson: PlanningLesson): { start: Date; end: D
     return occurrences;
   }
 
-  const endLimit = lesson.endDate ? new Date(lesson.endDate) : null;
-  if (endLimit) endLimit.setHours(23, 59, 59, 999);
-
   let count = 0;
-  for (let rep = 0; rep < total + 20; rep++) {
+  for (let rep = 0; rep < total + 160; rep++) {
     for (const dayOfWeek of selectedDays) {
       const eventDate = new Date(currentWeek);
       eventDate.setDate(currentWeek.getDate() + dayOfWeek);
       if (eventDate < new Date(startDate.toDateString())) continue;
-      if (endLimit && eventDate.getTime() > endLimit.getTime()) continue;
       const start = new Date(eventDate);
       start.setHours(startHour, startMin, 0, 0);
       const end = new Date(eventDate);
@@ -163,7 +162,7 @@ function getRecurrenceOccurrences(lesson: PlanningLesson): { start: Date; end: D
 }
 
 // Cria um ou vários eventos na agenda (recorrência = várias ocorrências)
-async function createAgendaEvents(lesson: PlanningLesson): Promise<string | null> {
+async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerationSummary | null> {
   try {
     if (!lesson.professorSelecionadoId || !lesson.startTime || !lesson.endTime) {
       return null;
@@ -178,8 +177,12 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<string | null
     }
 
     const occurrences = getRecurrenceOccurrences(lesson);
+    const holidays = await getHolidays();
     const agendaEvents = await getEvents();
     for (const { start, end } of occurrences) {
+      const dateStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+      const blocked = findHolidayBlockingDate(dateStr, holidays);
+      if (blocked) continue;
       const startMs = start.getTime();
       const endMs = end.getTime();
       const hasConflict = agendaEvents.some((ev) => {
@@ -193,8 +196,18 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<string | null
       }
     }
 
+    const skippedBlockedDates: string[] = [];
     let firstId: string | null = null;
+    let createdCount = 0;
     for (const { start, end } of occurrences) {
+      const dateStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+      const blocked = findHolidayBlockingDate(dateStr, holidays);
+      if (blocked) {
+        const reason = `${blocked.type === 'feriado' ? 'Feriado' : 'Período de Férias'}: ${blocked.name}`;
+        const label = `${start.toLocaleDateString('pt-BR')} (${reason})`;
+        if (!skippedBlockedDates.includes(label)) skippedBlockedDates.push(label);
+        continue;
+      }
       const event = {
         title: lesson.title,
         start_time: start.toISOString(),
@@ -210,9 +223,12 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<string | null
       };
       const result = await upsertEvent(event);
       if (result?.id && !firstId) firstId = result.id;
+      if (result?.id) createdCount++;
     }
 
-    return firstId;
+    if (!firstId) return null;
+    const targetCount = occurrences.length;
+    return { firstId, createdCount, targetCount, skippedBlockedDates };
   } catch (error) {
     console.error('Erro ao criar eventos na agenda:', error);
     return null;
@@ -357,14 +373,6 @@ export const planningService = {
       vagasDisponiveis: lesson.vagasDisponiveis
     };
     
-    // Respeitar férias e feriados (Supabase - tabela holidays)
-    const holidays = await getHolidays();
-    const lessonDateStr = new Date(newLesson.date).toISOString().slice(0, 10);
-    const blocked = holidays.find(h => lessonDateStr >= h.start_date && lessonDateStr <= h.end_date);
-    if (blocked) {
-      throw new Error(`Não é possível agendar nesta data. ${blocked.type === 'feriado' ? 'Feriado' : 'Período de Férias'}: ${blocked.name}`);
-    }
-
     // UUID inválido quebra o insert: turma_id/course_id devem ser null se vazios ou 'todas'
     const safeUuid = (v: string | undefined) => {
       if (!v || v === 'todas') return null;
@@ -554,19 +562,21 @@ export const planningService = {
   },
 
   // Enviar aula para a Agenda (cria uma ou várias ocorrências se for recorrente; só quando professor já selecionado)
-  sendToAgenda: async (lessonId: string): Promise<PlanningLesson | null> => {
+  sendToAgenda: async (lessonId: string): Promise<{ lesson: PlanningLesson; summary?: AgendaGenerationSummary } | null> => {
     try {
       const lesson = await planningService.getLesson(lessonId);
       if (!lesson?.professorSelecionadoId || !lesson.startTime || !lesson.endTime) return null;
-      if (lesson.agendaEventId) return lesson; // já enviado
-      const eventId = await createAgendaEvents(lesson);
-      if (!eventId) return null;
+      if (lesson.agendaEventId) return { lesson }; // já enviado
+      const agendaResult = await createAgendaEvents(lesson);
+      if (!agendaResult) return null;
       const { error } = await supabase
         .from('planning_lessons')
-        .update({ agenda_event_id: eventId })
+        .update({ agenda_event_id: agendaResult.firstId })
         .eq('id', lessonId);
       if (error) throw error;
-      return await planningService.getLesson(lessonId);
+      const updatedLesson = await planningService.getLesson(lessonId);
+      if (!updatedLesson) return null;
+      return { lesson: updatedLesson, summary: agendaResult };
     } catch (error) {
       console.error('Erro ao enviar para agenda:', error);
       return null;

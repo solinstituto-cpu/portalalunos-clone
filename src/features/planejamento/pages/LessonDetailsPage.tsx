@@ -207,10 +207,19 @@ const LessonDetailsPage: React.FC = () => {
     const confirmed = confirm('Criar evento desta aula na Agenda? O link do professor (aula online/híbrida) será vinculado automaticamente.');
     if (!confirmed) return;
     try {
-      const updated = await planningService.sendToAgenda(id);
-      if (updated) {
+      const result = await planningService.sendToAgenda(id);
+      if (result) {
         await loadData();
-        alert('Aula enviada para a Agenda com sucesso!');
+        const summary = result.summary;
+        if (summary) {
+          const blockedPreview = summary.skippedBlockedDates.slice(0, 5).join('\n- ');
+          const blockedInfo = summary.skippedBlockedDates.length > 0
+            ? `\n\nDatas bloqueadas puladas (feriados/férias):\n- ${blockedPreview}${summary.skippedBlockedDates.length > 5 ? '\n- ...' : ''}`
+            : '';
+          alert(`Aula enviada para a Agenda com sucesso!\n\n${summary.createdCount} de ${summary.targetCount} ocorrência(s) foram agendadas.${blockedInfo}`);
+        } else {
+          alert('Aula enviada para a Agenda com sucesso!');
+        }
       } else {
         alert('Não foi possível enviar. Verifique se há professor selecionado e horário definido.');
       }
