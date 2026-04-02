@@ -20,7 +20,7 @@ import type { EventTypeConfig } from '../../documentos/types';
 import type { PlanningLesson, PlanningFilters, PlanningStats } from '../types';
 import WeekCalendar, { type CalendarEvent } from '../../../components/WeekCalendar';
 import DatePickerPtBr from '../../../components/DatePickerPtBr';
-import { computeRecurrenceEndDateMs } from '../utils/computeRecurrenceEndDate';
+import { computeRecurrenceEndDateMs, msToLocalYmd, parseLocalDate } from '../utils/computeRecurrenceEndDate';
 
 /** Calcula duração em minutos a partir de Hora Início e Hora Fim (HH:MM). */
 function durationFromTimes(startTime: string, endTime: string): number {
@@ -65,7 +65,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
     roomId: '',
     roomName: '',
     modality: 'presencial',
-    date: new Date().toISOString().split('T')[0],
+    date: msToLocalYmd(Date.now()),
     startTime: '08:00',
     endTime: '09:00',
     duration: 90,
@@ -177,7 +177,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
       roomId: '',
       roomName: '',
       modality: 'presencial',
-      date: new Date().toISOString().split('T')[0],
+      date: msToLocalYmd(Date.now()),
       startTime: '08:00',
       endTime: '09:00',
       duration: 90,
@@ -269,7 +269,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
       roomName: formData.roomName,
       modality: formData.modality,
       location: formData.roomName || 'A definir',
-      date: new Date(formData.date).getTime(),
+      date: parseLocalDate(formData.date).getTime(),
       endDate: planningEndDateMs,
       duration: durationFromTimes(formData.startTime, formData.endTime),
       startTime: formData.startTime,
@@ -571,7 +571,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Número de Repetições *
+                      Número de aulas (total) *
                     </label>
                     <input
                       type="number"
@@ -625,9 +625,9 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
 
                 <div className="bg-white p-3 rounded-lg border">
                   <p className="text-sm text-gray-700">
-                    <strong>Resumo:</strong> {formData.repetitions} aulas
+                    <strong>Resumo:</strong> {formData.repetitions} aula{formData.repetitions !== 1 ? 's' : ''} no total
                     {formData.weekDays.length > 0 
-                      ? `, ${formData.weekDays.length} dia${formData.weekDays.length > 1 ? 's' : ''} por semana`
+                      ? `, nos dias marcados (até ${formData.weekDays.length} por semana)`
                       : ' — selecione os dias da semana'
                     }
                   </p>

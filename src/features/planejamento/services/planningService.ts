@@ -22,6 +22,7 @@ function normalizeVotes(raw: unknown): PlanningLesson['votes'] {
 import { supabase } from '../../../lib/supabase';
 import { uid } from '../../../lib/storage';
 import { getTeachers, getCourses, getTurmas, getDisciplinas, getRooms, getEvents, upsertEvent, deleteEvent, getHolidays, findHolidayBlockingDate } from '../../../lib/supabaseService';
+import { msToLocalYmd, planningDateFromDb } from '../utils/computeRecurrenceEndDate';
 
 export type ProfessorConflictItem = { type: 'agenda'; id: string; title: string; start: number; end: number } | { type: 'planejamento'; id: string; title: string; date: number; startTime: string; endTime: string };
 type AgendaGenerationSummary = {
@@ -69,7 +70,7 @@ async function checkProfessorConflicts(
       .eq('professor_selecionado_id', professorId);
     const otherLessons = (lessonsData || []).filter((l: any) => l.id !== excludeLessonId);
     for (const l of otherLessons) {
-      const lessonDate = l.date ? new Date(l.date).getTime() : 0;
+      const lessonDate = l.date ? planningDateFromDb(l.date) : 0;
       const d = new Date(lessonDate);
       const [sh, sm] = (l.start_time || '08:00').split(':').map(Number);
       const [eh, em] = (l.end_time || '09:00').split(':').map(Number);
@@ -125,7 +126,8 @@ function getRecurrenceOccurrences(lesson: PlanningLesson): { start: Date; end: D
   const recurrenceType = lesson.recurrenceType || 'weekly';
 
   if (recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
-    for (let i = 0; i < total; i++) {
+    let count = 0;
+    for (let rep = 0; rep < total + 160; rep++) {
       for (const dayOfWeek of [6, 0]) {
         const eventDate = new Date(currentWeek);
         eventDate.setDate(currentWeek.getDate() + (dayOfWeek === 6 ? 6 : 7));
@@ -135,7 +137,8 @@ function getRecurrenceOccurrences(lesson: PlanningLesson): { start: Date; end: D
         const end = new Date(eventDate);
         end.setHours(endHour, endMin, 0, 0);
         occurrences.push({ start, end });
-        if (occurrences.length >= total * 2) return occurrences;
+        count++;
+        if (count >= total) return occurrences;
       }
       currentWeek.setDate(currentWeek.getDate() + 7);
     }
@@ -279,8 +282,8 @@ export const planningService = {
           turmaName: item.turma_name || turmas.find((t: any) => t.id === turmaId)?.name || '',
           courseId,
           courseName: item.course_name || courses.find((c: any) => c.id === courseId)?.name || '',
-          date: item.date ? new Date(item.date).getTime() : Date.now(),
-          endDate: item.end_date ? new Date(item.end_date).getTime() : Date.now(),
+          date: item.date ? planningDateFromDb(item.date) : Date.now(),
+          endDate: item.end_date ? planningDateFromDb(item.end_date) : Date.now(),
           duration: item.duration || 90,
           startTime: item.start_time,
           endTime: item.end_time,
@@ -384,8 +387,8 @@ export const planningService = {
       disciplina_id: safeUuid(newLesson.disciplinaId) ?? null,
       turma_id: safeUuid(newLesson.turmaId) ?? null,
       course_id: safeUuid(newLesson.courseId) ?? null,
-      date: new Date(newLesson.date).toISOString().slice(0, 10),
-      end_date: new Date(newLesson.endDate).toISOString().slice(0, 10),
+      date: msToLocalYmd(newLesson.date),
+      end_date: msToLocalYmd(newLesson.endDate),
       duration: newLesson.duration ?? 90,
       start_time: newLesson.startTime ?? null,
       end_time: newLesson.endTime ?? null,
@@ -446,8 +449,8 @@ export const planningService = {
         turmaName: data.turma_name || turmas.find((t: any) => t.id === turmaId)?.name || '',
         courseId,
         courseName: data.course_name || courses.find((c: any) => c.id === courseId)?.name || '',
-        date: data.date ? new Date(data.date).getTime() : Date.now(),
-        endDate: data.end_date ? new Date(data.end_date).getTime() : Date.now(),
+        date: data.date ? planningDateFromDb(data.date) : Date.now(),
+        endDate: data.end_date ? planningDateFromDb(data.end_date) : Date.now(),
         duration: data.duration || 90,
         startTime: data.start_time,
         endTime: data.end_time,
@@ -490,8 +493,8 @@ export const planningService = {
       const payload: Record<string, unknown> = {};
       if (data.title != null) payload.title = data.title;
       if (data.description != null) payload.description = data.description;
-      if (data.date != null) payload.date = new Date(data.date).toISOString().slice(0, 10);
-      if (data.endDate != null) payload.end_date = new Date(data.endDate).toISOString().slice(0, 10);
+      if (data.date != null) payload.date = msToLocalYmd(data.date);
+      if (data.endDate != null) payload.end_date = msToLocalYmd(data.endDate);
       if (data.startTime != null) payload.start_time = data.startTime;
       if (data.endTime != null) payload.end_time = data.endTime;
       if (data.roomId != null) payload.room_id = safeUuid(data.roomId);

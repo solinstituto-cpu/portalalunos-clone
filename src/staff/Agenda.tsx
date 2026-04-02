@@ -95,7 +95,7 @@ type FormState = {
   description?: string;
   // Novos campos para recorrência
   hasRecurrence: boolean;
-  repetitions: number; // Número de aulas/repetições
+  repetitions: number; // Total de aulas da série (não multiplica pelos dias da semana)
   weekDays: number[]; // Dias da semana selecionados (0=Dom, 1=Seg, ..., 6=Sab)
   recurrenceType: 'weekly' | 'weekend'; // Tipo de recorrência
 };
@@ -261,13 +261,16 @@ export default function Agenda() {
     currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay());
     let lastDate: Date | null = null;
     if (form.recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
-      for (let i = 0; i < form.repetitions; i++) {
-        const sat = new Date(currentWeek);
-        sat.setDate(sat.getDate() + 6);
-        const sun = new Date(currentWeek);
-        sun.setDate(sun.getDate() + 7);
-        if (sat >= new Date(startDate.toDateString())) lastDate = sat;
-        if (sun >= new Date(startDate.toDateString())) lastDate = sun;
+      let count = 0;
+      for (let rep = 0; rep < form.repetitions + 200; rep++) {
+        for (const dayOfWeek of [6, 0]) {
+          const eventDate = new Date(currentWeek);
+          eventDate.setDate(eventDate.getDate() + (dayOfWeek === 6 ? 6 : 7));
+          if (eventDate < new Date(startDate.toDateString())) continue;
+          count++;
+          lastDate = new Date(eventDate);
+          if (count >= form.repetitions) return lastDate;
+        }
         currentWeek.setDate(currentWeek.getDate() + 7);
       }
     } else {
@@ -373,10 +376,14 @@ export default function Agenda() {
     const selectedDays = [...form.weekDays].sort((a, b) => a - b);
     const isWeekendMode = form.recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0);
     const candidateDays = isWeekendMode ? [6, 0] : selectedDays;
-    const targetCount = isWeekendMode ? form.repetitions * 2 : form.repetitions * Math.max(1, candidateDays.length);
+    /** Número total de aulas a criar (não multiplica pelos dias da semana). */
+    const targetCount = form.repetitions;
     let currentWeek = new Date(startDate);
     currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay()); // Início da semana (domingo)
-    const maxWeeksToSearch = Math.max(104, form.repetitions * 20);
+    const maxWeeksToSearch = Math.max(
+      104,
+      Math.ceil(form.repetitions / Math.max(1, candidateDays.length)) * 24
+    );
 
     for (let week = 0; week < maxWeeksToSearch && createdEvents.length < targetCount; week++) {
       for (const dayOfWeek of candidateDays) {
@@ -428,7 +435,7 @@ export default function Agenda() {
     if (!form.disciplinaId) return alert('Selecione uma disciplina');
     if (!form.turmaId) return alert('Selecione uma turma');
     if (form.hasRecurrence && form.weekDays.length === 0) return alert('Selecione pelo menos um dia da semana');
-    if (form.hasRecurrence && form.repetitions < 1) return alert('Número de repetições deve ser maior que 0');
+    if (form.hasRecurrence && form.repetitions < 1) return alert('O número de aulas deve ser maior que 0');
     if (conflicts.hasConflicts) {
       return alert('Não é possível salvar: o professor ou a sala já está ocupado(a) neste horário. Corrija a data, o horário ou escolha outro professor/sala.');
     }
@@ -1565,7 +1572,7 @@ export default function Agenda() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Número de Aulas/Repetições *
+                        Número de aulas (total) *
                       </label>
                       <input
                         type="number"
@@ -1631,16 +1638,13 @@ export default function Agenda() {
                     
                     {form.recurrenceType === 'weekend' && (
                       <p className="text-xs text-gray-500 mt-2">
-                        💡 Final de semana: Marque Sábado E Domingo para aulas que acontecem nos dois dias (conta como 1 repetição)
+                        💡 Sábado e domingo: cada aula conta separadamente. O total acima é quantas aulas serão criadas (ex.: 8 = oito encontros).
                       </p>
                     )}
                     
                     {form.recurrenceType === 'weekly' && form.weekDays.length > 0 && (
                       <p className="text-xs text-gray-500 mt-2">
-                        💡 {form.weekDays.length > 1 
-                          ? `Aula ${form.weekDays.length}x por semana durante ${form.repetitions} semanas` 
-                          : `Aula 1x por semana durante ${form.repetitions} semanas`
-                        }
+                        💡 Total de <strong>{form.repetitions}</strong> aula(s), distribuídas nos dias marcados (até {form.weekDays.length} por semana).
                       </p>
                     )}
                   </div>
@@ -1654,7 +1658,7 @@ export default function Agenda() {
                         <span className="text-sm text-gray-800">
                           {lastRec.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })}
                         </span>
-                        <p className="text-xs text-gray-500 mt-0.5">Somente exibição; a data é calculada pelas repetições e dias da semana.</p>
+                        <p className="text-xs text-gray-500 mt-0.5">Somente exibição; calculada pelo total de aulas e pelos dias da semana (feriados na criação podem empurrar a última data).</p>
                       </div>
                     ) : null;
                   })()}

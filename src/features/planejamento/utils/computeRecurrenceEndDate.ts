@@ -1,5 +1,24 @@
 import { findHolidayBlockingDate, type HolidayItem } from '../../../lib/supabaseService';
 
+const YMD_PREFIX = /^(\d{4})-(\d{2})-(\d{2})/;
+
+/**
+ * Valor DATE do Postgres ou string yyyy-mm-dd → timestamp de meia-noite **local**.
+ * Evita `new Date('2026-03-15')` (UTC), que em BR vira 14/03 ao formatar.
+ */
+export function planningDateFromDb(value: unknown): number {
+  if (value == null || value === '') return Date.now();
+  const s = String(value);
+  const m = s.match(YMD_PREFIX);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    return new Date(y, mo - 1, d).getTime();
+  }
+  return new Date(s).getTime();
+}
+
 /** yyyy-mm-dd → Date local (evita deslocamento de fuso). */
 export function parseLocalDate(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
@@ -27,7 +46,8 @@ export type RecurrenceEndInput = {
 
 /**
  * Data (meia-noite local) da última aula da série, alinhada à Agenda:
- * mesma ordem de dias, pulando feriados/férias, mantendo o total de ocorrências.
+ * mesma ordem de dias, pulando feriados/férias.
+ * `repetitions` = número total de aulas (não multiplica pelos dias da semana).
  */
 export function computeRecurrenceEndDateMs(input: RecurrenceEndInput): number {
   const { startDateIso, hasRecurrence, repetitions, weekDays, recurrenceType, holidays } = input;
@@ -44,9 +64,7 @@ export function computeRecurrenceEndDateMs(input: RecurrenceEndInput): number {
   const isWeekend =
     recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0);
   const candidateDays = isWeekend ? [6, 0] : selectedDays;
-  const targetCount = isWeekend
-    ? repetitions * 2
-    : repetitions * Math.max(1, candidateDays.length);
+  const targetCount = repetitions;
 
   let currentWeek = new Date(startAnchor);
   currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay());
