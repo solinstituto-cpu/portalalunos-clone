@@ -7,11 +7,14 @@ import {
   getTurmas,
   getRooms,
   getTeachers,
+  getHolidays,
+  findHolidayBlockingDate,
   type CourseItem,
   type DisciplinaItem,
   type TurmaItem,
   type RoomItem,
-  type TeacherItem
+  type TeacherItem,
+  type HolidayItem
 } from '../../../lib/supabaseService';
 import { getSchoolSettings } from '../../documentos/services/documentService';
 import type { EventTypeConfig } from '../../documentos/types';
@@ -38,6 +41,16 @@ function addDays(d: Date, n: number): Date {
   const x = new Date(d);
   x.setDate(x.getDate() + n);
   return x;
+}
+
+/** yyyy-mm-dd → Date local (evita deslocamento de fuso). */
+function parseLocalDate(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, (m ?? 1) - 1, d ?? 1);
+}
+
+function toLocalYmd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 interface CreateLessonModalProps {
@@ -81,6 +94,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
   const [allTurmas, setAllTurmas] = useState<TurmaItem[]>([]);
   const [rooms, setRooms] = useState<RoomItem[]>([]);
   const [allTeachers, setAllTeachers] = useState<TeacherItem[]>([]);
+  const [holidays, setHolidays] = useState<HolidayItem[]>([]);
   const [eventTypes, setEventTypes] = useState<EventTypeConfig[]>([
     { value: 'presencial', label: 'Presencial', hasLink: false, hasRoom: true },
     { value: 'online', label: 'Online', hasLink: true, hasRoom: false },
@@ -90,13 +104,14 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
   useEffect(() => {
     const loadData = async () => {
       if (isOpen) {
-        const [coursesData, disciplinasData, turmasData, roomsData, teachersData, schoolSettings] = await Promise.all([
+        const [coursesData, disciplinasData, turmasData, roomsData, teachersData, schoolSettings, holidaysData] = await Promise.all([
           getCourses(),
           getDisciplinas(),
           getTurmas(),
           getRooms(),
           getTeachers(),
           getSchoolSettings(),
+          getHolidays(),
         ]);
         setCourses(coursesData.filter(c => c.status === 'active'));
         setAllDisciplinas(disciplinasData.filter(d => d.status === 'ativa'));
@@ -104,6 +119,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
         setRooms(roomsData.filter(r => r.status === 'ativo'));
         setAllTeachers(teachersData.filter(t => t.status === 'ativo'));
         if (schoolSettings?.event_types?.length) setEventTypes(schoolSettings.event_types);
+        setHolidays(holidaysData || []);
       }
     };
     loadData();
@@ -136,44 +152,64 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
     );
   }, [formData.disciplinaId, allTeachers]);
 
-  /** Retorna a data da última aula (última recorrência) para exibir "Data final" ao professor. */
-  const calculateEndDate = () => {
-    if (!formData.hasRecurrence || formData.repetitions <= 1 || formData.weekDays.length === 0) {
-      return new Date(formData.date).getTime();
+  /**
+   * Data da última aula da série, alinhada à Agenda: mesma ordem de dias, pulando feriados/férias
+   * e mantendo o total de ocorrências (repetições × dias por semana).
+   */
+  const planningEndDateMs = useMemo(() => {
+    const startDate = parseLocalDate(formData.date);
+    const startAnchor = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+
+    if (!formData.hasRecurrence || formData.repetitions < 2) {
+      return startAnchor.getTime();
     }
 
-    const startDate = new Date(formData.date);
-    const selectedDays = [...formData.weekDays].sort((a, b) => a - b);
-    let currentWeek = new Date(startDate);
-    currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay()); // domingo
+    const selectedDays =
+      formData.weekDays.length > 0
+        ? [...formData.weekDays].sort((a, b) => a - b)
+        : [startDate.getDay()];
 
-    if (formData.recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
-      const n = formData.repetitions;
-      const lastIndex = n - 1;
-      const isSat = lastIndex % 2 === 0;
-      const weekOffset = Math.floor(lastIndex / 2);
-      currentWeek.setDate(currentWeek.getDate() + weekOffset * 7);
-      currentWeek.setDate(currentWeek.getDate() + (isSat ? 6 : 7));
-      return currentWeek.getTime();
-    }
+    const isWeekend =
+      formData.recurrenceType === 'weekend' &&
+      selectedDays.includes(6) &&
+      selectedDays.includes(0);
+    const candidateDays = isWeekend ? [6, 0] : selectedDays;
+    const targetCount = isWeekend
+      ? formData.repetitions * 2
+      : formData.repetitions * Math.max(1, candidateDays.length);
 
+    let currentWeek = new Date(startAnchor);
+    currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay());
+
+    let last: Date | null = null;
     let count = 0;
-    const total = formData.repetitions;
-    let lastDate = new Date(startDate);
-    for (let rep = 0; rep < total + 10; rep++) {
-      for (const dayOfWeek of selectedDays) {
+    const maxWeeks = 200;
+
+    for (let week = 0; week < maxWeeks && count < targetCount; week++) {
+      for (const dayOfWeek of candidateDays) {
+        if (count >= targetCount) break;
         const eventDate = new Date(currentWeek);
-        eventDate.setDate(currentWeek.getDate() + dayOfWeek);
-        if (eventDate >= new Date(startDate.toDateString())) {
-          count++;
-          lastDate = new Date(eventDate);
-          if (count >= total) return lastDate.getTime();
-        }
+        eventDate.setDate(
+          currentWeek.getDate() + (isWeekend && dayOfWeek === 0 ? 7 : dayOfWeek)
+        );
+        if (eventDate < startAnchor) continue;
+        const ymd = toLocalYmd(eventDate);
+        if (holidays.length > 0 && findHolidayBlockingDate(ymd, holidays)) continue;
+        last = new Date(eventDate.getFullYear(), eventDate.getMonth(), eventDate.getDate());
+        count++;
       }
       currentWeek.setDate(currentWeek.getDate() + 7);
     }
-    return lastDate.getTime();
-  };
+
+    return (last ?? startAnchor).getTime();
+  }, [
+    formData.hasRecurrence,
+    formData.repetitions,
+    formData.weekDays,
+    formData.date,
+    formData.recurrenceType,
+    holidays,
+  ]);
 
   const resetForm = () => {
     setFormData({
@@ -283,7 +319,7 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
       modality: formData.modality,
       location: formData.roomName || 'A definir',
       date: new Date(formData.date).getTime(),
-      endDate: calculateEndDate(),
+      endDate: planningEndDateMs,
       duration: durationFromTimes(formData.startTime, formData.endTime),
       startTime: formData.startTime,
       endTime: formData.endTime,
@@ -644,9 +680,12 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
                       : ' — selecione os dias da semana'
                     }
                   </p>
-                  {formData.repetitions > 1 && formData.weekDays.length > 0 && (
+                  {formData.hasRecurrence && formData.repetitions > 1 && (
                     <p className="text-sm text-gray-600 mt-1">
-                      <strong>Data final estimada:</strong> {new Date(calculateEndDate()).toLocaleDateString('pt-BR')}
+                      <strong>Data final estimada:</strong> {new Date(planningEndDateMs).toLocaleDateString('pt-BR')}
+                      <span className="block text-xs text-gray-500 mt-1 font-normal">
+                        Considera feriados e férias cadastrados: essas datas são puladas e a última aula pode ficar depois do que seria sem bloqueios.
+                      </span>
                     </p>
                   )}
                 </div>
