@@ -8,7 +8,6 @@ import {
   getRooms,
   getTeachers,
   getHolidays,
-  findHolidayBlockingDate,
   type CourseItem,
   type DisciplinaItem,
   type TurmaItem,
@@ -21,6 +20,7 @@ import type { EventTypeConfig } from '../../documentos/types';
 import type { PlanningLesson, PlanningFilters, PlanningStats } from '../types';
 import WeekCalendar, { type CalendarEvent } from '../../../components/WeekCalendar';
 import DatePickerPtBr from '../../../components/DatePickerPtBr';
+import { computeRecurrenceEndDateMs } from '../utils/computeRecurrenceEndDate';
 
 /** Calcula duração em minutos a partir de Hora Início e Hora Fim (HH:MM). */
 function durationFromTimes(startTime: string, endTime: string): number {
@@ -41,16 +41,6 @@ function addDays(d: Date, n: number): Date {
   const x = new Date(d);
   x.setDate(x.getDate() + n);
   return x;
-}
-
-/** yyyy-mm-dd → Date local (evita deslocamento de fuso). */
-function parseLocalDate(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, (m ?? 1) - 1, d ?? 1);
-}
-
-function toLocalYmd(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 interface CreateLessonModalProps {
@@ -152,64 +142,25 @@ const CreateLessonModal: React.FC<CreateLessonModalProps> = ({ isOpen, onClose, 
     );
   }, [formData.disciplinaId, allTeachers]);
 
-  /**
-   * Data da última aula da série, alinhada à Agenda: mesma ordem de dias, pulando feriados/férias
-   * e mantendo o total de ocorrências (repetições × dias por semana).
-   */
-  const planningEndDateMs = useMemo(() => {
-    const startDate = parseLocalDate(formData.date);
-    const startAnchor = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
-
-    if (!formData.hasRecurrence || formData.repetitions < 2) {
-      return startAnchor.getTime();
-    }
-
-    const selectedDays =
-      formData.weekDays.length > 0
-        ? [...formData.weekDays].sort((a, b) => a - b)
-        : [startDate.getDay()];
-
-    const isWeekend =
-      formData.recurrenceType === 'weekend' &&
-      selectedDays.includes(6) &&
-      selectedDays.includes(0);
-    const candidateDays = isWeekend ? [6, 0] : selectedDays;
-    const targetCount = isWeekend
-      ? formData.repetitions * 2
-      : formData.repetitions * Math.max(1, candidateDays.length);
-
-    let currentWeek = new Date(startAnchor);
-    currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay());
-
-    let last: Date | null = null;
-    let count = 0;
-    const maxWeeks = 200;
-
-    for (let week = 0; week < maxWeeks && count < targetCount; week++) {
-      for (const dayOfWeek of candidateDays) {
-        if (count >= targetCount) break;
-        const eventDate = new Date(currentWeek);
-        eventDate.setDate(
-          currentWeek.getDate() + (isWeekend && dayOfWeek === 0 ? 7 : dayOfWeek)
-        );
-        if (eventDate < startAnchor) continue;
-        const ymd = toLocalYmd(eventDate);
-        if (holidays.length > 0 && findHolidayBlockingDate(ymd, holidays)) continue;
-        last = new Date(eventDate.getFullYear(), eventDate.getMonth(), eventDate.getDate());
-        count++;
-      }
-      currentWeek.setDate(currentWeek.getDate() + 7);
-    }
-
-    return (last ?? startAnchor).getTime();
-  }, [
-    formData.hasRecurrence,
-    formData.repetitions,
-    formData.weekDays,
-    formData.date,
-    formData.recurrenceType,
-    holidays,
-  ]);
+  const planningEndDateMs = useMemo(
+    () =>
+      computeRecurrenceEndDateMs({
+        startDateIso: formData.date,
+        hasRecurrence: formData.hasRecurrence,
+        repetitions: formData.repetitions,
+        weekDays: formData.weekDays,
+        recurrenceType: formData.recurrenceType,
+        holidays,
+      }),
+    [
+      formData.hasRecurrence,
+      formData.repetitions,
+      formData.weekDays,
+      formData.date,
+      formData.recurrenceType,
+      holidays,
+    ]
+  );
 
   const resetForm = () => {
     setFormData({

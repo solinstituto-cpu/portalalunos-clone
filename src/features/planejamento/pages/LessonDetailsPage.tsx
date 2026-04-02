@@ -7,15 +7,22 @@ import {
   getDisciplinas,
   getTurmas,
   getRooms,
+  getHolidays,
   type TeacherItem,
   type CourseItem,
   type DisciplinaItem,
   type TurmaItem,
   type RoomItem,
+  type HolidayItem,
 } from '../../../lib/supabaseService';
 import { getCurrentUser } from '../../../lib/storage';
 import type { PlanningLesson, VoteEntry } from '../types';
 import DatePickerPtBr from '../../../components/DatePickerPtBr';
+import {
+  computeRecurrenceEndDateMs,
+  msToLocalYmd,
+  parseLocalDate,
+} from '../utils/computeRecurrenceEndDate';
 
 /** Calcula duração em minutos a partir de Hora Início e Hora Fim (HH:MM). */
 function durationFromTimes(startTime: string, endTime: string): number {
@@ -45,6 +52,7 @@ const LessonDetailsPage: React.FC = () => {
   const [allDisciplinas, setAllDisciplinas] = useState<DisciplinaItem[]>([]);
   const [allTurmas, setAllTurmas] = useState<TurmaItem[]>([]);
   const [rooms, setRooms] = useState<RoomItem[]>([]);
+  const [holidays, setHolidays] = useState<HolidayItem[]>([]);
 
   const currentUser = getCurrentUser();
   const currentUserId = currentUser?.id || localStorage.getItem('userId') || 'user_1';
@@ -55,13 +63,15 @@ const LessonDetailsPage: React.FC = () => {
     
     try {
       setLoading(true);
-      const [lessonData, teachersData] = await Promise.all([
+      const [lessonData, teachersData, holidaysData] = await Promise.all([
         planningService.getLesson(id),
-        getTeachers()
+        getTeachers(),
+        getHolidays(),
       ]);
       
       setLesson(lessonData);
       setTeachers(teachersData);
+      setHolidays(holidaysData || []);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     } finally {
@@ -75,10 +85,9 @@ const LessonDetailsPage: React.FC = () => {
 
   useEffect(() => {
     if (lesson && showEditForm) {
-      const d = new Date(lesson.date);
       setEditForm({
         title: lesson.title || '',
-        date: d.toISOString().slice(0, 10),
+        date: msToLocalYmd(lesson.date),
         startTime: lesson.startTime || '08:00',
         endTime: lesson.endTime || '09:00',
         description: lesson.description || '',
@@ -127,6 +136,35 @@ const LessonDetailsPage: React.FC = () => {
     }
     return byCourse;
   }, [editForm.courseId, editForm.disciplinaId, allTurmas]);
+
+  /** Última aula da série (feriados/férias), para exibir nos detalhes. */
+  const resolvedSeriesEndMs = useMemo(() => {
+    if (!lesson) return 0;
+    return computeRecurrenceEndDateMs({
+      startDateIso: msToLocalYmd(lesson.date),
+      hasRecurrence: !!lesson.hasRecurrence,
+      repetitions: lesson.repetitions ?? 1,
+      weekDays: lesson.weekDays ?? [],
+      recurrenceType: lesson.recurrenceType ?? 'weekly',
+      holidays,
+    });
+  }, [lesson, holidays]);
+
+  /** Mesmo cálculo no formulário de edição (data inicial pode mudar). */
+  const editPlanningEndDateMs = useMemo(() => {
+    if (!lesson || !editForm.date) return 0;
+    return computeRecurrenceEndDateMs({
+      startDateIso: editForm.date,
+      hasRecurrence: !!lesson.hasRecurrence,
+      repetitions: lesson.repetitions ?? 1,
+      weekDays: lesson.weekDays ?? [],
+      recurrenceType: lesson.recurrenceType ?? 'weekly',
+      holidays,
+    });
+  }, [lesson, editForm.date, holidays]);
+
+  const showRecurrenceInDetails =
+    !!lesson?.hasRecurrence && (lesson.repetitions ?? 0) > 1;
 
   const openVoteModal = (professorId: string) => {
     setVoteForProfessorId(professorId);
@@ -237,8 +275,11 @@ const LessonDetailsPage: React.FC = () => {
     try {
       const updated = await planningService.updateLesson(id, {
         title: editForm.title.trim(),
-        date: new Date(editForm.date).getTime(),
-        endDate: lesson?.endDate ?? new Date(editForm.date).getTime(),
+        date: parseLocalDate(editForm.date).getTime(),
+        endDate:
+          editPlanningEndDateMs > 0
+            ? editPlanningEndDateMs
+            : parseLocalDate(editForm.date).getTime(),
         startTime: editForm.startTime,
         endTime: editForm.endTime,
         description: editForm.description || undefined,
@@ -452,6 +493,15 @@ const LessonDetailsPage: React.FC = () => {
                 {durationFromTimes(editForm.startTime, editForm.endTime)} min (calculado automaticamente)
               </div>
             </div>
+            {lesson.hasRecurrence && (lesson.repetitions ?? 0) > 1 && (
+              <div className="sm:col-span-2 rounded-lg border border-blue-100 bg-blue-50/80 px-3 py-2 text-sm text-gray-700">
+                <strong>Data final estimada (recorrência):</strong>{' '}
+                {new Date(editPlanningEndDateMs).toLocaleDateString('pt-BR')}
+                <p className="text-xs text-gray-500 mt-1 font-normal">
+                  Considera feriados e férias cadastrados (mesma regra da Agenda). Ao salvar, a data final do planejamento é atualizada.
+                </p>
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Modalidade</label>
               <select
@@ -584,7 +634,7 @@ const LessonDetailsPage: React.FC = () => {
               </div>
             </>
           )}
-          {lesson.endDate && new Date(lesson.endDate).toDateString() !== new Date(lesson.date).toDateString() ? (
+          {showRecurrenceInDetails ? (
             <>
               <div>
                 <span className="text-gray-600">Data inicial:</span>
@@ -592,7 +642,10 @@ const LessonDetailsPage: React.FC = () => {
               </div>
               <div>
                 <span className="text-gray-600">Data final:</span>
-                <span className="ml-2 font-medium">{new Date(lesson.endDate).toLocaleDateString('pt-BR')} (última recorrência)</span>
+                <span className="ml-2 font-medium">{new Date(resolvedSeriesEndMs).toLocaleDateString('pt-BR')} (última recorrência)</span>
+              </div>
+              <div className="col-span-2 text-xs text-gray-500">
+                A data final considera feriados e férias cadastrados (datas bloqueadas são puladas na contagem da série).
               </div>
               {lesson.repetitions != null && lesson.repetitions > 1 && (
                 <div className="col-span-2">
