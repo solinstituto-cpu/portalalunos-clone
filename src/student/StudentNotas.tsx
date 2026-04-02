@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
   getGrades, getExams, getDisciplinas, getCourses, getStudents, getEvents, getStudentEnrollments,
@@ -53,6 +53,23 @@ export default function StudentNotas() {
   });
   const { theme } = useTheme();
   const isDark = theme === 'dark';
+  const pendingCount = useMemo(
+    () => disciplinaGrades.filter((d) => d.status === 'em_andamento').length,
+    [disciplinaGrades]
+  );
+  const sortedDisciplinaGrades = useMemo(() => {
+    const statusPriority: Record<DisciplinaGrades['status'], number> = {
+      aprovado: 0,
+      reprovado: 1,
+      em_andamento: 2
+    };
+
+    return [...disciplinaGrades].sort((a, b) => {
+      const byStatus = statusPriority[a.status] - statusPriority[b.status];
+      if (byStatus !== 0) return byStatus;
+      return a.disciplina.name.localeCompare(b.disciplina.name, 'pt-BR');
+    });
+  }, [disciplinaGrades]);
 
   const { isPreviewMode, currentStudent } = useStudentPreview();
 
@@ -491,14 +508,10 @@ export default function StudentNotas() {
       {/* Resumo geral */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className={`rounded-xl p-6 border text-center ${isDark ? 'bg-white/10 backdrop-blur-xl border-white/20' : 'bg-white border-orange-200 shadow'}`}>
-          <div className={`text-4xl font-bold ${
-            overallAverage >= approvalCriteria.minAverage ? 'text-green-500' : 
-            overallAverage > 0 ? 'text-amber-500' : 
-            isDark ? 'text-gray-400' : 'text-gray-500'
-          }`}>
-            {overallAverage}%
+          <div className="text-4xl font-bold text-amber-500">
+            {pendingCount}
           </div>
-          <div className={`mt-2 ${isDark ? 'text-blue-300' : 'text-gray-600'}`}>Média Geral</div>
+          <div className={`mt-2 ${isDark ? 'text-blue-300' : 'text-gray-600'}`}>Disciplinas Pendentes</div>
         </div>
         <div className={`rounded-xl p-6 border text-center ${isDark ? 'bg-white/10 backdrop-blur-xl border-white/20' : 'bg-white border-orange-200 shadow'}`}>
           <div className="text-4xl font-bold text-green-500">
@@ -538,7 +551,7 @@ export default function StudentNotas() {
         <div className="space-y-4">
           <h2 className={`text-xl font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>Notas por Disciplina</h2>
           
-          {disciplinaGrades.map((dg) => {
+          {sortedDisciplinaGrades.map((dg) => {
             const attendance = attendanceStats.find(a => a.disciplinaId === dg.disciplina.id);
             
             return (

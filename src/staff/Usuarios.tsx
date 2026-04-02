@@ -736,6 +736,7 @@ export default function Usuarios() {
     materialsBlockMessage: '',
     photoUrl: '',
     birthDate: '',
+    notes: '',
     hasRespFinanceiro: false,
     respFinanceiroNome: '',
     respFinanceiroCpf: '',
