@@ -211,9 +211,10 @@ export default function StudentNotas() {
         const withExam = rawForDisc.filter(g => g.exam_id);
         const manualOnly = rawForDisc.filter(g => !g.exam_id);
         const oneManual = manualOnly.length > 0
-          ? [manualOnly.sort((a, b) => (new Date(b.created_at || 0)).getTime() - (new Date(a.created_at || 0)).getTime())[0]]
+          ? [manualOnly.sort((a, b) => (new Date((b as GradeItem & { updated_at?: string }).updated_at || b.created_at || 0)).getTime() - (new Date((a as GradeItem & { updated_at?: string }).updated_at || a.created_at || 0)).getTime())[0]]
           : [];
-        const combined = [...withExam, ...oneManual];
+        // Regra de negócio: nota manual de prova substitui a nota de prova do portal, mesmo se menor.
+        const combined = oneManual.length > 0 ? oneManual : withExam;
         const disciplinaGradesList = combined.map((g: GradeWithTitle): GradeWithTitle => {
             if (g.examTitle) return g;
             const exam = allExams.find(e => e.id === g.exam_id);

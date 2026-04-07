@@ -41,6 +41,22 @@ export interface StudentGradeSummary {
   bonus_details: { value: number; type: string; set_id?: string; exercise_id?: string }[];
 }
 
+async function getLatestManualProvaGrade(studentId: string, disciplinaId: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from('grades')
+    .select('score, updated_at, created_at')
+    .eq('student_id', studentId)
+    .eq('disciplina_id', disciplinaId)
+    .order('updated_at', { ascending: false, nullsFirst: false })
+    .order('created_at', { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const score = Number((data as { score?: number }).score);
+  return Number.isFinite(score) ? score : null;
+}
+
 // =============================================================================
 // CRUD NOTAS PRÁTICAS
 // =============================================================================
@@ -237,6 +253,16 @@ export async function calculateStudentGrade(studentId: string, disciplinaId: str
   if (!resultArray || resultArray.length === 0) return null;
 
   const result = resultArray[0];
+  const manualProvaGrade = await getLatestManualProvaGrade(studentId, disciplinaId);
+  const notaProvaEfetiva = manualProvaGrade ?? (result.nota_prova || 0);
+  const notaPraticaEfetiva = result.nota_pratica || 0;
+  const bonusEfetivo = result.total_bonus || 0;
+  const composition = result.grade_composition || 'prova_only';
+
+  let mediaBase = notaProvaEfetiva;
+  if (composition === 'pratica_only') mediaBase = notaPraticaEfetiva;
+  if (composition === 'mixed') mediaBase = (notaProvaEfetiva + notaPraticaEfetiva) / 2;
+  const mediaFinalEfetiva = Math.min(mediaBase + bonusEfetivo, 10);
   
   // Buscar nomes
   const [{ data: student }, { data: disciplina }] = await Promise.all([
@@ -249,11 +275,11 @@ export async function calculateStudentGrade(studentId: string, disciplinaId: str
     student_name: (student as any)?.name || '',
     disciplina_id: disciplinaId,
     disciplina_name: (disciplina as any)?.name || '',
-    nota_prova: result.nota_prova || 0,
-    nota_pratica: result.nota_pratica || 0,
-    total_bonus: result.total_bonus || 0,
-    media_final: result.media_final || 0,
-    grade_composition: result.grade_composition || 'prova_only',
+    nota_prova: notaProvaEfetiva,
+    nota_pratica: notaPraticaEfetiva,
+    total_bonus: bonusEfetivo,
+    media_final: mediaFinalEfetiva,
+    grade_composition: composition,
     bonus_details: result.bonus_details || []
   };
 }

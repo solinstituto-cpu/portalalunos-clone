@@ -1686,6 +1686,21 @@ export async function deleteGrade(id: string): Promise<boolean> {
 
 /** Nota de prova (0–10) do aluno na disciplina, a partir das tentativas em provas por turma. Retorna null se não houver tentativa. */
 export async function getProvaGradeForStudentDisciplina(studentId: string, disciplinaId: string): Promise<number | null> {
+  // Nota manual tem prioridade e substitui a nota da prova do portal.
+  const { data: manual } = await supabase
+    .from('grades')
+    .select('score, updated_at, created_at')
+    .eq('student_id', studentId)
+    .eq('disciplina_id', disciplinaId)
+    .order('updated_at', { ascending: false, nullsFirst: false })
+    .order('created_at', { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+  if (manual && (manual as { score?: number }).score != null) {
+    const score = Number((manual as { score?: number }).score);
+    if (Number.isFinite(score)) return Math.round(score * 100) / 100;
+  }
+
   const { data: examsData, error: examsError } = await supabase
     .from('turma_exams')
     .select('id, total_questions')
