@@ -166,6 +166,8 @@ const LessonDetailsPage: React.FC = () => {
   const showRecurrenceInDetails =
     !!lesson?.hasRecurrence && (lesson.repetitions ?? 0) > 1;
 
+  const weekDayLabels = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
   const openVoteModal = (professorId: string) => {
     setVoteForProfessorId(professorId);
     setVoteComment('');
@@ -497,6 +499,13 @@ const LessonDetailsPage: React.FC = () => {
               <div className="sm:col-span-2 rounded-lg border border-blue-100 bg-blue-50/80 px-3 py-2 text-sm text-gray-700">
                 <strong>Data final estimada (recorrência):</strong>{' '}
                 {new Date(editPlanningEndDateMs).toLocaleDateString('pt-BR')}
+                <p className="text-xs text-gray-600 mt-1 font-normal">
+                  Série com <strong>{lesson.repetitions}</strong> aula(s) no total
+                  {(lesson.weekDays?.length ?? 0) > 0 && (
+                    <> — dias: {lesson.weekDays!.map((d) => weekDayLabels[d] ?? d).join(', ')}</>
+                  )}
+                  . O número de aulas e os dias foram definidos na criação do planejamento.
+                </p>
                 <p className="text-xs text-gray-500 mt-1 font-normal">
                   Considera feriados e férias cadastrados (mesma regra da Agenda). Ao salvar, a data final do planejamento é atualizada.
                 </p>
@@ -645,12 +654,21 @@ const LessonDetailsPage: React.FC = () => {
                 <span className="ml-2 font-medium">{new Date(resolvedSeriesEndMs).toLocaleDateString('pt-BR')} (última recorrência)</span>
               </div>
               <div className="col-span-2 text-xs text-gray-500">
-                A data final considera feriados e férias cadastrados (datas bloqueadas são puladas na contagem da série).
+                A data final considera feriados e férias cadastrados (o total de aulas é fixo; dias bloqueados adiam só a data da última aula).
               </div>
+              {(lesson.weekDays?.length ?? 0) > 0 && (
+                <div className="col-span-2">
+                  <span className="text-gray-600">Dias da semana:</span>
+                  <span className="ml-2 font-medium">
+                    {lesson.weekDays!.map((d) => weekDayLabels[d] ?? String(d)).join(', ')}
+                  </span>
+                </div>
+              )}
               {lesson.repetitions != null && lesson.repetitions > 1 && (
                 <div className="col-span-2">
-                  <span className="text-gray-600">Quantidade de aulas:</span>
+                  <span className="text-gray-600">Total de aulas na série:</span>
                   <span className="ml-2 font-medium">{lesson.repetitions}</span>
+                  <span className="text-gray-500 text-sm ml-1">(contagem única; não multiplica pelos dias)</span>
                 </div>
               )}
             </>
