@@ -905,13 +905,14 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     data_vencimento?: string;
     valor_sem_desconto?: number;
     valor_com_desconto?: number;
+    valor_matricula?: number;
     vendido_por?: string;
   } | null = null;
   
   if (courseId && turmaId) {
     const { data: enrollmentData } = await supabase
       .from('student_enrollments')
-      .select('num_parcelas, data_vencimento, valor_sem_desconto, valor_com_desconto, vendido_por')
+      .select('num_parcelas, data_vencimento, valor_sem_desconto, valor_com_desconto, valor_matricula, vendido_por')
       .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
       .eq('course_id', courseId)
       .eq('turma_id', turmaId)
@@ -938,6 +939,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     data_vencimento: enrollment?.data_vencimento ?? student?.data_vencimento ?? undefined,
     valor_sem_desconto: enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
     valor_com_desconto: enrollment?.valor_com_desconto ?? student?.valor_com_desconto ?? undefined,
+    valor_matricula: enrollment?.valor_matricula ?? enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
     vendido_por: enrollment?.vendido_por ?? student?.vendido_por ?? undefined,
   };
   
@@ -978,6 +980,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     num_parcelas: financeData.num_parcelas,
     valor_sem_desconto: financeData.valor_sem_desconto,
     valor_com_desconto: financeData.valor_com_desconto,
+    valor_matricula: financeData.valor_matricula,
     valor_total_curso: (() => {
       const n = financeData.num_parcelas;
       const v = financeData.valor_com_desconto ?? financeData.valor_sem_desconto;

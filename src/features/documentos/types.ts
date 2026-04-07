@@ -358,6 +358,7 @@ export interface ContratoData {
   num_parcelas?: number | null;
   valor_sem_desconto?: number | null;
   valor_com_desconto?: number | null;
+  valor_matricula?: number | null;
   valor_total_curso?: number | null;
   valor_total_curso_sem_desconto?: number | null;
   data_vencimento?: string | null;

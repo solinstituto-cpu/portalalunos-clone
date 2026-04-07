@@ -25,7 +25,7 @@ function replacePlaceholders(text: string, data: ContratoData): string {
     MODALIDADE: data.modalidade || '',
     VALOR_PARCELA_SEM_DESCONTO: data.valor_sem_desconto != null ? formatMoney(data.valor_sem_desconto) : '',
     VALOR_PARCELA_COM_DESCONTO: data.valor_com_desconto != null ? formatMoney(data.valor_com_desconto) : '',
-    VALOR_MATRICULA: data.valor_sem_desconto != null ? formatMoney(data.valor_sem_desconto) : '',
+    VALOR_MATRICULA: data.valor_matricula != null ? formatMoney(data.valor_matricula) : '',
     VALOR_PARCELA: data.valor_com_desconto != null ? formatMoney(data.valor_com_desconto) : '',
     NUM_PARCELAS: data.num_parcelas != null ? String(data.num_parcelas) : '',
     DATA_VENCIMENTO: data.data_vencimento || '',
@@ -93,6 +93,7 @@ export default function ContratoTemplate({ data, clauses }: Props) {
           <div><span className="text-gray-600">Modalidade:</span> {data.modalidade}</div>
           <div><span className="text-gray-600">Valor Parcela (sem desconto):</span> {formatMoney(data.valor_sem_desconto ?? undefined) || '-'}</div>
           <div><span className="text-gray-600">Valor Parcela (com desconto):</span> {formatMoney(data.valor_com_desconto ?? undefined) || '-'}</div>
+          <div><span className="text-gray-600">Valor matrícula:</span> {formatMoney(data.valor_matricula ?? undefined) || '-'}</div>
           <div><span className="text-gray-600">Nº Parcelas:</span> {data.num_parcelas ?? '-'}</div>
           <div><span className="text-gray-600">Data de Vencimento 1ª parcela:</span> {data.data_vencimento || '-'}</div>
           <div><span className="text-gray-600">Valor Total do Curso (sem desconto):</span> {formatMoney(data.valor_total_curso_sem_desconto ?? undefined) || '-'}</div>

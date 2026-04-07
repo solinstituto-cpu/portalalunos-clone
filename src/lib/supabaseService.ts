@@ -1989,6 +1989,7 @@ export interface StudentEnrollment {
   data_vencimento?: string | null;
   valor_sem_desconto?: number | null;
   valor_com_desconto?: number | null;
+  valor_matricula?: number | null;
   vendido_por?: string | null;
   created_at?: string;
   updated_at?: string;
@@ -2061,6 +2062,7 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
   if (enrollment.data_vencimento !== undefined) row.data_vencimento = enrollment.data_vencimento;
   if (enrollment.valor_sem_desconto !== undefined) row.valor_sem_desconto = enrollment.valor_sem_desconto;
   if (enrollment.valor_com_desconto !== undefined) row.valor_com_desconto = enrollment.valor_com_desconto;
+  if (enrollment.valor_matricula !== undefined) row.valor_matricula = enrollment.valor_matricula;
   if (enrollment.vendido_por !== undefined) row.vendido_por = enrollment.vendido_por;
   
   // Verificar se o ID é um UUID válido (não aceita IDs sintéticos como "st-uuid-1")

@@ -105,6 +105,7 @@ export default function Usuarios() {
     dataVencimento: string;
     valorSemDesconto: number | '';
     valorComDesconto: number | '';
+    valorMatricula: number | '';
     vendidoPor: string;
   }>>([]);
   const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
@@ -275,6 +276,7 @@ export default function Usuarios() {
               dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
               valorSemDesconto: e.valor_sem_desconto ?? '',
               valorComDesconto: e.valor_com_desconto ?? '',
+              valorMatricula: e.valor_matricula ?? '',
               vendidoPor: e.vendido_por ?? ''
             })));
           });
@@ -518,6 +520,7 @@ export default function Usuarios() {
               data_vencimento: enrollment.dataVencimento || null,
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
+              valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
               vendido_por: enrollment.vendidoPor || null,
             });
           }
@@ -657,6 +660,7 @@ export default function Usuarios() {
               data_vencimento: enrollment.dataVencimento || null,
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
+              valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
               vendido_por: enrollment.vendidoPor || null,
             });
           }
@@ -800,6 +804,7 @@ export default function Usuarios() {
         dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
         valorSemDesconto: e.valor_sem_desconto ?? '',
         valorComDesconto: e.valor_com_desconto ?? '',
+        valorMatricula: e.valor_matricula ?? '',
         vendidoPor: e.vendido_por ?? ''
       })));
       setFormData(prev => ({
@@ -1428,6 +1433,7 @@ export default function Usuarios() {
                               dataVencimento: '',
                               valorSemDesconto: '',
                               valorComDesconto: '',
+                              valorMatricula: '',
                               vendidoPor: ''
                             }]);
                           }}
@@ -1614,6 +1620,22 @@ export default function Usuarios() {
                                     onChange={(e) => {
                                       const updated = [...enrollments];
                                       updated[idx].valorSemDesconto = e.target.value === '' ? '' : parseFloat(e.target.value);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="0,00"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Valor matrícula (R$)</label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min={0}
+                                    value={enrollment.valorMatricula === '' ? '' : enrollment.valorMatricula}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].valorMatricula = e.target.value === '' ? '' : parseFloat(e.target.value);
                                       setEnrollments(updated);
                                     }}
                                     className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"

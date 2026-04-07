@@ -2075,7 +2075,8 @@ Algumas questões podem se repetir entre tentativas.`);
             const enrollments = manualGradeEnrollments;
             const studentsInTurma = enrollments
               .map((e) => students.find((s) => s.id === e.student_id))
-              .filter(Boolean) as (StudentItem & { user_id?: string })[];
+              .filter(Boolean)
+              .sort((a, b) => (a?.name || '').localeCompare(b?.name || '', 'pt-BR')) as (StudentItem & { user_id?: string })[];
             const disciplinaName = disciplinas.find((d) => d.id === manualGradeDisciplinaId)?.name ?? '';
             const turmaName = turmas.find((t) => t.id === manualGradeTurmaId)?.name ?? '';
             return (
