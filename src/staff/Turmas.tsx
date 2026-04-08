@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import html2pdf from 'html2pdf.js';
 import { 
   getTurmas, getCourses, getDisciplinas, getStudents, getAllStudentUsers, upsertTurma, deleteTurma,
-  getEnrollmentsByTurma, getEnrollmentStatuses,
+  getEnrollmentsByTurma, getEnrollmentStatuses, updateStudentDisciplinasForTurma,
   type TurmaItem, type CourseItem, type DisciplinaItem, type StudentUserItem, type StudentItem,
   type StudentEnrollment, type EnrollmentStatus
 } from '../lib/supabaseService';
@@ -22,6 +22,15 @@ type EnrollableStudent = {
   enrollmentId?: string;
   statusId?: string | null;
 };
+
+/** PK da tabela `students` para sincronizar matrícula em disciplinas. */
+function resolveStudentRecordId(es: EnrollableStudent, students: StudentItem[]): string | null {
+  const byUser = students.find((s) => s.user_id === es.id);
+  if (byUser) return byUser.id;
+  const byId = students.find((s) => s.id === es.id);
+  if (byId) return byId.id;
+  return null;
+}
 
 export default function Turmas() {
   const [turmas, setTurmas] = useState<TurmaItem[]>([]);
@@ -65,6 +74,9 @@ export default function Turmas() {
     turmaId: string;
   } | null>(null);
   const [generatingDiarioId, setGeneratingDiarioId] = useState<string | null>(null);
+  const [disciplinasModalTurma, setDisciplinasModalTurma] = useState<TurmaItem | null>(null);
+  const [disciplinasDraft, setDisciplinasDraft] = useState<Record<string, string[]>>({});
+  const [disciplinasSaving, setDisciplinasSaving] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
     courseId: '',
@@ -278,6 +290,97 @@ export default function Turmas() {
     return ids.map(id => getDisciplinaNameById(id)).filter(n => n !== '-').join(', ') || '-';
   };
 
+  const getTurmaDisciplinaIds = (turma: TurmaItem): string[] => {
+    if (turma.disciplina_ids && turma.disciplina_ids.length > 0) return [...turma.disciplina_ids];
+    return turma.disciplina_id ? [turma.disciplina_id] : [];
+  };
+
+  const openDisciplinasModal = (turma: TurmaItem) => {
+    if (!turma.course_id) {
+      alert('Esta turma precisa ter um curso vinculado.');
+      return;
+    }
+    const discIds = getTurmaDisciplinaIds(turma);
+    if (discIds.length === 0) {
+      alert('Cadastre ao menos uma disciplina na turma antes de ajustar matrículas.');
+      return;
+    }
+    const draft: Record<string, string[]> = {};
+    const enrolled = getEnrolledStudents(turma);
+    for (const es of enrolled) {
+      const sid = resolveStudentRecordId(es, studentsFromTable);
+      if (!sid) continue;
+      let cur: string[] = [];
+      const enrList = enrollmentsByTurma[turma.id] || [];
+      const enr = enrList.find((e) => e.student_id === sid || e.user_id === es.id);
+      if (enr?.disciplina_ids && enr.disciplina_ids.length > 0) {
+        cur = [...enr.disciplina_ids];
+      } else {
+        const st = studentsFromTable.find((s) => s.id === sid);
+        if (st) {
+          const tids = Array.isArray(st.turma_ids) && st.turma_ids.length > 0
+            ? st.turma_ids
+            : st.turma_id
+              ? [st.turma_id]
+              : [];
+          const i = tids.indexOf(turma.id);
+          const extra = st.enrollments_extra;
+          if (i >= 0 && extra && extra[i]?.disciplina_ids?.length) {
+            cur = [...(extra[i].disciplina_ids as string[])];
+          }
+        }
+      }
+      draft[sid] = cur;
+    }
+    setDisciplinasDraft(draft);
+    setDisciplinasModalTurma(turma);
+  };
+
+  const toggleDisciplinaForStudent = (studentRowId: string, disciplinaId: string) => {
+    setDisciplinasDraft((prev) => {
+      const cur = new Set(prev[studentRowId] || []);
+      if (cur.has(disciplinaId)) cur.delete(disciplinaId);
+      else cur.add(disciplinaId);
+      return { ...prev, [studentRowId]: Array.from(cur) };
+    });
+  };
+
+  const setAllDisciplinasForStudent = (studentRowId: string, allIds: string[], checked: boolean) => {
+    setDisciplinasDraft((prev) => ({
+      ...prev,
+      [studentRowId]: checked ? [...allIds] : [],
+    }));
+  };
+
+  const handleSaveDisciplinasModal = async () => {
+    const turma = disciplinasModalTurma;
+    if (!turma?.course_id) return;
+    const courseId = turma.course_id;
+    setDisciplinasSaving(true);
+    try {
+      const enrolled = getEnrolledStudents(turma);
+      for (const es of enrolled) {
+        const sid = resolveStudentRecordId(es, studentsFromTable);
+        if (!sid) continue;
+        const ids = disciplinasDraft[sid] ?? [];
+        const res = await updateStudentDisciplinasForTurma(sid, turma.id, courseId, ids);
+        if (!res.ok) {
+          alert(`Não foi possível salvar para ${es.name}: ${res.message || 'erro desconhecido'}`);
+          setDisciplinasSaving(false);
+          return;
+        }
+      }
+      alert('Matrículas em disciplinas atualizadas. Os dados foram sincronizados com Usuários e com o portal do aluno.');
+      setDisciplinasModalTurma(null);
+      await loadData();
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao salvar. Tente novamente.');
+    } finally {
+      setDisciplinasSaving(false);
+    }
+  };
+
   // Alunos matriculados = students com turma_id ou turma_ids contendo esta turma + turma.student_ids (definido antes de filteredByText/filteredTurmas)
   const getEnrolledStudents = (turma: TurmaItem): EnrollableStudent[] => {
     const merged: EnrollableStudent[] = [];
@@ -305,7 +408,12 @@ export default function Turmas() {
     // Depois, alunos vinculados diretamente (sem enrollment formal)
     studentUsers.filter((u) => u.turma_id === turma.id).forEach((u) => add(u.id, u.name, 'user'));
     studentsFromTable
-      .filter((s) => s.turma_id === turma.id || turma.student_ids?.includes(s.id))
+      .filter(
+        (s) =>
+          s.turma_id === turma.id ||
+          (Array.isArray(s.turma_ids) && s.turma_ids.includes(turma.id)) ||
+          turma.student_ids?.includes(s.id)
+      )
       .forEach((s) => add(s.id, s.name, 'student'));
 
     return merged;
@@ -671,6 +779,14 @@ export default function Turmas() {
                           Ver alunos
                         </button>
                         <button
+                          type="button"
+                          onClick={() => openDisciplinasModal(turma)}
+                          className="px-3 py-1 text-sm bg-amber-100 text-amber-900 rounded hover:bg-amber-200"
+                          title="Ajustar em quais disciplinas da turma cada aluno está matriculado"
+                        >
+                          Matrícula em disciplinas
+                        </button>
+                        <button
                           onClick={() => handleGenerateDiarioClassePdf(turma.id, turma.name)}
                           disabled={generatingDiarioId === turma.id}
                           className="px-3 py-1 text-sm bg-purple-100 text-purple-700 rounded hover:bg-purple-200 disabled:opacity-50"
@@ -817,6 +933,117 @@ export default function Turmas() {
                   </ul>
                 );
               })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: matrícula por disciplina (sincroniza students, student_enrollments e usuário quando aplicável) */}
+      {disciplinasModalTurma && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col">
+            <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-gray-800 dark:text-white">
+                  Matrícula em disciplinas — {disciplinasModalTurma.name}
+                </h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                  O mesmo ajuste feito em Usuários: altera <code className="text-xs bg-gray-100 dark:bg-gray-700 px-1 rounded">students</code>,{' '}
+                  <code className="text-xs bg-gray-100 dark:bg-gray-700 px-1 rounded">student_enrollments</code> e o portal do aluno.
+                </p>
+                <p className="text-sm text-amber-800 dark:text-amber-200 mt-2 bg-amber-50 dark:bg-amber-900/30 px-2 py-1.5 rounded">
+                  Nenhuma disciplina marcada = acesso a <strong>todas</strong> as disciplinas desta turma (regra da agenda e materiais).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDisciplinasModalTurma(null)}
+                className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-400 shrink-0"
+                aria-label="Fechar"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto flex-1 space-y-4">
+              {getEnrolledStudents(disciplinasModalTurma).length === 0 ? (
+                <p className="text-gray-500 text-center py-8">Nenhum aluno matriculado nesta turma.</p>
+              ) : (
+                getEnrolledStudents(disciplinasModalTurma).map((es) => {
+                  const sid = resolveStudentRecordId(es, studentsFromTable);
+                  const turmaDiscIds = getTurmaDisciplinaIds(disciplinasModalTurma);
+                  if (!sid) {
+                    return (
+                      <div
+                        key={es.id}
+                        className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-900/20 px-3 py-2 text-sm text-amber-900 dark:text-amber-100"
+                      >
+                        <span className="font-medium">{es.name}</span>
+                        {' — '}
+                        não há linha correspondente em alunos (<code className="text-xs">students</code>) para sincronizar. Verifique o cadastro em Usuários.
+                      </div>
+                    );
+                  }
+                  const selected = new Set(disciplinasDraft[sid] || []);
+                  return (
+                    <div
+                      key={sid}
+                      className="rounded-lg border border-gray-200 dark:border-gray-600 p-3 bg-gray-50/80 dark:bg-gray-700/40"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <span className="font-medium text-gray-900 dark:text-white">{es.name}</span>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setAllDisciplinasForStudent(sid, turmaDiscIds, true)}
+                            className="px-2 py-0.5 text-xs bg-white dark:bg-gray-600 border border-gray-300 dark:border-gray-500 rounded hover:bg-gray-100 dark:hover:bg-gray-500"
+                          >
+                            Marcar todas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAllDisciplinasForStudent(sid, turmaDiscIds, false)}
+                            className="px-2 py-0.5 text-xs bg-white dark:bg-gray-600 border border-gray-300 dark:border-gray-500 rounded hover:bg-gray-100 dark:hover:bg-gray-500"
+                            title="Lista vazia = acesso a todas as disciplinas da turma"
+                          >
+                            Limpar (todas)
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-2">
+                        {turmaDiscIds.map((did) => (
+                          <label key={did} className="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              className="rounded border-gray-300 text-orange-600 focus:ring-orange-500"
+                              checked={selected.has(did)}
+                              onChange={() => toggleDisciplinaForStudent(sid, did)}
+                            />
+                            {getDisciplinaNameById(did)}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="p-4 border-t border-gray-200 dark:border-gray-700 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDisciplinasModalTurma(null)}
+                disabled={disciplinasSaving}
+                className="px-4 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveDisciplinasModal}
+                disabled={disciplinasSaving || getEnrolledStudents(disciplinasModalTurma).length === 0}
+                className="px-4 py-2 text-sm bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg hover:from-orange-600 hover:to-amber-600 disabled:opacity-50"
+              >
+                {disciplinasSaving ? 'Salvando…' : 'Salvar alterações'}
+              </button>
             </div>
           </div>
         </div>

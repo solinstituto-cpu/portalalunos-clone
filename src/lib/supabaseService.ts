@@ -2198,6 +2198,131 @@ export async function deleteStudentEnrollmentsByTurma(userOrStudentId: string, t
   return true;
 }
 
+/**
+ * Atualiza em quais disciplinas da turma o aluno está matriculado.
+ * Alinha `students` (course_ids, turma_ids, enrollments_extra), `student_enrollments` e,
+ * se for a primeira matrícula do aluno (índice 0), `users.enrolled_disciplinas`.
+ * Lista vazia = acesso a todas as disciplinas da turma (mesma regra da agenda/materiais).
+ */
+export async function updateStudentDisciplinasForTurma(
+  studentRowId: string,
+  turmaId: string,
+  courseId: string,
+  disciplinaIds: string[]
+): Promise<{ ok: boolean; message?: string }> {
+  try {
+    let { data: student } = await supabase
+      .from('students')
+      .select('id, user_id, course_ids, turma_ids, enrollments_extra, course_id, turma_id')
+      .eq('id', studentRowId)
+      .maybeSingle();
+    if (!student) {
+      const r2 = await supabase
+        .from('students')
+        .select('id, user_id, course_ids, turma_ids, enrollments_extra, course_id, turma_id')
+        .eq('user_id', studentRowId)
+        .maybeSingle();
+      student = r2.data;
+    }
+    if (!student) {
+      return { ok: false, message: 'Aluno não encontrado na tabela students.' };
+    }
+
+    const row = student as {
+      id: string;
+      user_id?: string | null;
+      course_ids?: string[] | null;
+      turma_ids?: string[] | null;
+      enrollments_extra?: { disciplina_ids?: string[] }[] | null;
+      course_id?: string | null;
+      turma_id?: string | null;
+    };
+
+    let cids =
+      Array.isArray(row.course_ids) && row.course_ids.length > 0
+        ? [...row.course_ids]
+        : row.course_id
+          ? [row.course_id]
+          : [];
+    let tids =
+      Array.isArray(row.turma_ids) && row.turma_ids.length > 0
+        ? [...row.turma_ids]
+        : row.turma_id
+          ? [row.turma_id]
+          : [];
+    const ex: { disciplina_ids: string[] }[] = Array.isArray(row.enrollments_extra)
+      ? row.enrollments_extra.map((e) => ({ disciplina_ids: [...(e?.disciplina_ids || [])] }))
+      : [];
+    while (ex.length < tids.length) {
+      ex.push({ disciplina_ids: [] });
+    }
+
+    let idx = tids.indexOf(turmaId);
+    if (idx < 0) {
+      cids = [...cids, courseId];
+      tids = [...tids, turmaId];
+      ex.push({ disciplina_ids: [...disciplinaIds] });
+      idx = tids.length - 1;
+    } else {
+      ex[idx] = { disciplina_ids: [...disciplinaIds] };
+    }
+
+    const { error: upErr } = await supabase
+      .from('students')
+      .update({
+        course_ids: cids,
+        turma_ids: tids,
+        enrollments_extra: ex,
+        course_id: cids[0] ?? null,
+        turma_id: tids[0] ?? null,
+      })
+      .eq('id', row.id);
+
+    if (upErr) {
+      console.error('Erro ao atualizar students (disciplinas):', upErr);
+      return { ok: false, message: upErr.message };
+    }
+
+    const { data: enrRow } = await supabase
+      .from('student_enrollments')
+      .select('id')
+      .eq('student_id', row.id)
+      .eq('turma_id', turmaId)
+      .maybeSingle();
+
+    if (enrRow?.id) {
+      const { error: e2 } = await supabase
+        .from('student_enrollments')
+        .update({ disciplina_ids: disciplinaIds })
+        .eq('id', enrRow.id);
+      if (e2) console.error('student_enrollments update:', e2);
+    } else {
+      const { error: e3 } = await supabase.from('student_enrollments').insert({
+        student_id: row.id,
+        user_id: row.user_id || row.id,
+        course_id: courseId,
+        turma_id: turmaId,
+        disciplina_ids: disciplinaIds,
+      });
+      if (e3) console.error('student_enrollments insert:', e3);
+    }
+
+    const uid = row.user_id || row.id;
+    if (uid && idx === 0) {
+      const { error: uErr } = await supabase
+        .from('users')
+        .update({ enrolled_disciplinas: disciplinaIds })
+        .eq('id', uid);
+      if (uErr) console.error('users enrolled_disciplinas:', uErr);
+    }
+
+    return { ok: true };
+  } catch (e) {
+    console.error(e);
+    return { ok: false, message: String(e) };
+  }
+}
+
 /** Matrículas de uma turma — busca da tabela student_enrollments. */
 export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnrollment[]> {
   // Primeiro, buscar da tabela student_enrollments (fonte principal com status)
