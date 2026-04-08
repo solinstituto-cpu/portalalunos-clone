@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { getStudents, getEvents, getMaterials, getRecentAccessLogsFromSupabase, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent } from '../lib/supabaseService';
+import { getStudents, getEvents, getMaterials, getRecentAccessLogsFromSupabase, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type EventItem } from '../lib/supabaseService';
 import { getRecentAccessLogs, type AccessLogItem } from '../lib/storage';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 
@@ -21,11 +21,54 @@ function formatCurrency(value: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(value);
 }
 
+/** Aluno ativo vinculado à turma (turma principal ou lista turma_ids). */
+function studentLinkedToTurma(student: StudentItem, turmaId: string): boolean {
+  if (student.turma_id === turmaId) return true;
+  const tids = student.turma_ids;
+  return Array.isArray(tids) && tids.includes(turmaId);
+}
+
+/**
+ * Eventos da agenda que ainda não terminaram (em curso ou futuros), com turma, para contagem de alunos.
+ * Ignora cancelados, feriados e recessos na grade.
+ */
+function collectTurmaIdsWithActiveOrFutureAgenda(events: EventItem[], nowMs: number): Set<string> {
+  const ids = new Set<string>();
+  for (const event of events) {
+    if (!event.turma_id) continue;
+    if (event.status === 'cancelado') continue;
+    const t = event.type;
+    if (t === 'feriado' || t === 'recesso') continue;
+    if (event.status !== 'agendado') continue;
+    const endMs = new Date(event.end_time).getTime();
+    if (Number.isNaN(endMs) || endMs < nowMs) continue;
+    ids.add(event.turma_id);
+  }
+  return ids;
+}
+
+function countActiveStudentsInTurmas(students: StudentItem[], turmaIds: Set<string>): number {
+  if (turmaIds.size === 0) return 0;
+  const seen = new Set<string>();
+  for (const s of students) {
+    const st = (s.status || '').toLowerCase();
+    if (st !== 'ativo' && st !== 'active') continue;
+    for (const tid of turmaIds) {
+      if (studentLinkedToTurma(s, tid)) {
+        seen.add(s.id);
+        break;
+      }
+    }
+  }
+  return seen.size;
+}
+
 export default function StaffHome() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
     totalStudents: 0,
     weeklyClasses: 0,
+    studentsWithAgendaClasses: 0,
     todayAccess: 0,
     publishedMaterials: 0,
     inadimplentesCount: 0,
@@ -123,6 +166,10 @@ export default function StaffHome() {
         return eventDate >= weekStart && eventDate < weekEnd && isAgendado;
       }).length;
 
+      const nowMs = Date.now();
+      const turmasComAulaVigente = collectTurmaIdsWithActiveOrFutureAgenda(events as EventItem[], nowMs);
+      const studentsWithAgendaClasses = countActiveStudentsInTurmas(students as StudentItem[], turmasComAulaVigente);
+
       // Acessos hoje: preferir Supabase (persistente), senão localStorage
       let todayAccess = 0;
       try {
@@ -145,6 +192,7 @@ export default function StaffHome() {
         ...prev,
         totalStudents: activeStudents,
         weeklyClasses,
+        studentsWithAgendaClasses,
         todayAccess,
         publishedMaterials,
       }));
@@ -239,6 +287,20 @@ export default function StaffHome() {
             </div>
             <div className="text-sm font-medium text-orange-700">Aulas Agendadas (semana)</div>
           </div>
+
+          <Link
+            to="/gestao/agenda"
+            className="bg-white rounded-xl border border-teal-100 shadow-lg p-6 hover:shadow-xl transition-all duration-200 hover:scale-105 hover:border-teal-200 block"
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-2xl">🎓</div>
+              <div className="text-3xl font-extrabold bg-gradient-to-r from-teal-600 to-emerald-600 bg-clip-text text-transparent">
+                {loading ? '—' : stats.studentsWithAgendaClasses}
+              </div>
+            </div>
+            <div className="text-sm font-medium text-teal-800">Alunos com aulas na agenda</div>
+            <div className="text-xs text-teal-700 mt-1">Ativos em turmas com aula em curso ou futura (não encerrada)</div>
+          </Link>
 
           <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6 hover:shadow-xl transition-all duration-200 hover:scale-105">
             <div className="flex items-center justify-between mb-3">
