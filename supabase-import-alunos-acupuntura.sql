@@ -1,6 +1,6 @@
 -- Importação direta no banco: curso Acupuntura, turma 3ªM, disciplinas e 16 alunos.
 -- Execute no SQL Editor do Supabase.
--- Senha inicial de todos os usuários importados: Sol2026!
+-- Senha = CPF do aluno (somente números), em users.password.
 --
 -- Se a tabela turmas não tiver as colunas shift, year, semester ou disciplina_ids,
 -- execute antes: supabase-turmas-dates.sql e supabase-turmas-disciplina-ids.sql
@@ -16,6 +16,7 @@ DECLARE
   v_user_id uuid;
   v_row record;
   v_enroll_extra jsonb;
+  v_pass text;
 BEGIN
   -- 1) Curso Acupuntura (se não existir)
   SELECT id INTO v_course_id FROM courses WHERE name = 'Acupuntura' LIMIT 1;
@@ -67,7 +68,7 @@ BEGIN
 
   v_enroll_extra := jsonb_build_array(jsonb_build_object('disciplina_ids', (SELECT array_agg(x::text) FROM unnest(v_disc_ids) AS x)));
 
-  -- 4) Inserir usuários e alunos (dados da planilha). Senha inicial: Sol2026!
+  -- 4) Inserir usuários e alunos (dados da planilha). Senha = CPF (só dígitos).
   FOR v_row IN
     SELECT f.username, f.nome, f.email, f.cpf FROM (VALUES
       ('agata.minniti', 'Ágata Mitsue Minniti', 'agata.minniti@gmail.com', '365.583.088-27'),
@@ -89,12 +90,16 @@ BEGIN
     ) AS f(username, nome, email, cpf)
   LOOP
     v_user_id := NULL;
+    v_pass := regexp_replace(TRIM(COALESCE(v_row.cpf, '')), '[^0-9]', '', 'g');
+    IF v_pass = '' THEN
+      RAISE EXCEPTION 'CPF vazio ou inválido para o aluno % (e-mail %).', v_row.nome, v_row.email;
+    END IF;
     -- Inserir user (se email não existir) — só colunas base: email, name, password, role, status
     INSERT INTO users (email, name, password, role, status)
     SELECT
       v_row.email,
       v_row.nome,
-      'Sol2026!',
+      v_pass,
       'student',
       'active'
     WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = v_row.email)
@@ -128,8 +133,9 @@ BEGIN
         enrollments_extra = EXCLUDED.enrollments_extra,
         status = EXCLUDED.status;
     ELSE
-      -- User já existe: buscar id e atualizar student
+      -- User já existe: buscar id, alinhar senha ao CPF e atualizar student
       SELECT id INTO v_user_id FROM users WHERE email = v_row.email LIMIT 1;
+      UPDATE users SET password = v_pass WHERE id = v_user_id;
       INSERT INTO students (id, user_id, name, email, cpf, course_id, turma_id, course_ids, turma_ids, enrollments_extra, status, enrollment_date)
       VALUES (v_user_id, v_user_id, v_row.nome, v_row.email, v_row.cpf, v_course_id, v_turma_id, ARRAY[v_course_id], ARRAY[v_turma_id], v_enroll_extra, 'ativo', CURRENT_DATE)
       ON CONFLICT (id) DO UPDATE SET

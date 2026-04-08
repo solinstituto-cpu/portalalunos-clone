@@ -32,6 +32,7 @@ import FeriasFeriados from './staff/FeriasFeriados';
 import MateriaisGestao from './staff/Materiais';
 import ProvasGestao from './staff/Provas';
 import ExerciciosGestao from './staff/Exercicios';
+import VitrineVideos from './staff/VitrineVideos';
 import NotasPraticas from './staff/NotasPraticas';
 import Relatorios from './staff/Relatorios';
 import FrequenciaGestao from './staff/Frequencia';
@@ -50,6 +51,7 @@ import StudentAgenda from './student/StudentAgenda';
 import StudentFrequencia from './student/StudentFrequencia';
 import StudentProvas from './student/StudentProvas';
 import StudentExercicios from './student/StudentExercicios';
+import StudentExplorarCursos from './student/StudentExplorarCursos';
 import StudentNotas from './student/StudentNotas';
 import StudentPerfil from './student/StudentPerfil';
 import StudentContato from './student/StudentContato';
@@ -214,6 +216,7 @@ function App() {
           <Route path="/aluno" element={<StudentPortalRoute><StudentLayout /></StudentPortalRoute>}>
             <Route index element={<StudentHome />} />
             <Route path="materiais" element={<StudentMaterials />} />
+            <Route path="explorar-cursos" element={<StudentExplorarCursos />} />
             <Route path="agenda" element={<StudentAgenda />} />
             <Route path="frequencia" element={<StudentFrequencia />} />
             <Route path="parcelas" element={<MinhasParcelasPage />} />
@@ -250,6 +253,7 @@ function App() {
             <Route path="materiais" element={<MateriaisGestao />} />
             <Route path="provas" element={<ProvasGestao />} />
             <Route path="exercicios" element={<ExerciciosGestao />} />
+            <Route path="vitrine-videos" element={<VitrineVideos />} />
             <Route path="notas-praticas" element={<NotasPraticas />} />
             <Route path="relatorios" element={<Relatorios />} />
             <Route path="notificadores" element={<Notificadores />} />

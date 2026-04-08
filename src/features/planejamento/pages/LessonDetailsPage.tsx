@@ -203,7 +203,8 @@ const LessonDetailsPage: React.FC = () => {
       lesson.date,
       lesson.startTime,
       lesson.endTime,
-      id
+      id,
+      lesson.agendaEventId ? [lesson.agendaEventId] : undefined
     );
     if (hasConflicts && conflicts.length > 0) {
       const msg = conflicts

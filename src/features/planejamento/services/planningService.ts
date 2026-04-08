@@ -24,6 +24,13 @@ import { uid } from '../../../lib/storage';
 import { getTeachers, getCourses, getTurmas, getDisciplinas, getRooms, getEvents, upsertEvent, deleteEvent, getHolidays, findHolidayBlockingDate } from '../../../lib/supabaseService';
 import { msToLocalYmd, planningDateFromDb } from '../utils/computeRecurrenceEndDate';
 
+/** UUID/texto: compara ignorando caixa e hífens (evita auto-conflito URL vs PostgREST). */
+function entityIdsEqual(a: unknown, b: unknown): boolean {
+  if (a == null || b == null) return false;
+  const norm = (x: unknown) => String(x).replace(/-/g, '').toLowerCase();
+  return norm(a) === norm(b);
+}
+
 export type ProfessorConflictItem = { type: 'agenda'; id: string; title: string; start: number; end: number } | { type: 'planejamento'; id: string; title: string; date: number; startTime: string; endTime: string };
 type AgendaGenerationSummary = {
   firstId: string | null;
@@ -38,7 +45,8 @@ async function checkProfessorConflicts(
   date: number,
   startTime: string,
   endTime: string,
-  excludeLessonId?: string
+  excludeLessonId?: string,
+  excludeAgendaEventIds?: string[]
 ): Promise<{ hasConflicts: boolean; conflicts: ProfessorConflictItem[] }> {
   try {
     const startDate = new Date(date);
@@ -51,11 +59,15 @@ async function checkProfessorConflicts(
     const endMs = endDate.getTime();
 
     const conflicts: ProfessorConflictItem[] = [];
+    const skipAgendaIds = new Set(
+      (excludeAgendaEventIds || []).filter(Boolean).map((x) => String(x).replace(/-/g, '').toLowerCase())
+    );
 
     // 1) Eventos da Agenda (Supabase)
     const agendaEvents = await getEvents();
     for (const ev of agendaEvents) {
-      if (ev.status === 'cancelado' || ev.teacher_id !== professorId) continue;
+      if (ev.status === 'cancelado' || !entityIdsEqual(ev.teacher_id, professorId)) continue;
+      if (skipAgendaIds.has(String(ev.id).replace(/-/g, '').toLowerCase())) continue;
       const evStart = new Date(ev.start_time).getTime();
       const evEnd = new Date(ev.end_time).getTime();
       if (startMs < evEnd && endMs > evStart) {
@@ -68,7 +80,7 @@ async function checkProfessorConflicts(
       .from('planning_lessons')
       .select('id, title, date, start_time, end_time, professor_selecionado_id')
       .eq('professor_selecionado_id', professorId);
-    const otherLessons = (lessonsData || []).filter((l: any) => l.id !== excludeLessonId);
+    const otherLessons = (lessonsData || []).filter((l: any) => !entityIdsEqual(l.id, excludeLessonId));
     for (const l of otherLessons) {
       const lessonDate = l.date ? planningDateFromDb(l.date) : 0;
       const d = new Date(lessonDate);
@@ -586,9 +598,13 @@ export const planningService = {
     }
   },
 
-  // Excluir planejamento
+  // Excluir planejamento (remove também o evento principal vinculado na Agenda, se existir)
   deleteLesson: async (id: string): Promise<boolean> => {
     try {
+      const lesson = await planningService.getLesson(id);
+      if (lesson?.agendaEventId) {
+        await deleteEvent(lesson.agendaEventId);
+      }
       const { error } = await supabase.from('planning_lessons').delete().eq('id', id);
       if (error) throw error;
       return true;

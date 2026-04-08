@@ -18,6 +18,7 @@ import { getSchoolSettings } from '../features/documentos/services/documentServi
 export const STUDENT_MENU_ITEMS = [
   { label: 'INÍCIO', path: '/aluno', icon: '🏠' },
   { label: 'MATERIAIS', path: '/aluno/materiais', icon: '📚' },
+  { label: 'Vitrine de Cursos', path: '/aluno/explorar-cursos', icon: '🎬' },
   { label: 'AGENDA', path: '/aluno/agenda', icon: '📅' },
   { label: 'FREQUÊNCIA', path: '/aluno/frequencia', icon: '✅' },
   { label: 'MINHAS PARCELAS', path: '/aluno/parcelas', icon: '💰' },

@@ -543,7 +543,7 @@ export default function StudentMaterials() {
           {type === 'texto' && (
             (viewingMaterial as { content?: string }).content ? (
               <div
-                className={`prose prose-sm max-w-none rounded-xl p-4 ${isDark ? 'prose-invert text-white' : 'text-gray-800'}`}
+                className={`prose prose-sm max-w-none whitespace-pre-line rounded-xl p-4 ${isDark ? 'prose-invert text-white' : 'text-gray-800'}`}
                 dangerouslySetInnerHTML={{ __html: sanitizeHtml((viewingMaterial as { content?: string }).content || '') }}
               />
             ) : (

@@ -828,7 +828,7 @@ export default function MateriaisGestao() {
           <div className="max-h-[70vh] overflow-y-auto space-y-4">
             {previewMaterial.type === 'texto' && (previewMaterial as { content?: string }).content && (
               <div
-                className="prose prose-sm max-w-none rounded-xl p-4 border border-gray-200"
+                className="prose prose-sm max-w-none whitespace-pre-line rounded-xl p-4 border border-gray-200"
                 dangerouslySetInnerHTML={{ __html: sanitizeHtml((previewMaterial as { content?: string }).content || '') }}
               />
             )}
