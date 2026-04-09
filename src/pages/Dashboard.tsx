@@ -7,6 +7,7 @@ import { hexToRgba } from '../lib/menuColor';
 import { getLoginPath } from '../lib/basePath';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { getCurrentUser } from '../lib/storage';
+import { toCanonicalUserRole } from '../lib/roleNormalization';
 import { isVercelPortal } from '../lib/vercelFinance';
 import {
   getCourses,
@@ -79,6 +80,15 @@ const adminCards = [
     description: 'Atendimento e produtos'
   },
 ];
+
+/** Acesso à área de documentos em /gestao (contratos, alunos, etc.) — perfil secretaria. */
+const documentosGestaoCard = {
+  label: 'Documentos (gestão)',
+  path: '/gestao/documentos',
+  accent: 'sky',
+  icon: CardIconGestao,
+  description: 'Contratos, modelos e cadastros vinculados à escola',
+};
 
 const alunoCards = [
   {
@@ -157,19 +167,6 @@ const alunoCards = [
   },
 ];
 
-// Normaliza o role para português
-function normalizeRole(role: string): string {
-  if (role == null || typeof role !== 'string') return '';
-  const r = role.toLowerCase().trim();
-  if (['student', 'aluno'].includes(r)) return 'aluno';
-  if (['teacher', 'professor'].includes(r)) return 'professor';
-  if (['admin', 'administrator'].includes(r)) return 'admin';
-  if (['employee', 'funcionario', 'staff'].includes(r)) return 'funcionario';
-  if (['coordinator', 'coordenador'].includes(r)) return 'coordenador';
-  if (['secretary', 'secretaria'].includes(r)) return 'secretaria';
-  return r;
-}
-
 export default function Dashboard({ role }: { role?: string | null }) {
   const navigate = useNavigate();
   const { isPreviewMode, currentStudent, previewCourse, previewTurma } = useStudentPreview();
@@ -224,7 +221,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
   }, []);
 
   // Normaliza o role e aplica modo preview (evita crash se role for undefined)
-  const normalizedRole = normalizeRole(role ?? '');
+  const normalizedRole = toCanonicalUserRole(role ?? '');
   const effectiveRole = isPreviewMode ? 'aluno' : normalizedRole;
   const isStudent = effectiveRole === 'aluno' || effectiveRole === 'student';
 
@@ -411,7 +408,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
   if (effectiveRole === 'admin') {
     visibleCards = adminCards;
   } else if (effectiveRole === 'secretaria') {
-    visibleCards = [adminCards[0], adminCards[2]];
+    visibleCards = [adminCards[0], adminCards[2], documentosGestaoCard];
   } else if (effectiveRole === 'funcionario' || effectiveRole === 'coordenador') {
     visibleCards = [adminCards[0], adminCards[1]];
   } else {

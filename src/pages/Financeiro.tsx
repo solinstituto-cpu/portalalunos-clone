@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
 import { isVercelPortal } from '../lib/vercelFinance';
+import { normalizeAppRole } from '../lib/roleNormalization';
 import MinhasParcelasPage from '../features/financeiro-alunos/MinhasParcelasPage';
 
 const CLIPESCOLA_URL = 'https://www.clipescola.com.br/acesso/login.xhtml';
@@ -57,8 +58,10 @@ export default function Financeiro() {
 
   // Vercel: gestor financeiro próprio. Aluno vê Minhas Parcelas; staff redireciona para /gestao/financeiro-alunos
   const isVercel = isVercelPortal();
-  const role = typeof window !== 'undefined' ? (localStorage.getItem('role') || localStorage.getItem('userRole') || '') : '';
-  const isAluno = ['aluno', 'student', 'Student'].includes(role);
+  const role = typeof window !== 'undefined'
+    ? normalizeAppRole(localStorage.getItem('role') || localStorage.getItem('userRole') || '')
+    : '';
+  const isAluno = role === 'aluno';
   useEffect(() => {
     if (isVercel && !isAluno && !isPreviewMode) {
       navigate('/financeiro/alunos', { replace: true });

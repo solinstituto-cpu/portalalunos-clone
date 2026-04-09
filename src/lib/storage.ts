@@ -1,5 +1,7 @@
 // Simple localStorage-based storage for events and materials
 
+import { toCanonicalUserRole } from './roleNormalization';
+
 // Utility: sanitize user object before storing in localStorage
 // Removes large base64 photos that would exceed quota
 export function sanitizeUserForStorage(user: Record<string, unknown>): Record<string, unknown> {
@@ -1572,7 +1574,8 @@ export function getDefaultPermissions(role: UserRole): UserPermission[] {
       return [
         'courses_manage', 'students_manage', 'teachers_manage', 'schedule_manage',
         'materials_manage', 'exams_manage', 'rooms_manage', 'reports_view',
-        'students_view', 'schedule_view', 'materials_view', 'courses_view'
+        'students_view', 'schedule_view', 'materials_view', 'courses_view',
+        'delete_materials', 'delete_disciplines'
       ];
     
     case 'funcionario':
@@ -1614,7 +1617,8 @@ export function currentUserHasPermission(permission: UserPermission): boolean {
     const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
     if (!currentUser.id) return false;
     const perms = currentUser.permissions;
-    const list = Array.isArray(perms) && perms.length > 0 ? perms : getDefaultPermissions((currentUser.role as UserRole) || 'funcionario');
+    const roleForDefaults = toCanonicalUserRole(currentUser.role) as UserRole;
+    const list = Array.isArray(perms) && perms.length > 0 ? perms : getDefaultPermissions(roleForDefaults);
     return list.includes(permission);
   } catch {
     return false;

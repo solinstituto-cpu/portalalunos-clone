@@ -91,33 +91,14 @@ import PrevisaoReceitaPage from './features/financeiro-alunos/PrevisaoReceitaPag
 import FluxoCaixaPage from './features/financeiro-alunos/FluxoCaixaPage';
 import NotaFiscalPage from './features/financeiro-alunos/NotaFiscalPage';
 import { currentUserHasPermission } from './lib/storage';
+import { normalizeAppRole, toCanonicalUserRole } from './lib/roleNormalization';
 import './App.css';
 
-// Mapeamento de roles (inglês -> português e vice-versa)
-const roleAliases: Record<string, string[]> = {
-  'aluno': ['aluno', 'student', 'Student'],
-  'professor': ['professor', 'teacher', 'Teacher'],
-  'admin': ['admin', 'Admin', 'administrator'],
-  'funcionario': ['funcionario', 'employee', 'staff'],
-  'coordenador': ['coordenador', 'coordinator'],
-  'secretaria': ['secretaria', 'secretary'],
-};
-
-// Verifica se um role corresponde a um dos roles permitidos
+// Verifica se um role corresponde a um dos roles permitidos (acentos e variações do banco)
 function roleMatches(userRole: string, allowedRoles: string[]): boolean {
-  const normalizedUserRole = userRole.toLowerCase();
-  
-  for (const allowed of allowedRoles) {
-    // Verifica diretamente
-    if (normalizedUserRole === allowed.toLowerCase()) return true;
-    
-    // Verifica aliases
-    const aliases = roleAliases[allowed.toLowerCase()];
-    if (aliases && aliases.some(alias => alias.toLowerCase() === normalizedUserRole)) {
-      return true;
-    }
-  }
-  return false;
+  const u = normalizeAppRole(userRole);
+  if (!u) return false;
+  return allowedRoles.some((a) => u === normalizeAppRole(a));
 }
 
 function PrivateRoute({ children, allowed }: { children: ReactNode, allowed: string[] }) {
@@ -174,8 +155,19 @@ function App() {
   }, []);
 
   function handleLogin(newRole: string) {
-    localStorage.setItem('role', newRole);
-    setRole(newRole);
+    const canonical = toCanonicalUserRole(newRole);
+    localStorage.setItem('role', canonical);
+    setRole(canonical);
+    try {
+      const raw = localStorage.getItem('currentUser');
+      if (raw) {
+        const u = JSON.parse(raw) as { role?: string };
+        if (u && typeof u === 'object' && u.role !== undefined) {
+          u.role = canonical;
+          localStorage.setItem('currentUser', JSON.stringify(u));
+        }
+      }
+    } catch { /* ignore */ }
   }
 
   return (
@@ -190,7 +182,7 @@ function App() {
           <Route path="/login" element={<Login onLogin={handleLogin} role={role} />} />
           <Route path="/dashboard" element={role ? <ErrorBoundary><Dashboard role={role} /></ErrorBoundary> : <Navigate to="/login" replace />} />
           {/* Portal Pagamentos: aluno vê Minhas Parcelas; staff vê layout com menu lateral */}
-          <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador']}><ErrorBoundary><FinancePortalWrapper /></ErrorBoundary></PrivateRoute>}>
+          <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador','secretaria']}><ErrorBoundary><FinancePortalWrapper /></ErrorBoundary></PrivateRoute>}>
             <Route index element={<DashboardFinanceiroPage />} />
             <Route path="alunos" element={<FinanceiroAlunosPage />} />
             <Route path="pix" element={<PixCobrancasPage />} />
@@ -232,7 +224,7 @@ function App() {
           {/* Rotas genéricas depois */}
           <Route path="/materiais" element={<PrivateRoute allowed={['admin','professor','aluno']}><Materiais /></PrivateRoute>} />
           <Route path="/provas" element={<PrivateRoute allowed={['admin','professor','aluno']}><Provas /></PrivateRoute>} />
-          <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador']}><StaffLayout /></PrivateRoute>}>
+          <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador', 'secretaria']}><StaffLayout /></PrivateRoute>}>
             <Route index element={<StaffHome />} />
             <Route path="usuarios" element={<Usuarios />} />
             <Route path="alunos" element={<Alunos />} />

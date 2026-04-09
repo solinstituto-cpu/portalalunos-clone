@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
 import { 
-  getMaterials, upsertMaterial, deleteMaterial, getCourses, getDisciplinas, uploadMaterialFile,
+  getMaterials, upsertMaterial, deleteMaterial, deleteDisciplina, getCourses, getDisciplinas, uploadMaterialFile,
   type MaterialItem, type CourseItem, type DisciplinaItem 
 } from '../lib/supabaseService';
 import { uid, currentUserHasPermission } from '../lib/storage';
@@ -46,6 +46,11 @@ type MaterialFileItem = {
   url: string;
   size: number;
 };
+
+type DeleteConfirmState =
+  | null
+  | { kind: 'material'; id: string; title: string }
+  | { kind: 'disciplina'; id: string; name: string; materialCount: number };
 
 type FormState = {
   id?: string;
@@ -96,6 +101,8 @@ export default function MateriaisGestao() {
   const [selectedCourse, setSelectedCourse] = useState<string | null>(null);
   const [selectedDisciplina, setSelectedDisciplina] = useState<string | null>(null);
   const [filterText, setFilterText] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -177,6 +184,7 @@ export default function MateriaisGestao() {
   }, [form.courseId, allDisciplinas]);
 
   const canDeleteMaterials = currentUserHasPermission('delete_materials');
+  const canDeleteDisciplines = currentUserHasPermission('delete_disciplines');
 
   if (loading) {
     return (
@@ -266,10 +274,48 @@ export default function MateriaisGestao() {
     setOpen(true);
   }
 
-  async function remove(id: string) {
-    if (!confirm('Excluir este material?')) return;
-    await deleteMaterial(id);
-    await loadData();
+  function openDeleteMaterialConfirm(m: MaterialItem) {
+    setDeleteConfirm({ kind: 'material', id: m.id, title: m.title || 'Material sem título' });
+  }
+
+  async function executeConfirmedDelete() {
+    if (!deleteConfirm) return;
+    setDeleteBusy(true);
+    try {
+      if (deleteConfirm.kind === 'material') {
+        const ok = await deleteMaterial(deleteConfirm.id);
+        if (!ok) {
+          alert('Não foi possível excluir o material. Tente novamente ou verifique as permissões no Supabase.');
+          return;
+        }
+        setDeleteConfirm(null);
+        await loadData();
+        return;
+      }
+      const mats = items.filter((m) => m.disciplina_id === deleteConfirm.id);
+      for (const m of mats) {
+        const okMat = await deleteMaterial(m.id);
+        if (!okMat) {
+          alert('Falha ao excluir um dos materiais da disciplina. Recarregue a página e verifique o que restou.');
+          setDeleteConfirm(null);
+          await loadData();
+          return;
+        }
+      }
+      const disciplinaId = deleteConfirm.id;
+      const okDisc = await deleteDisciplina(disciplinaId);
+      if (!okDisc) {
+        alert('Os materiais foram removidos, mas não foi possível excluir o registro da disciplina (pode haver vínculos em turmas, agenda ou provas). Ajuste no cadastro ou no banco.');
+        setDeleteConfirm(null);
+        await loadData();
+        return;
+      }
+      setDeleteConfirm(null);
+      if (selectedDisciplina === disciplinaId) setSelectedDisciplina(null);
+      await loadData();
+    } finally {
+      setDeleteBusy(false);
+    }
   }
 
   function addFileFromInput(e: React.ChangeEvent<HTMLInputElement>) {
@@ -480,17 +526,36 @@ export default function MateriaisGestao() {
                 onClick={() => setSelectedDisciplina(disciplina.id)}
                 className="bg-white rounded-xl border border-gray-200 p-4 cursor-pointer hover:shadow-md hover:border-orange-300 transition-all"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-orange-100 flex items-center justify-center text-orange-600">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-lg bg-orange-100 flex items-center justify-center text-orange-600 shrink-0">
                       📝
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="font-semibold text-gray-900">{disciplina.name}</h4>
                       <p className="text-sm text-gray-500">{materials.length} material(is)</p>
                     </div>
                   </div>
-                  <span className="text-gray-400">→</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {canDeleteDisciplines && disciplina.id !== 'geral' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteConfirm({
+                            kind: 'disciplina',
+                            id: disciplina.id,
+                            name: disciplina.name || 'Disciplina',
+                            materialCount: materials.length,
+                          });
+                        }}
+                        className="px-3 py-1.5 text-sm text-red-600 border border-red-200 rounded-lg hover:bg-red-50"
+                      >
+                        Excluir disciplina
+                      </button>
+                    )}
+                    <span className="text-gray-400">→</span>
+                  </div>
                 </div>
               </div>
             ))
@@ -612,7 +677,8 @@ export default function MateriaisGestao() {
                     </button>
                     {canDeleteMaterials && (
                       <button 
-                        onClick={() => remove(material.id)}
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); openDeleteMaterialConfirm(material); }}
                         className="px-3 py-1.5 text-sm text-red-600 border border-red-200 rounded-lg hover:bg-red-50"
                       >
                         Excluir
@@ -814,6 +880,58 @@ export default function MateriaisGestao() {
       </Modal>
 
       {/* Modal de prévia do material */}
+      <Modal
+        open={!!deleteConfirm}
+        onClose={() => { if (!deleteBusy) setDeleteConfirm(null); }}
+        title={deleteConfirm?.kind === 'disciplina' ? 'Excluir disciplina' : 'Excluir material'}
+        maxWidth="md"
+        footer={
+          <div className="flex gap-2 justify-end flex-wrap">
+            <button
+              type="button"
+              className="border px-4 py-2 rounded-lg"
+              disabled={deleteBusy}
+              onClick={() => setDeleteConfirm(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 font-medium"
+              disabled={deleteBusy}
+              onClick={() => void executeConfirmedDelete()}
+            >
+              {deleteBusy ? 'Excluindo…' : 'Excluir definitivamente'}
+            </button>
+          </div>
+        }
+      >
+        {deleteConfirm?.kind === 'material' && (
+          <div className="space-y-3 text-gray-700">
+            <p className="font-medium text-gray-900">Esta ação não pode ser desfeita.</p>
+            <p>
+              O material <strong className="text-gray-900">{deleteConfirm.title}</strong> será removido permanentemente do sistema.
+            </p>
+            <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+              Alunos e professores deixarão de ver este item na lista de materiais.
+            </p>
+          </div>
+        )}
+        {deleteConfirm?.kind === 'disciplina' && (
+          <div className="space-y-3 text-gray-700">
+            <p className="font-medium text-gray-900">Esta ação não pode ser desfeita.</p>
+            <p>
+              A disciplina <strong className="text-gray-900">{deleteConfirm.name}</strong> será excluída e{' '}
+              <strong>{deleteConfirm.materialCount}</strong>{' '}
+              {deleteConfirm.materialCount === 1 ? 'material vinculado será removido' : 'materiais vinculados serão removidos'} permanentemente.
+            </p>
+            <p className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3">
+              Se esta disciplina estiver em uso em turmas, matrículas, agenda ou provas, a exclusão do cadastro pode falhar após remover os materiais. Nesse caso, ajuste esses vínculos antes ou use o cadastro de disciplinas.
+            </p>
+          </div>
+        )}
+      </Modal>
+
       <Modal
         open={!!previewMaterial}
         onClose={() => setPreviewMaterial(null)}

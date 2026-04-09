@@ -4,6 +4,7 @@ import { EnvelopeIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import { isSupabaseReady, supabase } from '../lib/supabase';
 import { validateLogin, sanitizeUserForStorage, safeSetItem } from '../lib/storage';
 import { setAuthToken } from '../lib/authToken';
+import { toCanonicalUserRole } from '../lib/roleNormalization';
 
 const STORAGE_PRIMARY = 'school_login_primary_color';
 const STORAGE_BUTTON = 'school_login_button_color';
@@ -147,17 +148,18 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
           const data = await res.json().catch(() => ({}));
           if (res.ok && data.token && data.user) {
             setAuthToken(data.token);
+            const canonicalRole = toCanonicalUserRole(data.user.role);
             const u = {
               id: data.user.id,
               name: data.user.name,
               email: data.user.email,
-              role: data.user.role,
+              role: canonicalRole,
             };
             const sanitized = sanitizeUserForStorage(u as unknown as Record<string, unknown>);
             safeSetItem('currentUser', JSON.stringify(sanitized));
             safeSetItem('userId', data.user.id);
             safeSetItem('username', data.user.email || data.user.id);
-            onLogin(data.user.role);
+            onLogin(canonicalRole);
             navigate('/dashboard', { replace: true });
             return;
           }

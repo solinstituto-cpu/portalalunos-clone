@@ -1,5 +1,6 @@
 import { supabase, type Database } from './supabase';
 import { sanitizeUserForStorage, safeSetItem } from './storage';
+import { toCanonicalUserRole } from './roleNormalization';
 
 // Tipos simplificados baseados no schema
 export type User = Database['public']['Tables']['users']['Row'];
@@ -789,7 +790,8 @@ export async function loginUser(email: string, password: string): Promise<User |
     // Permissões do Supabase (JSONB)
     const rawP = data.permissions;
     const permissions = rawP != null && Array.isArray(rawP) ? rawP : (typeof rawP === 'string' ? (() => { try { return JSON.parse(rawP); } catch { return []; } })() : []);
-    const role = data.role === 'student' ? 'aluno' : data.role === 'teacher' ? 'professor' : data.role;
+    const mappedRole = data.role === 'student' ? 'aluno' : data.role === 'teacher' ? 'professor' : data.role;
+    const role = toCanonicalUserRole(String(mappedRole ?? ''));
     const normalizedUser = {
       ...data,
       courseId: data.course_id,

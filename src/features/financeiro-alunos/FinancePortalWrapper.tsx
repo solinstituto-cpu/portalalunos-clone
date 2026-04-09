@@ -5,13 +5,13 @@
 import { Outlet } from 'react-router-dom';
 import Financeiro from '../../pages/Financeiro';
 import FinanceLayout from './FinanceLayout';
-
-const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'Admin', 'Funcionario', 'Coordenador'];
+import { toCanonicalUserRole } from '../../lib/roleNormalization';
 
 export default function FinancePortalWrapper() {
-  const role = typeof window !== 'undefined' ? (localStorage.getItem('role') || localStorage.getItem('userRole') || '') : '';
-  const isAluno = ['aluno', 'student', 'Student'].includes(role);
-  const isStaff = STAFF_ROLES.includes(role);
+  const raw = typeof window !== 'undefined' ? (localStorage.getItem('role') || localStorage.getItem('userRole') || '') : '';
+  const role = toCanonicalUserRole(raw);
+  const isAluno = role === 'aluno';
+  const isStaff = ['admin', 'funcionario', 'coordenador', 'secretaria'].includes(role);
 
   if (isAluno) {
     return <Financeiro />;

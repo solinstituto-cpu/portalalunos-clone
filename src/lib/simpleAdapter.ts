@@ -2,6 +2,7 @@
 import { supabase } from './supabase';
 import { sanitizeUserForStorage, safeSetItem } from './storage';
 import { clearSession } from './authToken';
+import { toCanonicalUserRole } from './roleNormalization';
 
 // 🔐 LOGIN DIRETO COM SUPABASE
 export async function loginUser(email: string, password: string) {
@@ -37,7 +38,8 @@ export async function loginUser(email: string, password: string) {
       // Permissões: Supabase JSONB pode vir como array ou string
       const rawP = data.permissions;
       const permissions = rawP != null && Array.isArray(rawP) ? rawP : (typeof rawP === 'string' ? (() => { try { return JSON.parse(rawP); } catch { return []; } })() : []);
-      const role = data.role === 'student' ? 'aluno' : data.role === 'teacher' ? 'professor' : data.role;
+      const mappedRole = data.role === 'student' ? 'aluno' : data.role === 'teacher' ? 'professor' : data.role;
+      const role = toCanonicalUserRole(String(mappedRole ?? ''));
       // Normalizar campos do Supabase para o formato esperado pelo app
       const normalizedUser = {
         ...data,

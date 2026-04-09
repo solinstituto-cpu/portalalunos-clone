@@ -7,12 +7,13 @@ import StudentPreviewModal from '../components/StudentPreviewModal';
 import { getLoginPath } from '../lib/basePath';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import { getCurrentUser, logAccess, currentUserHasPermission } from '../lib/storage';
+import { toCanonicalUserRole } from '../lib/roleNormalization';
 import { clearSession } from '../lib/authToken';
 import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
 import { getCachedMenuPrimary, hexToRgba, darkenHex } from '../lib/menuColor';
 
 const menu = [
-  { label: 'INÍCIO', path: '/gestao', roles: ['admin', 'funcionario', 'coordenador'] },
+  { label: 'INÍCIO', path: '/gestao', roles: ['admin', 'funcionario', 'coordenador', 'secretaria'] },
   { label: 'USUÁRIOS', path: '/gestao/usuarios', roles: ['admin'] },
   { label: 'ALUNOS', path: '/gestao/alunos', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: 'IMPORTAR ALUNOS', path: '/gestao/importar-alunos', roles: ['admin', 'funcionario', 'coordenador'] },
@@ -134,7 +135,9 @@ export default function StaffLayout() {
   }, [location.pathname]);
 
   // Obter papel do usuário atual
-  const currentRole = localStorage.getItem('userRole') || localStorage.getItem('role') || 'funcionario';
+  const currentRole = toCanonicalUserRole(
+    localStorage.getItem('userRole') || localStorage.getItem('role') || 'funcionario'
+  );
   
   // Filtrar menu baseado no papel e permissões específicas
   const availableMenuItems = menu.filter(item => {
