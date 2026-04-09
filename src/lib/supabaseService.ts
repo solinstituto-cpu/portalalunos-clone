@@ -1093,17 +1093,45 @@ export async function clearPlanningLessonFinanceOverride(planningLessonId: strin
 // =============================================================================
 
 export async function getMaterials(): Promise<MaterialItem[]> {
-  const { data, error } = await supabase
-    .from('materials')
-    .select('*')
-    .order('display_order', { ascending: true })
-    .order('created_at', { ascending: false });
-  
-  if (error) {
-    console.error('Erro ao carregar materiais:', error);
-    return [];
+  let from = 0;
+  const all: MaterialItem[] = [];
+
+  while (true) {
+    const to = from + SUPABASE_PAGE_SIZE - 1;
+    const { data, error } = await supabase
+      .from('materials')
+      .select('*')
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: false })
+      .range(from, to);
+
+    if (error) {
+      console.error(`Erro ao carregar materiais (offset ${from}):`, error);
+      return all;
+    }
+
+    const page = (data || []) as MaterialItem[];
+    all.push(...page);
+
+    if (page.length < SUPABASE_PAGE_SIZE) break;
+    from += SUPABASE_PAGE_SIZE;
   }
-  return data || [];
+
+  return all;
+}
+
+/** Conta materiais publicados (is_active !== false) sem limite de paginação. */
+export async function getPublishedMaterialsCount(): Promise<number> {
+  const { count, error } = await supabase
+    .from('materials')
+    .select('id', { count: 'exact', head: true })
+    .neq('is_active', false);
+
+  if (error) {
+    console.error('Erro ao contar materiais publicados:', error);
+    return 0;
+  }
+  return count || 0;
 }
 
 export async function upsertMaterial(material: Partial<MaterialItem>): Promise<MaterialItem | null> {

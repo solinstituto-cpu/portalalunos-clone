@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { getStudents, getEvents, getMaterials, getRecentAccessLogsFromSupabase, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type EventItem } from '../lib/supabaseService';
+import { getStudents, getEvents, getPublishedMaterialsCount, getRecentAccessLogsFromSupabase, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type EventItem } from '../lib/supabaseService';
 import { getRecentAccessLogs, type AccessLogItem } from '../lib/storage';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 
@@ -141,10 +141,10 @@ export default function StaffHome() {
   const loadStats = async () => {
     setLoading(true);
     try {
-      const [students, events, materials] = await Promise.all([
+      const [students, events, publishedMaterials] = await Promise.all([
         getStudents(),
         getEvents(),
-        getMaterials(),
+        getPublishedMaterialsCount(),
       ]);
 
       // Total de alunos (ativos: ativo ou status equivalente no banco)
@@ -182,11 +182,6 @@ export default function StaffHome() {
         todayStart.setHours(0, 0, 0, 0);
         todayAccess = getRecentAccessLogs(50).filter((log) => new Date(log.timestamp) >= todayStart).length;
       }
-
-      // Materiais publicados (considerar ativos ou todos se is_active não existir)
-      const publishedMaterials = materials.filter(
-        (m: { is_active?: boolean }) => m.is_active !== false
-      ).length;
 
       setStats((prev) => ({
         ...prev,
