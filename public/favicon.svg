@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sol">
+  <defs>
+    <!-- Disco: laranja → amarelo (alinhado à identidade Sol) -->
+    <linearGradient id="solDisco" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#ea580c"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+    <linearGradient id="solRaios" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#solRaios)">
+    <path d="M32 3 L37 15 L27 15 Z"/>
+    <path d="M32 61 L27 49 L37 49 Z"/>
+    <path d="M3 32 L15 27 L15 37 Z"/>
+    <path d="M61 32 L49 37 L49 27 Z"/>
+    <path d="M11 11 L20 17 L15 24 Z"/>
+    <path d="M53 53 L44 47 L49 40 Z"/>
+    <path d="M53 11 L49 24 L44 17 Z"/>
+    <path d="M11 53 L15 40 L20 47 Z"/>
+  </g>
+  <circle cx="32" cy="32" r="15" fill="url(#solDisco)"/>
+  <ellipse cx="24" cy="24" rx="6" ry="5" fill="#fff9c4" opacity="0.35"/>
+  <!-- S central: traço claro ajuda em 16–32px -->
+  <text
+    x="32"
+    y="32"
+    text-anchor="middle"
+    dominant-baseline="central"
+    font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif"
+    font-size="21"
+    font-weight="900"
+    fill="#9a3412"
+    stroke="#fffbeb"
+    stroke-width="1.25"
+    stroke-linejoin="round"
+    paint-order="stroke fill"
+  >S</text>
+</svg>

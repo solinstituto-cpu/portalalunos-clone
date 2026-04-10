@@ -430,7 +430,8 @@ export default function StudentMaterials() {
 
   // Modal de visualização de material
   if (viewingMaterial) {
-    const type = (viewingMaterial.type || 'link') as MaterialType;
+    const rawType = viewingMaterial.type || 'link';
+    const type = (rawType === 'pdf' ? 'documento' : rawType) as MaterialType;
     const videoUrl = viewingMaterial.url;
     let files: { id: string; name: string; type: string; url: string }[] = [];
     try {
@@ -488,6 +489,15 @@ export default function StudentMaterials() {
           {/* PDF/Documento */}
           {type === 'documento' && viewingMaterial.url && (
             <div className="space-y-4">
+              {viewingMaterial.content?.trim() && (
+                <div className="space-y-2">
+                  <h3 className={`text-sm font-semibold ${isDark ? 'text-blue-200' : 'text-gray-800'}`}>Complemento</h3>
+                  <div
+                    className={`prose prose-sm max-w-none whitespace-pre-line rounded-xl p-4 border ${isDark ? 'prose-invert border-white/20 bg-white/5' : 'border-orange-200 bg-orange-50/50 text-gray-800'}`}
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(viewingMaterial.content || '') }}
+                  />
+                </div>
+              )}
               <iframe
                 title={viewingMaterial.title}
                 src={isPptUrl(viewingMaterial.url) ? `https://docs.google.com/viewer?url=${encodeURIComponent(viewingMaterial.url)}&embedded=true` : viewingMaterial.url}

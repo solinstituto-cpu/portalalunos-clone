@@ -3,6 +3,15 @@ import { getMaterials as getSupabaseMaterials, getDisciplinas, getCourses, getTe
 import { getTeacherGiven, markMaterialGiven, unmarkMaterialGiven, getCurrentUser } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
 
+/** Remove scripts e atributos perigosos do HTML para exibição segura */
+function sanitizeHtml(html: string): string {
+  if (!html || typeof html !== 'string') return '';
+  return html
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/\s on\w+=["'][^"']*["']/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
 // Converte data: (base64) em Blob URL para abrir em iframe/aba sem ERR_CONNECTION_CLOSED ou "blocked"
 function dataUrlToBlobUrl(dataUrl: string): string {
   const parts = dataUrl.split(',');
@@ -40,7 +49,7 @@ export default function TeacherMaterials() {
   const currentUser = getCurrentUser();
   const userId = currentUser?.id || localStorage.getItem('userId') || 'prof';
   const [givenTick, setGivenTick] = useState(0);
-  const [pdfModal, setPdfModal] = useState<{ url: string; title: string; revoke?: () => void } | null>(null);
+  const [pdfModal, setPdfModal] = useState<{ url: string; title: string; content?: string; revoke?: () => void } | null>(null);
   const { theme } = useTheme();
   const isDark = theme === 'dark';
 
@@ -136,7 +145,7 @@ export default function TeacherMaterials() {
           url = openUrl;
         }
       }
-      setPdfModal({ url, title: m.title, revoke });
+      setPdfModal({ url, title: m.title, content: m.content?.trim() || undefined, revoke });
     }
   };
 
@@ -235,9 +244,18 @@ export default function TeacherMaterials() {
               <span className={`font-medium truncate ${isDark ? 'text-white' : 'text-gray-900'}`}>{pdfModal.title}</span>
               <button type="button" onClick={closePdfModal} className={isDark ? 'text-orange-300 hover:text-white text-xl leading-none' : 'text-gray-500 hover:text-gray-700 text-xl leading-none'}>×</button>
             </div>
-            <div className="flex-1 min-h-0 p-2">
-              <iframe title={pdfModal.title} src={pdfModal.url} className={`w-full h-[80vh] rounded border ${isDark ? 'border-white/20' : 'border-gray-200'}`} />
-              <p className={`text-xs mt-2 ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>
+            <div className="flex-1 min-h-0 p-2 overflow-y-auto space-y-4">
+              {pdfModal.content && (
+                <div className="space-y-2">
+                  <h3 className={`text-sm font-semibold ${isDark ? 'text-blue-200' : 'text-gray-800'}`}>Complemento</h3>
+                  <div
+                    className={`prose prose-sm max-w-none whitespace-pre-line rounded-xl p-4 border ${isDark ? 'prose-invert border-white/20 bg-white/5' : 'border-orange-200 bg-orange-50/50 text-gray-800'}`}
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(pdfModal.content) }}
+                  />
+                </div>
+              )}
+              <iframe title={pdfModal.title} src={pdfModal.url} className={`w-full h-[min(80vh,720px)] rounded border ${isDark ? 'border-white/20' : 'border-gray-200'}`} />
+              <p className={`text-xs ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>
                 Se o PDF não aparecer acima,{' '}
                 <a href={pdfModal.url} target="_blank" rel="noreferrer noopener" className="text-orange-500 hover:underline">abrir em nova aba</a>.
               </p>

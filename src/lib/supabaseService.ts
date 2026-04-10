@@ -194,7 +194,8 @@ export interface MaterialItem {
   description?: string;
   type: 'documento' | 'video' | 'link' | 'arquivo' | 'pdf' | 'texto';
   url?: string;
-  content?: string; // Conteúdo HTML/texto para tipo "texto"
+  /** HTML/texto: obrigatório para tipo "texto"; opcional complemento para tipo "documento" (PDF), exibido antes do anexo no portal do aluno. */
+  content?: string;
   files?: any[]; // JSONB no banco
   disciplina_id?: string;
   course_id?: string;

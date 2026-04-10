@@ -227,7 +227,10 @@ export default function MateriaisGestao() {
         course_id: form.courseId,
         disciplina_id: form.disciplinaId,
         url: form.type === 'texto' ? undefined : (form.url?.trim() || form.videoUrl?.trim() || undefined),
-        content: form.type === 'texto' ? (form.content?.trim() || undefined) : undefined,
+        content:
+          form.type === 'texto' || form.type === 'documento'
+            ? (form.content?.trim() || undefined)
+            : undefined,
         files: form.type === 'arquivo' ? form.files : [],
         display_order: form.displayOrder,
         is_active: true
@@ -884,6 +887,21 @@ export default function MateriaisGestao() {
             </div>
           )}
 
+          {form.type === 'documento' && (
+            <div>
+              <label className="text-xs text-gray-500">Complemento em HTML (opcional)</label>
+              <textarea
+                className="w-full border rounded p-2 font-mono text-sm min-h-[160px] mt-1"
+                placeholder="Texto ou HTML exibido acima do PDF no portal do aluno (resumos, iframes, links extras, etc.)"
+                value={form.content || ''}
+                onChange={(e) => setForm({ ...form, content: e.target.value })}
+              />
+              <p className="text-xs text-gray-400 mt-1">
+                O PDF continua sendo o arquivo principal; este bloco aparece primeiro e o anexo em seguida, como no tipo Texto/HTML.
+              </p>
+            </div>
+          )}
+
           {form.type === 'video' && (
             <div>
               <label className="text-xs text-gray-500">URL do vídeo (YouTube, Vimeo ou link direto .mp4/.webm)</label>
@@ -1040,12 +1058,20 @@ export default function MateriaisGestao() {
                 )}
               </div>
             )}
-            {previewMaterial.type === 'documento' && previewMaterial.url && (
-              <iframe
-                title={previewMaterial.title}
-                src={isPptUrl(previewMaterial.url) ? `https://docs.google.com/viewer?url=${encodeURIComponent(previewMaterial.url)}&embedded=true` : previewMaterial.url}
-                className="w-full h-[60vh] rounded-xl border border-gray-200"
-              />
+            {(previewMaterial.type === 'documento' || previewMaterial.type === 'pdf') && previewMaterial.url && (
+              <>
+                {(previewMaterial as { content?: string }).content?.trim() && (
+                  <div
+                    className="prose prose-sm max-w-none whitespace-pre-line rounded-xl p-4 border border-gray-200 mb-4"
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml((previewMaterial as { content?: string }).content || '') }}
+                  />
+                )}
+                <iframe
+                  title={previewMaterial.title}
+                  src={isPptUrl(previewMaterial.url) ? `https://docs.google.com/viewer?url=${encodeURIComponent(previewMaterial.url)}&embedded=true` : previewMaterial.url}
+                  className="w-full h-[60vh] rounded-xl border border-gray-200"
+                />
+              </>
             )}
             {previewMaterial.type === 'arquivo' && previewMaterial.files && Array.isArray(previewMaterial.files) && previewMaterial.files.length > 0 && (
               <ul className="space-y-2">
@@ -1060,7 +1086,7 @@ export default function MateriaisGestao() {
             {previewMaterial.type === 'link' && previewMaterial.url && (
               <p className="text-gray-600">Link externo: <a href={previewMaterial.url} target="_blank" rel="noopener noreferrer" className="text-orange-600 hover:underline">{previewMaterial.url}</a></p>
             )}
-            {previewMaterial.type !== 'texto' && previewMaterial.type !== 'video' && previewMaterial.type !== 'documento' && previewMaterial.type !== 'arquivo' && previewMaterial.type !== 'link' && (
+            {previewMaterial.type !== 'texto' && previewMaterial.type !== 'video' && previewMaterial.type !== 'documento' && previewMaterial.type !== 'pdf' && previewMaterial.type !== 'arquivo' && previewMaterial.type !== 'link' && (
               <p className="text-gray-500">Prévia não disponível para este tipo.</p>
             )}
           </div>
