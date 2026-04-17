@@ -4,6 +4,7 @@ import html2pdf from 'html2pdf.js';
 import { 
   getTurmas, getCourses, getDisciplinas, getStudents, getAllStudentUsers, upsertTurma, deleteTurma,
   getEnrollmentsByTurma, getEnrollmentStatuses, updateStudentDisciplinasForTurma,
+  ENROLLMENT_PROGRAM_LABELS, parseEnrollmentProgramType,
   type TurmaItem, type CourseItem, type DisciplinaItem, type StudentUserItem, type StudentItem,
   type StudentEnrollment, type EnrollmentStatus
 } from '../lib/supabaseService';
@@ -36,6 +37,10 @@ type TurmaEnrollmentScope = {
   mode: 'complete' | 'by_disciplina';
   disciplinaIds: string[];
 };
+
+function uniqueDisciplinaIds(ids: string[]): string[] {
+  return [...new Set(ids.filter(Boolean))];
+}
 
 export default function Turmas() {
   const [turmas, setTurmas] = useState<TurmaItem[]>([]);
@@ -300,6 +305,16 @@ export default function Turmas() {
     return turma.disciplina_id ? [turma.disciplina_id] : [];
   };
 
+  /** Mesmo conjunto de disciplinas da turma na matrícula = exibir como curso completo. */
+  const enrollmentCoversAllTurmaDisciplinas = (studentDiscIds: string[], turma: TurmaItem): boolean => {
+    const turmaIds = uniqueDisciplinaIds(getTurmaDisciplinaIds(turma));
+    if (turmaIds.length === 0) return false;
+    const studIds = uniqueDisciplinaIds(studentDiscIds);
+    if (studIds.length !== turmaIds.length) return false;
+    const set = new Set(studIds);
+    return turmaIds.every((id) => set.has(id));
+  };
+
   const openDisciplinasModal = (turma: TurmaItem) => {
     if (!turma.course_id) {
       alert('Esta turma precisa ter um curso vinculado.');
@@ -434,15 +449,36 @@ export default function Turmas() {
     );
   };
 
+  /** Curso livre / Pós-graduação ao lado do status na lista da turma. */
+  const enrollmentProgramLabelFor = (turma: TurmaItem, es: EnrollableStudent): string => {
+    const e = getEnrollmentForStudentInTurma(turma.id, es);
+    if (e) return ENROLLMENT_PROGRAM_LABELS[parseEnrollmentProgramType(e.enrollment_program_type)];
+    const stu = studentsFromTable.find((s) => s.user_id === es.id || s.id === es.id);
+    const tids = stu?.turma_ids;
+    const extra = stu?.enrollments_extra;
+    if (Array.isArray(tids) && Array.isArray(extra)) {
+      const ix = tids.indexOf(turma.id);
+      if (ix >= 0) {
+        return ENROLLMENT_PROGRAM_LABELS[
+          parseEnrollmentProgramType((extra[ix] as { enrollment_program_type?: unknown })?.enrollment_program_type)
+        ];
+      }
+    }
+    return ENROLLMENT_PROGRAM_LABELS.curso_livre;
+  };
+
   const getStudentScopeInTurma = (turma: TurmaItem, es: EnrollableStudent): TurmaEnrollmentScope => {
     const enrollment = getEnrollmentForStudentInTurma(turma.id, es);
     const disciplinaIds = Array.isArray(enrollment?.disciplina_ids)
       ? (enrollment?.disciplina_ids || []).filter(Boolean)
       : [];
-    if (disciplinaIds.length > 0) {
-      return { mode: 'by_disciplina', disciplinaIds };
+    if (disciplinaIds.length === 0) {
+      return { mode: 'complete', disciplinaIds: [] };
     }
-    return { mode: 'complete', disciplinaIds: [] };
+    if (enrollmentCoversAllTurmaDisciplinas(disciplinaIds, turma)) {
+      return { mode: 'complete', disciplinaIds: [] };
+    }
+    return { mode: 'by_disciplina', disciplinaIds };
   };
 
   const getTurmaEnrollmentBreakdown = (turma: TurmaItem) => {
@@ -1015,6 +1051,12 @@ export default function Turmas() {
                               );
                             })()}
                           </div>
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-600/50 dark:text-slate-200 border border-slate-200 dark:border-slate-500"
+                            title="Modalidade da matrícula"
+                          >
+                            {enrollmentProgramLabelFor(selectedTurmaForAlunos, s)}
+                          </span>
                           <EnrollmentStatusBadge statusId={s.statusId} size="sm" />
                         </div>
                         {s.enrollmentId && (

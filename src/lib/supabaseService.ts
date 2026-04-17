@@ -114,8 +114,12 @@ export interface StudentItem {
   /** Múltiplas matrículas (fonte única em students) — mesma ordem em ambos */
   course_ids?: string[] | null;
   turma_ids?: string[] | null;
-  /** Por matrícula: [{ disciplina_ids, enrollment_type }, ...] na mesma ordem que course_ids/turma_ids */
-  enrollments_extra?: { disciplina_ids?: string[]; enrollment_type?: 'complete' | 'by_disciplina' }[] | null;
+  /** Por matrícula: [{ disciplina_ids, enrollment_type, enrollment_program_type }, ...] na mesma ordem que course_ids/turma_ids */
+  enrollments_extra?: {
+    disciplina_ids?: string[];
+    enrollment_type?: 'complete' | 'by_disciplina';
+    enrollment_program_type?: 'curso_livre' | 'pos_graduacao';
+  }[] | null;
   enrollment_date?: string;
   status: 'ativo' | 'inativo' | 'trancado' | 'formado';
   materials_access?: boolean;
@@ -2122,6 +2126,19 @@ export async function getStudentAttendanceStats(studentId: string): Promise<{
 // STUDENT ENROLLMENTS (Matrículas - múltiplos cursos/turmas e disciplinas por turma)
 // =============================================================================
 
+/** Modalidade acadêmica da matrícula (exibida em Turmas / cadastro do aluno). */
+export type EnrollmentProgramType = 'curso_livre' | 'pos_graduacao';
+
+export const ENROLLMENT_PROGRAM_LABELS: Record<EnrollmentProgramType, string> = {
+  curso_livre: 'Curso livre',
+  pos_graduacao: 'Pós-graduação',
+};
+
+export function parseEnrollmentProgramType(v: unknown): EnrollmentProgramType {
+  if (v === 'pos_graduacao') return 'pos_graduacao';
+  return 'curso_livre';
+}
+
 export interface StudentEnrollment {
   id: string;
   user_id?: string;
@@ -2129,6 +2146,8 @@ export interface StudentEnrollment {
   course_id: string;
   turma_id: string;
   disciplina_ids: string[];
+  /** Curso livre ou pós-graduação (coluna `enrollment_program_type` no Supabase). */
+  enrollment_program_type?: EnrollmentProgramType | null;
   // Campos de status
   status_id?: string | null;
   status_changed_at?: string | null;
@@ -2190,7 +2209,8 @@ export async function getStudentEnrollments(userId?: string, studentId?: string)
       student_id: student.id,
       course_id,
       turma_id: tids[i] || '',
-      disciplina_ids: extra[i]?.disciplina_ids ?? []
+      disciplina_ids: extra[i]?.disciplina_ids ?? [],
+      enrollment_program_type: parseEnrollmentProgramType(extra[i]?.enrollment_program_type),
     }));
   }
   if (student.course_id && student.turma_id) {
@@ -2200,7 +2220,8 @@ export async function getStudentEnrollments(userId?: string, studentId?: string)
       student_id: student.id,
       course_id: student.course_id,
       turma_id: student.turma_id,
-      disciplina_ids: []
+      disciplina_ids: [],
+      enrollment_program_type: 'curso_livre' as EnrollmentProgramType,
     }];
   }
   return [];
@@ -2221,7 +2242,8 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
   const row: Record<string, unknown> = {
     course_id: enrollment.course_id,
     turma_id: enrollment.turma_id,
-    disciplina_ids: enrollment.disciplina_ids || []
+    disciplina_ids: enrollment.disciplina_ids || [],
+    enrollment_program_type: parseEnrollmentProgramType(enrollment.enrollment_program_type),
   };
   if (enrollment.user_id) row.user_id = enrollment.user_id;
   if (enrollment.student_id) row.student_id = enrollment.student_id;
@@ -2249,7 +2271,15 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
       console.error('Erro ao atualizar matrícula:', error);
       return null;
     }
-    return data ? { ...data, disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [] } : null;
+    return data
+      ? {
+          ...data,
+          disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [],
+          enrollment_program_type: parseEnrollmentProgramType(
+            (data as { enrollment_program_type?: unknown }).enrollment_program_type
+          ),
+        }
+      : null;
   } else {
     const { data, error } = await supabase
       .from('student_enrollments')
@@ -2260,7 +2290,15 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
       console.error('Erro ao criar matrícula:', error);
       return null;
     }
-    return data ? { ...data, disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [] } : null;
+    return data
+      ? {
+          ...data,
+          disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [],
+          enrollment_program_type: parseEnrollmentProgramType(
+            (data as { enrollment_program_type?: unknown }).enrollment_program_type
+          ),
+        }
+      : null;
   }
 }
 
@@ -2331,6 +2369,9 @@ export async function ensureStudentEnrolledInTurma(
       course_id: courseId,
       turma_id: turmaId,
       disciplina_ids: [disciplinaId],
+      enrollment_program_type: parseEnrollmentProgramType(
+        idx >= 0 ? (extra[idx] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type : undefined
+      ),
     });
     if (insErr) {
       console.error('Erro ao criar matrícula:', insErr);
@@ -2420,21 +2461,25 @@ export async function updateStudentDisciplinasForTurma(
         : row.turma_id
           ? [row.turma_id]
           : [];
-    const ex: { disciplina_ids: string[]; enrollment_type?: 'complete' | 'by_disciplina' }[] = Array.isArray(row.enrollments_extra)
+    const ex: {
+      disciplina_ids: string[];
+      enrollment_type?: 'complete' | 'by_disciplina';
+      enrollment_program_type?: EnrollmentProgramType;
+    }[] = Array.isArray(row.enrollments_extra)
       ? row.enrollments_extra.map((e) => ({
           ...(typeof e === 'object' && e ? (e as Record<string, unknown>) : {}),
           disciplina_ids: [...(e?.disciplina_ids || [])],
         }))
       : [];
     while (ex.length < tids.length) {
-      ex.push({ disciplina_ids: [] });
+      ex.push({ disciplina_ids: [], enrollment_program_type: 'curso_livre' });
     }
 
     let idx = tids.indexOf(turmaId);
     if (idx < 0) {
       cids = [...cids, courseId];
       tids = [...tids, turmaId];
-      ex.push({ disciplina_ids: [...disciplinaIds] });
+      ex.push({ disciplina_ids: [...disciplinaIds], enrollment_program_type: 'curso_livre' });
       idx = tids.length - 1;
     } else {
       ex[idx] = { ...ex[idx], disciplina_ids: [...disciplinaIds] };
@@ -2476,6 +2521,9 @@ export async function updateStudentDisciplinasForTurma(
         course_id: courseId,
         turma_id: turmaId,
         disciplina_ids: disciplinaIds,
+        enrollment_program_type: parseEnrollmentProgramType(
+          (ex[idx] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type
+        ),
       });
       if (e3) console.error('student_enrollments insert:', e3);
     }
@@ -2522,6 +2570,9 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
       course_id: row.course_id,
       turma_id: row.turma_id,
       disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
+      enrollment_program_type: parseEnrollmentProgramType(
+        (row as { enrollment_program_type?: unknown }).enrollment_program_type
+      ),
       status_id: row.status_id,
       status_changed_at: row.status_changed_at,
       status_reason: row.status_reason,
@@ -2564,7 +2615,10 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
             student_id: s.id,
             course_id: cids[i] || '',
             turma_id: tid,
-            disciplina_ids: extra[i]?.disciplina_ids ?? []
+            disciplina_ids: extra[i]?.disciplina_ids ?? [],
+            enrollment_program_type: parseEnrollmentProgramType(
+              (extra[i] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type
+            ),
           });
         }
       });
@@ -2575,7 +2629,8 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
         student_id: s.id,
         course_id: legacy.course_id || cids[0] || '',
         turma_id: legacy.turma_id || turmaId,
-        disciplina_ids: []
+        disciplina_ids: [],
+        enrollment_program_type: 'curso_livre',
       });
     }
   }
@@ -2606,6 +2661,9 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
     course_id: row.course_id,
     turma_id: row.turma_id,
     disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
+    enrollment_program_type: parseEnrollmentProgramType(
+      (row as { enrollment_program_type?: unknown }).enrollment_program_type
+    ),
     num_parcelas: row.num_parcelas,
     data_vencimento: row.data_vencimento,
     valor_sem_desconto: row.valor_sem_desconto,
@@ -2635,6 +2693,9 @@ export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
     course_id: row.course_id,
     turma_id: row.turma_id,
     disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
+    enrollment_program_type: parseEnrollmentProgramType(
+      (row as { enrollment_program_type?: unknown }).enrollment_program_type
+    ),
     status_id: row.status_id,
     status_changed_at: row.status_changed_at,
     status_reason: row.status_reason,
@@ -2672,6 +2733,9 @@ export async function getEnrollmentById(enrollmentId: string): Promise<StudentEn
     course_id: data.course_id,
     turma_id: data.turma_id,
     disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [],
+    enrollment_program_type: parseEnrollmentProgramType(
+      (data as { enrollment_program_type?: unknown }).enrollment_program_type
+    ),
     status_id: data.status_id,
     status_changed_at: data.status_changed_at,
     status_reason: data.status_reason,
@@ -2823,6 +2887,7 @@ export async function updateEnrollmentStatus(
         status_changed_at: new Date().toISOString(),
         status_reason: reason || null,
         transferred_to_turma_id: transferredToTurmaId || null,
+        enrollment_program_type: 'curso_livre',
       })
       .select()
       .single();

@@ -11,7 +11,9 @@ import { setPasswordViaApi } from '../lib/setPasswordApi';
 import { getCourses, getTurmas, getDisciplinas, getStudent, upsertStudent, deleteStudent, 
   getStudentEnrollments, upsertTurma, upsertTeacher, getEnrollmentsFromTable, upsertStudentEnrollment,
   uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses, getUsers as getUsersFromSupabase, getAllEnrollments,
-  type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus, type StudentEnrollment, type StudentItem } from '../lib/supabaseService';
+  parseEnrollmentProgramType,
+  type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus, type StudentEnrollment, type StudentItem,
+  type EnrollmentProgramType } from '../lib/supabaseService';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
 
 // Mapeamento de roles: Frontend (português) <-> Supabase (inglês)
@@ -98,6 +100,20 @@ function enrollmentTypeFromStudentRow(
   return disciplinaIds.length > 0 ? 'by_disciplina' : 'complete';
 }
 
+function programTypeFromRow(
+  turmaId: string,
+  enrollment: Pick<StudentEnrollment, 'enrollment_program_type'>,
+  student: StudentItem | null | undefined
+): EnrollmentProgramType {
+  const fromTable = enrollment.enrollment_program_type;
+  if (fromTable === 'pos_graduacao' || fromTable === 'curso_livre') return fromTable;
+  const tids = Array.isArray(student?.turma_ids) ? student.turma_ids : [];
+  const extra = Array.isArray(student?.enrollments_extra) ? student.enrollments_extra : [];
+  const idx = tids.indexOf(turmaId);
+  if (idx >= 0) return parseEnrollmentProgramType(extra[idx]?.enrollment_program_type);
+  return 'curso_livre';
+}
+
 function disciplinaIdsPersistedForDb(e: {
   enrollmentType: LocalEnrollmentType;
   disciplinaIds: string[];
@@ -107,11 +123,12 @@ function disciplinaIdsPersistedForDb(e: {
 }
 
 function buildEnrollmentsExtraPayload(
-  enrollments: Array<{ enrollmentType: LocalEnrollmentType; disciplinaIds: string[] }>
+  enrollments: Array<{ enrollmentType: LocalEnrollmentType; disciplinaIds: string[]; programType: EnrollmentProgramType }>
 ) {
   return enrollments.map((e) => ({
     disciplina_ids: disciplinaIdsPersistedForDb(e),
     enrollment_type: e.enrollmentType,
+    enrollment_program_type: e.programType ?? 'curso_livre',
   }));
 }
 
@@ -134,6 +151,7 @@ export default function Usuarios() {
     turmaId: string; 
     enrollmentType: 'complete' | 'by_disciplina';
     disciplinaIds: string[];
+    programType: EnrollmentProgramType;
     statusId?: string; // Status da matrícula
     // Campos financeiros por matrícula
     numParcelas: number | '';
@@ -308,6 +326,7 @@ export default function Usuarios() {
               turmaId: e.turma_id || '',
               enrollmentType: enrollmentTypeFromStudentRow(e.turma_id || '', e.disciplina_ids || [], student),
               disciplinaIds: e.disciplina_ids || [],
+              programType: programTypeFromRow(e.turma_id || '', e, student),
               statusId: e.status_id || undefined,
               numParcelas: e.num_parcelas ?? '',
               dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
@@ -580,6 +599,7 @@ export default function Usuarios() {
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
               disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
+              enrollment_program_type: enrollment.programType,
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -728,6 +748,7 @@ export default function Usuarios() {
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
               disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
+              enrollment_program_type: enrollment.programType,
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -873,6 +894,7 @@ export default function Usuarios() {
         turmaId: e.turma_id || '',
         enrollmentType: enrollmentTypeFromStudentRow(e.turma_id || '', e.disciplina_ids || [], student),
         disciplinaIds: e.disciplina_ids || [],
+        programType: programTypeFromRow(e.turma_id || '', e, student),
         statusId: e.status_id || undefined,
         numParcelas: e.num_parcelas ?? '',
         dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
@@ -1526,6 +1548,7 @@ export default function Usuarios() {
                               turmaId: '', 
                               enrollmentType: 'complete',
                               disciplinaIds: [],
+                              programType: 'curso_livre',
                               statusId: defaultStatus?.id || '',
                               numParcelas: '',
                               dataVencimento: '',
@@ -1636,6 +1659,22 @@ export default function Usuarios() {
                                   </button>
                                 ))}
                               </div>
+                            </div>
+
+                            <div className="mb-3">
+                              <label className="block text-xs font-medium text-gray-700 mb-1">Modalidade</label>
+                              <select
+                                value={enrollment.programType}
+                                onChange={(e) => {
+                                  const updated = [...enrollments];
+                                  updated[idx].programType = e.target.value as EnrollmentProgramType;
+                                  setEnrollments(updated);
+                                }}
+                                className="w-full max-w-xs px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-orange-500 bg-white text-gray-900"
+                              >
+                                <option value="curso_livre">Curso livre</option>
+                                <option value="pos_graduacao">Pós-graduação</option>
+                              </select>
                             </div>
 
                             {enrollment.turmaId && (
