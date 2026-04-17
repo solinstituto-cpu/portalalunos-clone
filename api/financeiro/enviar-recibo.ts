@@ -5,7 +5,7 @@
  * Requer: Authorization Bearer (JWT) com role de staff.
  */
 import { createClient } from '@supabase/supabase-js';
-import { getAuthPayload, jsonResponse } from '../lib/requireAuth.js';
+import { getAuthPayload, jsonResponse } from '../../server/lib/requireAuth.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 

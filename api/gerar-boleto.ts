@@ -5,8 +5,8 @@
  * Segurança: Origin; userId do JWT (Authorization) ou do body; studentId deve pertencer ao userId.
  */
 import { createClient } from '@supabase/supabase-js';
-import { getAuthPayload } from './lib/requireAuth.js';
-import { mirrorMercadoPagoBankCharge } from './lib/mirrorMercadoPagoCharge.js';
+import { getAuthPayload } from '../server/lib/requireAuth.js';
+import { mirrorMercadoPagoBankCharge } from '../server/lib/mirrorMercadoPagoCharge.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 

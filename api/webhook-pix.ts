@@ -4,7 +4,7 @@
  * Configurar no painel MP: https://drmschool.com.br/api/webhook-pix (ou sua URL)
  */
 import { createClient } from '@supabase/supabase-js';
-import { markMercadoPagoBankChargePaid } from './lib/bankChargesDb.js';
+import { markMercadoPagoBankChargePaid } from '../server/lib/bankChargesDb.js';
 
 export const config = {
   maxDuration: 30,
