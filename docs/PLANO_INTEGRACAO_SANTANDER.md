@@ -2,6 +2,13 @@
 
 Este documento descreve como integrar o financeiro do portal com o Banco Santander, mantendo a baixa automatica de parcelas.
 
+## O que ja da para fazer **sem** conta Santander (preparacao)
+
+1. **SQL:** executar `supabase-santander-prep.sql` e em seguida `supabase-santander-rls.sql` no Supabase.
+2. **Codigo:** tipos e helpers em `src/lib/bankCharges.ts`, `src/lib/financeProvider.ts`; persistencia auxiliar em `api/lib/bankChargesDb.ts` (gravacao em `bank_*` quando o fluxo tiver dados — ex.: futuro espelhamento do Mercado Pago ou testes).
+3. **Config:** definir no Vercel apenas placeholders documentados em `docs/CONFIGURACAO-FINANCEIRO.md` secao Santander (`FINANCE_PROVIDER`, `VITE_FINANCE_PROVIDER`); manter `mercado_pago` ate ter credenciais.
+4. **Fase 2 em diante** (chamadas API Santander, webhook real): depende de credenciais e homologacao no banco.
+
 ## Objetivo
 
 - Gerar cobrancas (PIX e boleto) via Santander.

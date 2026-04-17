@@ -18,6 +18,7 @@ Use este checklist quando for ativar Santander em homologacao/producao.
 ## 3) Banco de dados
 
 - [ ] Script `supabase-santander-prep.sql` executado.
+- [ ] Script `supabase-santander-rls.sql` executado (RLS leitura anon).
 - [ ] Tabelas `bank_charges` e `bank_webhook_events` criadas.
 - [ ] Indices e constraints validados.
 

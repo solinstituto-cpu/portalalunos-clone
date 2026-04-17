@@ -1,5 +1,8 @@
 -- Preparacao para futura integracao bancaria (Santander ou outros provedores)
 -- Nao substitui tabelas atuais de PIX/BOLETO; adiciona camada unificada.
+--
+-- Nao exige credenciais do banco: pode rodar no Supabase a qualquer momento.
+-- Apos este script, rode tambem `supabase-santander-rls.sql` (leitura anon, escrita so API).
 
 -- 1) Cobrancas unificadas por provedor
 CREATE TABLE IF NOT EXISTS bank_charges (

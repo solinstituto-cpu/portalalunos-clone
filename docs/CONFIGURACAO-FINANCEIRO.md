@@ -87,6 +87,8 @@ Para o botão "Enviar lembretes" no Relatório de Inadimplência:
 | `VITE_SUPABASE_URL` | Sim | URL (frontend) |
 | `VITE_SUPABASE_ANON_KEY` | Sim | Chave anônima (frontend) |
 | `VITE_NOTIFICATION_CRON_SECRET` | Para lembretes | Mesmo valor do Supabase |
+| `FINANCE_PROVIDER` | Opcional (futuro Santander) | `mercado_pago` (padrão) |
+| `VITE_FINANCE_PROVIDER` | Opcional (frontend) | `mercado_pago` (padrão) |
 
 ---
 
@@ -103,3 +105,30 @@ Para usar o botão **Renegociar** em Financeiro Alunos (alterar data/valor de pa
 
 A emissão de nota fiscal exige certificado digital A1 e integração com provedor (NFE.io, Focus NFe, etc.).  
 Veja a página **Portal Pagamentos → Nota Fiscal** para o guia de integração e provedores recomendados.
+
+---
+
+## 8. Preparação Santander (sem credenciais ainda)
+
+Use isto **antes** de ter Client ID / certificado do banco. Não altera o comportamento atual do Mercado Pago se as variáveis abaixo não forem mudadas.
+
+### 8.1 Scripts no Supabase (SQL Editor)
+
+1. `supabase-santander-prep.sql` — cria `bank_charges` e `bank_webhook_events` (conciliação e idempotência de webhooks).
+2. `supabase-santander-rls.sql` — RLS: `anon` só **SELECT**; escrita apenas pelas APIs com **service role**.
+
+### 8.2 Variáveis de ambiente (placeholders)
+
+| Variável | Onde | Valor até ter Santander |
+|----------|------|-------------------------|
+| `FINANCE_PROVIDER` | Vercel (server / APIs) | `mercado_pago` (padrão) |
+| `VITE_FINANCE_PROVIDER` | Vercel (build frontend) | `mercado_pago` ou omitir |
+| `SANTANDER_ENABLED` | Vercel | `false` ou omitir |
+
+Quando o banco liberar credenciais, siga `docs/PLANO_INTEGRACAO_SANTANDER.md` e `docs/CHECKLIST_GO_LIVE_SANTANDER.md`; as variáveis específicas da API Santander serão documentadas na mesma seção na Fase 2.
+
+### 8.3 Código de apoio (repositório)
+
+- `src/lib/bankCharges.ts` — tipos e `buildFinanceSystemRef` / `parseFinanceSystemRef` para correlacionar parcela ↔ webhook.
+- `src/lib/financeProvider.ts` — leitura de `VITE_FINANCE_PROVIDER` no cliente.
+- `api/lib/bankChargesDb.ts` — funções `insertBankCharge` e `insertBankWebhookEvent` para uso futuro nas rotas de cobrança/webhook (não chamam o Santander).
