@@ -58,6 +58,7 @@ import StudentContato from './student/StudentContato';
 import MinhasParcelasPage from './features/financeiro-alunos/MinhasParcelasPage';
 import StudentRecados from './student/StudentRecados';
 import StudentDocumentos from './student/StudentDocumentos';
+import StudentManual from './student/StudentManual';
 import { TeacherLayout, TeacherHome, TeacherAgenda, TeacherAttendance, TeacherMaterials, TeacherRecados, TeacherNotasPraticas } from './teacher';
 import TeacherPerfil from './teacher/TeacherPerfil';
 // Secretaria imports
@@ -207,6 +208,7 @@ function App() {
           {/* Portal do Aluno Real (acessível também em modo "Visualizar como Aluno") */}
           <Route path="/aluno" element={<StudentPortalRoute><StudentLayout /></StudentPortalRoute>}>
             <Route index element={<StudentHome />} />
+            <Route path="manual" element={<StudentManual />} />
             <Route path="materiais" element={<StudentMaterials />} />
             <Route path="explorar-cursos" element={<StudentExplorarCursos />} />
             <Route path="agenda" element={<StudentAgenda />} />

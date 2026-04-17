@@ -5,10 +5,12 @@ import {
   getTeachers, getDisciplinas, getTurmas, getRooms, getCourses,
   getHolidays, findHolidayBlockingDate,
   getStudents, getAttendance, upsertAttendanceBatch,
+  getEnrollmentStatuses, getEnrollmentsByTurma,
   type EventItem, type TeacherItem, 
   type DisciplinaItem, type TurmaItem, type RoomItem, type CourseItem,
   type AttendanceItem
 } from '../lib/supabaseService';
+import { resolveLaunchAllowedStatusIds, filterStudentsForTurmaLaunch } from '../lib/enrollmentLaunchFilter';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import type { EventTypeConfig } from '../features/documentos/types';
 import { uid, randomUUID } from '../lib/storage';
@@ -174,6 +176,7 @@ export default function Agenda() {
   const [eventForFrequencia, setEventForFrequencia] = useState<EventItem | null>(null);
   const [studentAttendances, setStudentAttendances] = useState<StudentAttendanceRow[]>([]);
   const [savingFrequencia, setSavingFrequencia] = useState(false);
+  const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
   // Configurações da escola: horário do calendário e tipos de aula
   const [agendaStartHour, setAgendaStartHour] = useState(7);
   const [agendaEndHour, setAgendaEndHour] = useState(20);
@@ -211,7 +214,7 @@ export default function Agenda() {
 
   const loadData = async () => {
     setLoading(true);
-    const [eventsData, teachersData, disciplinasData, turmasData, coursesData, roomsData, holidaysData, schoolSettings, studentsData, attendanceData] = await Promise.all([
+    const [eventsData, teachersData, disciplinasData, turmasData, coursesData, roomsData, holidaysData, schoolSettings, studentsData, attendanceData, enrollmentStatuses] = await Promise.all([
       getEvents(),
       getTeachers(),
       getDisciplinas(),
@@ -222,7 +225,10 @@ export default function Agenda() {
       getSchoolSettings(),
       getStudents(),
       getAttendance(),
+      getEnrollmentStatuses(),
     ]);
+    const { ids: allowedLaunchIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
+    setLaunchAllowedStatusIds(allowedLaunchIds);
     setEvents(eventsData);
     setTeachers(teachersData);
     setDisciplinas(disciplinasData);
@@ -681,11 +687,21 @@ export default function Agenda() {
     return list.map(s => ({ id: s.id, name: s.name }));
   }
 
-  function openFrequenciaModal(calEvent: { id: string }) {
+  async function openFrequenciaModal(calEvent: { id: string }) {
     const ev = events.find(e => e.id === calEvent.id);
     if (!ev) return;
     setEventForFrequencia(ev);
-    const turmaStudents = ev.turma_id ? getStudentsForTurma(ev.turma_id) : [];
+    let turmaStudents = ev.turma_id ? getStudentsForTurma(ev.turma_id) : [];
+    if (launchAllowedStatusIds.size > 0 && ev.turma_id) {
+      const enrollments = await getEnrollmentsByTurma(ev.turma_id);
+      turmaStudents = filterStudentsForTurmaLaunch(
+        turmaStudents,
+        enrollments,
+        ev.turma_id,
+        ev.course_id,
+        launchAllowedStatusIds
+      );
+    }
     const existing = attendance.filter(a => a.event_id === ev.id);
     const rows: StudentAttendanceRow[] = turmaStudents.map(student => {
       const rec = existing.find(a => a.student_id === student.id || a.user_id === student.id);
@@ -1317,7 +1333,7 @@ export default function Agenda() {
         }}
         onEdit={(ev: any) => edit(events.find(e => e.id === ev.id)!)}
         onDelete={(id: string) => openDeleteFlow(id)}
-        onFrequencia={(ev) => openFrequenciaModal(ev)}
+        onFrequencia={(ev) => void openFrequenciaModal(ev)}
         getEventStudentNames={(ev) => getStudentsForTurma((ev as { turmaId?: string; turma_id?: string }).turmaId ?? (ev as { turma_id?: string }).turma_id ?? '').map(s => s.name)}
         onEventDrop={handleEventDrop}
       />

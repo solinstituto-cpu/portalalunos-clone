@@ -68,6 +68,9 @@ export {
   batchUpsertPracticalGrades,
   // Cálculo de Média
   calculateStudentGrade,
+  filterManualProvaGradesForDisciplina,
+  pickManualProvaScoreFromLoadedGrades,
+  mergeStudentGradeSummaryWithManualProva,
   // Relatórios
   getClassGrades,
   getStudentAllGrades

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getCurrentUser, type SystemUserItem } from '../lib/storage';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
-import { getMaterials, getDisciplinas, getCourses, getStudentEnrollments, getEnrollmentsFromTable, getTurmas, type MaterialItem, type DisciplinaItem, type CourseItem, type StudentEnrollment, type TurmaItem } from '../lib/supabaseService';
+import { getMaterials, getDisciplinas, getCourses, getPortalStudentEnrollments, getTurmas, type MaterialItem, type DisciplinaItem, type CourseItem, type StudentEnrollment, type TurmaItem } from '../lib/supabaseService';
 import { useTheme } from '../contexts/ThemeContext';
 
 type MaterialType = 'video' | 'documento' | 'arquivo' | 'link' | 'texto';
@@ -295,15 +295,13 @@ export default function StudentMaterials() {
       setAccessBlocked(false);
       const viewed: string[] = [];
       try {
-        const [allMaterials, disciplinasData, coursesData, enrollmentsFromTable, enrollmentsLegacy, turmas] = await Promise.all([
+        const [allMaterials, disciplinasData, coursesData, enrollments, turmas] = await Promise.all([
           getMaterials(),
           getDisciplinas(),
           getCourses(),
-          getEnrollmentsFromTable(currentStudent.id),
-          getStudentEnrollments(currentStudent.id),
+          getPortalStudentEnrollments(currentStudent.id),
           getTurmas(),
         ]);
-        const enrollments = enrollmentsFromTable?.length ? enrollmentsFromTable : enrollmentsLegacy;
         const { allowedDisciplinaIds, allowedCourseIds } = getAllowedDisciplinaAndCourseIds(enrollments, turmas);
         setBaseData({
           materials: allMaterials,
@@ -338,17 +336,15 @@ export default function StudentMaterials() {
     }
 
     try {
-      const [allMaterials, disciplinasData, coursesData, enrollmentsFromTable, enrollmentsLegacy, turmas] = await Promise.all([
+      const [allMaterials, disciplinasData, coursesData, enrollments, turmas] = await Promise.all([
         getMaterials(),
         getDisciplinas(),
         getCourses(),
-        getEnrollmentsFromTable(user.id),
-        getStudentEnrollments(user.id),
+        getPortalStudentEnrollments(user.id),
         getTurmas(),
       ]);
       const storedViewed = localStorage.getItem('viewedMaterials');
       const viewed = storedViewed ? JSON.parse(storedViewed) : [];
-      const enrollments = enrollmentsFromTable?.length ? enrollmentsFromTable : enrollmentsLegacy;
       const { allowedDisciplinaIds, allowedCourseIds } = getAllowedDisciplinaAndCourseIds(enrollments, turmas);
       setBaseData({
         materials: allMaterials,

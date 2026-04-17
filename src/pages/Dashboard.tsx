@@ -14,7 +14,7 @@ import {
   getTurmas,
   getEvents,
   getMaterials,
-  getStudentEnrollments,
+  getPortalStudentEnrollments,
   getDisciplinas,
   getAttendanceByStudent,
   getEnrollmentsFromTable,
@@ -268,9 +268,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
         const [events, materials, enrollments, disciplinas, courses, attendance] = await Promise.all([
           getEvents(),
           getMaterials(),
-          isPreviewMode && currentStudent
-            ? getEnrollmentsFromTable(currentStudent.id, currentStudent.id)
-            : getStudentEnrollments(effectiveUserId),
+          getPortalStudentEnrollments(effectiveUserId),
           getDisciplinas(),
           getCourses(),
           getAttendanceByStudent(effectiveUserId).catch(() => []),

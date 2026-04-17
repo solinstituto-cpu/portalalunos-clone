@@ -1,8 +1,8 @@
 import { useEffect, useState, useMemo } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
-  getEvents, getDisciplinas, getTurmas, getTeachers, getStudentEnrollments,
-  getEnrollmentsFromTable, getCourses, getRooms, eventMatchesStudentEnrollments,
+  getEvents, getDisciplinas, getTurmas, getTeachers,
+  getPortalStudentEnrollments, getCourses, getRooms, eventMatchesStudentEnrollments,
   type EventItem, type DisciplinaItem, type TurmaItem, type TeacherItem, type StudentEnrollment
 } from '../lib/supabaseService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
@@ -98,7 +98,7 @@ export default function StudentAgenda() {
         getDisciplinas(),
         getTurmas(),
         getTeachers(),
-        isPreviewWithStudent ? getEnrollmentsFromTable(currentStudent!.id, currentStudent!.id) : getStudentEnrollments(effectiveId),
+        getPortalStudentEnrollments(effectiveId),
         getCourses(),
         getRooms(),
         getSchoolSettings()
@@ -119,6 +119,14 @@ export default function StudentAgenda() {
 
       const studentEvents = allEvents.filter((event) => {
         if (!event.turma_id && !event.course_id) return true;
+
+        // No modo "Ver como aluno", priorizar turma/curso selecionados no preview.
+        // Isso evita ocultar aulas quando a matrícula não está sincronizada.
+        if (isPreviewWithStudent) {
+          if (turmaIdLegacy && event.turma_id) return event.turma_id === turmaIdLegacy;
+          if (courseIdLegacy && event.course_id) return event.course_id === courseIdLegacy;
+        }
+
         if (enrollments.length > 0) return eventMatchesStudentEnrollments(event, enrollments);
         if (turmaIdLegacy) {
           const synthetic: StudentEnrollment[] = [

@@ -4,6 +4,7 @@
 
 import { supabase } from '../../../lib/supabase';
 import { getProvaGradeForStudentDisciplina } from '../../../lib/supabaseService';
+import type { GradeItem } from '../../../lib/supabaseService';
 
 // =============================================================================
 // TYPES
@@ -39,22 +40,6 @@ export interface StudentGradeSummary {
   media_final: number;
   grade_composition: string;
   bonus_details: { value: number; type: string; set_id?: string; exercise_id?: string }[];
-}
-
-async function getLatestManualProvaGrade(studentId: string, disciplinaId: string): Promise<number | null> {
-  const { data, error } = await supabase
-    .from('grades')
-    .select('score, updated_at, created_at')
-    .eq('student_id', studentId)
-    .eq('disciplina_id', disciplinaId)
-    .order('updated_at', { ascending: false, nullsFirst: false })
-    .order('created_at', { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error || !data) return null;
-  const score = Number((data as { score?: number }).score);
-  return Number.isFinite(score) ? score : null;
 }
 
 // =============================================================================
@@ -236,6 +221,68 @@ export async function batchUpsertPracticalGrades(grades: {
 // CÁLCULO DE MÉDIA
 // =============================================================================
 
+/** Linhas de `grades` consideradas “nota de prova manual” (sem vínculo com prova do portal). */
+export function filterManualProvaGradesForDisciplina(
+  allGrades: GradeItem[] | null | undefined,
+  disciplinaId: string
+): GradeItem[] {
+  return (allGrades || []).filter((g) => g.disciplina_id === disciplinaId && !g.exam_id);
+}
+
+/**
+ * Escolhe a nota manual de prova mais recente a partir de um lote já carregado (ex.: `getGrades()`),
+ * casando `student.id` / `student.user_id` e, opcionalmente, filtrando por curso da turma/aluno.
+ * Mesma regra usada nas telas de Notas Práticas (gestão e professor).
+ */
+export function pickManualProvaScoreFromLoadedGrades(
+  manualGradesForDiscipline: GradeItem[],
+  student: { id?: string; user_id?: string; course_id?: string | null },
+  context: { turmaCourseId?: string | null }
+): number | null {
+  const ids = new Set<string>();
+  if (student.id) ids.add(student.id);
+  if (student.user_id) ids.add(student.user_id);
+
+  const expectedCourseId = context.turmaCourseId || student.course_id || null;
+
+  const candidate = manualGradesForDiscipline
+    .filter((g: GradeItem) => !!g.student_id && ids.has(g.student_id))
+    .filter((g: GradeItem) => {
+      if (!expectedCourseId) return true;
+      return !g.course_id || g.course_id === expectedCourseId;
+    })
+    .sort((a: GradeItem, b: GradeItem) => {
+      const ad = new Date(a.updated_at || a.created_at || 0).getTime();
+      const bd = new Date(b.updated_at || b.created_at || 0).getTime();
+      return bd - ad;
+    })[0];
+
+  if (!candidate || candidate.score == null) return null;
+  const score = Number(candidate.score);
+  return Number.isFinite(score) ? score : null;
+}
+
+/** Aplica nota manual de prova (quando existir) sobre o resumo calculado e recalcula média final. */
+export function mergeStudentGradeSummaryWithManualProva(
+  calculated: StudentGradeSummary,
+  manualProva: number | null
+): StudentGradeSummary {
+  const notaProva = manualProva ?? calculated.nota_prova ?? 0;
+  const notaPratica = calculated.nota_pratica ?? 0;
+  const bonus = calculated.total_bonus ?? 0;
+  const composition = calculated.grade_composition || 'prova_only';
+  let mediaBase = notaProva;
+  if (composition === 'pratica_only') mediaBase = notaPratica;
+  if (composition === 'mixed') mediaBase = (notaProva + notaPratica) / 2;
+  const mediaFinal = Math.min(mediaBase + bonus, 10);
+
+  return {
+    ...calculated,
+    nota_prova: notaProva,
+    media_final: mediaFinal,
+  };
+}
+
 export async function calculateStudentGrade(studentId: string, disciplinaId: string): Promise<StudentGradeSummary | null> {
   // Tentar usar a função do banco
   const { data, error } = await supabase.rpc('calculate_student_grade', {
@@ -253,8 +300,10 @@ export async function calculateStudentGrade(studentId: string, disciplinaId: str
   if (!resultArray || resultArray.length === 0) return null;
 
   const result = resultArray[0];
-  const manualProvaGrade = await getLatestManualProvaGrade(studentId, disciplinaId);
-  const notaProvaEfetiva = manualProvaGrade ?? (result.nota_prova || 0);
+  // Não confiar no nota_prova da RPC (pode vir 0 em cenários legados);
+  // sempre resolver pela mesma fonte usada no fallback.
+  const notaProvaRaw = await getProvaGradeForStudentDisciplina(studentId, disciplinaId);
+  const notaProvaEfetiva = notaProvaRaw ?? 0;
   const notaPraticaEfetiva = result.nota_pratica || 0;
   const bonusEfetivo = result.total_bonus || 0;
   const composition = result.grade_composition || 'prova_only';

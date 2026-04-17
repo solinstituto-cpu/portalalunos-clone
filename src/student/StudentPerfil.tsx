@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { getCurrentUser, setCurrentUser } from '../lib/storage';
-import { getCourses, getTurmas, updateUserPhoto, uploadProfilePhoto, updateUserProfilePhoto, MAX_PHOTO_SIZE_MB, getStudentEnrollments, type CourseItem, type TurmaItem } from '../lib/supabaseService';
+import { getCourses, getTurmas, updateUserPhoto, uploadProfilePhoto, updateUserProfilePhoto, MAX_PHOTO_SIZE_MB, getPortalStudentEnrollments, type CourseItem, type TurmaItem } from '../lib/supabaseService';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 
 // Verifica se é role de aluno (aceita variações)
@@ -46,7 +46,7 @@ export default function StudentPerfil() {
       // senão buscar do Supabase como fallback.
       try {
         const [courses, turmas] = await Promise.all([getCourses(), getTurmas()]);
-        const enrollments = await getStudentEnrollments(currentStudent.id);
+        const enrollments = await getPortalStudentEnrollments(currentStudent.id);
         const list = enrollments.length > 0
           ? enrollments.map((e) => ({
               course: courses.find((c) => c.id === e.course_id),
@@ -105,7 +105,7 @@ export default function StudentPerfil() {
       const [courses, turmas, enrollments] = await Promise.all([
         getCourses(),
         getTurmas(),
-        getStudentEnrollments(currentUser.id)
+        getPortalStudentEnrollments(currentUser.id)
       ]);
 
       const list = enrollments.length > 0

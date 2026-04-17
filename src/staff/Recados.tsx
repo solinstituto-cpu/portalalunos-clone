@@ -19,6 +19,52 @@ const AUDIENCE_LABEL: Record<RecadoAudience, string> = {
   student: 'Alunos',
 };
 
+type ParsedLink = { label: string; url: string };
+
+function parseBodyAndLinks(body: string): { text: string; links: ParsedLink[] } {
+  const marker = '\n\nLinks úteis:\n';
+  const idx = body.indexOf(marker);
+  if (idx < 0) return { text: body, links: [] };
+  const text = body.slice(0, idx).trimEnd();
+  const block = body.slice(idx + marker.length);
+  const links: ParsedLink[] = [];
+  for (const raw of block.split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('- ')) continue;
+    const rest = line.slice(2);
+    const sep = rest.indexOf(': ');
+    if (sep <= 0) continue;
+    const label = rest.slice(0, sep).trim();
+    const url = rest.slice(sep + 2).trim();
+    if (/^https?:\/\//i.test(url)) links.push({ label, url });
+  }
+  return { text, links };
+}
+
+function renderTextWithLinks(text: string) {
+  const urlRegex = /(https?:\/\/[^\s]+)/g;
+  const parts = text.split(urlRegex);
+  return (
+    <>
+      {parts.map((part, i) =>
+        /^https?:\/\//i.test(part) ? (
+          <a
+            key={i}
+            href={part}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline break-all text-orange-600 hover:text-orange-700"
+          >
+            {part}
+          </a>
+        ) : (
+          <span key={i}>{part}</span>
+        )
+      )}
+    </>
+  );
+}
+
 export default function Recados() {
   const [recados, setRecados] = useState<SchoolRecado[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,6 +81,7 @@ export default function Recados() {
 
   const [attachmentUrl, setAttachmentUrl] = useState('');
   const [attachmentName, setAttachmentName] = useState('');
+  const [linkItems, setLinkItems] = useState<Array<{ url: string; name: string }>>([{ url: '', name: '' }]);
   /** Anexo enviado por upload (data URL). Quando preenchido, tem prioridade sobre URL. */
   const [uploadedFile, setUploadedFile] = useState<{ dataUrl: string; name: string; size: number } | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -89,14 +136,23 @@ export default function Recados() {
     setSending(true);
     try {
       const user = getCurrentUser();
-      const finalUrl = uploadedFile ? uploadedFile.dataUrl : (attachmentUrl.trim() || null);
-      const finalName = uploadedFile ? uploadedFile.name : (attachmentName.trim() || null);
+      const normalizedLinks = linkItems
+        .map((l) => ({ url: l.url.trim(), name: l.name.trim() }))
+        .filter((l) => l.url.length > 0);
+      const primaryLink = !uploadedFile ? normalizedLinks[0] : null;
+      const finalUrl = uploadedFile ? uploadedFile.dataUrl : (primaryLink?.url || null);
+      const finalName = uploadedFile ? uploadedFile.name : (primaryLink?.name || attachmentName.trim() || null);
+      const extraLinks = uploadedFile ? normalizedLinks : normalizedLinks.slice(1);
+      const linksBlock = extraLinks.length > 0
+        ? `\n\nLinks úteis:\n${extraLinks.map((l, i) => `- ${l.name || `Link ${i + 1}`}: ${l.url}`).join('\n')}`
+        : '';
+      const finalBody = `${body.trim()}${linksBlock}`;
       // Determinar audience baseado no targetType
       const isTeacherTarget = ['all_teachers', 'teacher_disciplina', 'teacher_curso'].includes(targetConfig.targetType);
       const created = await createRecado({
         audience: isTeacherTarget ? 'teacher' : 'student',
         title: title.trim(),
-        body: body.trim(),
+        body: finalBody,
         created_by: user?.id || null,
         valid_until: validUntil.trim() || null,
         attachment_url: finalUrl,
@@ -111,6 +167,7 @@ export default function Recados() {
         setValidUntilInput('');
         setAttachmentUrl('');
         setAttachmentName('');
+        setLinkItems([{ url: '', name: '' }]);
         setUploadedFile(null);
         setTargetConfig({ targetType: 'all_teachers', targetIds: [] });
         setRecados((prev) => [created, ...prev]);
@@ -392,24 +449,56 @@ export default function Recados() {
                 <p className="text-xs text-gray-500 mt-1">Máximo {MAX_ATTACHMENT_MB} MB. PDF, Word, Excel, imagens.</p>
               </div>
               <div className="border-t border-gray-200 pt-3">
-                <span className="block text-xs font-medium text-gray-600 mb-2">Ou usar link</span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input
-                    type="url"
-                    value={attachmentUrl}
-                    onChange={(e) => setAttachmentUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="block text-xs font-medium text-gray-600">Ou usar link(s)</span>
+                  <button
+                    type="button"
+                    onClick={() => setLinkItems((prev) => [...prev, { url: '', name: '' }])}
+                    className="text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50"
                     disabled={!!uploadedFile}
-                  />
-                  <input
-                    type="text"
-                    value={attachmentName}
-                    onChange={(e) => setAttachmentName(e.target.value)}
-                    placeholder="Nome do anexo (ex: documento.pdf)"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
-                    disabled={!!uploadedFile}
-                  />
+                  >
+                    + Adicionar link
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {linkItems.map((item, idx) => (
+                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                      <input
+                        type="url"
+                        value={item.url}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          setLinkItems((prev) => prev.map((x, i) => (i === idx ? { ...x, url: value } : x)));
+                          if (idx === 0) setAttachmentUrl(value);
+                        }}
+                        placeholder="https://..."
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                        disabled={!!uploadedFile}
+                      />
+                      <input
+                        type="text"
+                        value={item.name}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          setLinkItems((prev) => prev.map((x, i) => (i === idx ? { ...x, name: value } : x)));
+                          if (idx === 0) setAttachmentName(value);
+                        }}
+                        placeholder="Nome do link (ex: Conteúdo programático)"
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                        disabled={!!uploadedFile}
+                      />
+                      {linkItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setLinkItems((prev) => prev.filter((_, i) => i !== idx))}
+                          className="px-2 py-2 text-xs rounded border border-red-200 text-red-600 hover:bg-red-50"
+                          disabled={!!uploadedFile}
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
                 {uploadedFile && (
                   <p className="text-xs text-amber-600 mt-1">O link fica desativado enquanto houver arquivo enviado. Remova o arquivo para usar o link.</p>
@@ -443,6 +532,10 @@ export default function Recados() {
                 className="p-4 bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"
               >
                 <div className="min-w-0 flex-1">
+                  {(() => {
+                    const parsed = parseBodyAndLinks(r.body || '');
+                    return (
+                      <>
                   <div className="flex flex-wrap items-center gap-2 mb-2">
                     <span className="inline-block px-2 py-0.5 text-xs font-medium rounded bg-orange-100 text-orange-800">
                       {getTargetTypeLabel(r.target_type)}
@@ -454,7 +547,22 @@ export default function Recados() {
                     )}
                   </div>
                   <h3 className="font-semibold text-gray-800">{r.title}</h3>
-                  <p className="text-gray-600 text-sm mt-1 whitespace-pre-wrap">{r.body}</p>
+                  <p className="text-gray-600 text-sm mt-1 whitespace-pre-wrap">{renderTextWithLinks(parsed.text)}</p>
+                  {parsed.links.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {parsed.links.map((l, i) => (
+                        <a
+                          key={`${l.url}-${i}`}
+                          href={l.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium border bg-orange-50 border-orange-200 text-orange-700 hover:bg-orange-100"
+                        >
+                          🔗 {l.label || `Link ${i + 1}`}
+                        </a>
+                      ))}
+                    </div>
+                  )}
                   {r.valid_until && (
                     <p className="text-amber-600 text-xs mt-1">Válido até: {new Date(r.valid_until).toLocaleDateString('pt-BR')}</p>
                   )}
@@ -472,6 +580,9 @@ export default function Recados() {
                     </p>
                   )}
                   <p className="text-gray-400 text-xs mt-2">{formatDate(r.created_at)}</p>
+                      </>
+                    );
+                  })()}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button

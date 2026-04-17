@@ -742,6 +742,8 @@ Algumas questões podem se repetir entre tentativas.`);
   const getStudentById = (studentId: string) => students.find(s => s.id === studentId);
   const getStudentByUserIdOrId = (userIdOrId: string) =>
     students.find(s => (s as { user_id?: string }).user_id === userIdOrId || s.id === userIdOrId);
+  const getStudentGradeIds = (student: StudentItem & { user_id?: string }) =>
+    [student.id, (student as { user_id?: string }).user_id].filter(Boolean) as string[];
   const getTurmaExamById = (turmaExamId: string) => turmaExams.find(te => te.id === turmaExamId);
 
   // Filtro por seletores (Curso, Turma, Disciplina, Aluno) para Histórico de Notas - deve vir antes de gradeStatsData/displayedStudentGrades
@@ -2097,8 +2099,8 @@ Algumas questões podem se repetir entre tentativas.`);
                         <tr><td colSpan={2} className="px-4 py-6 text-center text-gray-500">Nenhum aluno matriculado nesta turma.</td></tr>
                       ) : (
                         studentsInTurma.map((student) => {
-                          const userId = (student as { user_id?: string }).user_id || student.id;
-                          const existing = savedGrades.find((g: GradeItem) => g.student_id === userId);
+                          const gradeStudentIds = getStudentGradeIds(student as StudentItem & { user_id?: string });
+                          const existing = savedGrades.find((g: GradeItem) => g.student_id && gradeStudentIds.includes(g.student_id));
                           return (
                             <tr key={student.id} className="hover:bg-gray-50">
                               <td className="px-4 py-2">
@@ -2144,15 +2146,20 @@ Algumas questões podem se repetir entre tentativas.`);
                             const val = manualGradeInputs[student.id]?.replace(',', '.');
                             const num = val ? parseFloat(val) : NaN;
                             if (Number.isFinite(num) && num >= 0 && num <= 10) {
-                              const userId = (student as { user_id?: string }).user_id || student.id;
-                              const existingList = gradesForDisciplina.filter((g: GradeItem) => g.student_id === userId);
+                              const gradeStudentIds = getStudentGradeIds(student);
+                              const existingList = gradesForDisciplina.filter(
+                                (g: GradeItem) => g.student_id && gradeStudentIds.includes(g.student_id) && !g.exam_id
+                              );
                               const existing = existingList.length > 0 ? existingList[existingList.length - 1] : null;
                               await upsertGrade({
                                 ...(existing?.id && { id: existing.id }),
-                                student_id: userId,
+                                student_id: student.id,
                                 disciplina_id: manualGradeDisciplinaId,
                                 course_id: manualGradeCourseId || undefined,
                                 score: Math.round(num * 100) / 100,
+                                max_score: 10,
+                                percentage: Math.round(num * 10 * 100) / 100,
+                                graded_at: new Date().toISOString(),
                                 status: 'corrigida'
                               });
                             }

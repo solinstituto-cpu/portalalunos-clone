@@ -2,9 +2,11 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   getAttendance, upsertAttendanceBatch, getEvents, getStudents, getTurmas,
   getDisciplinas, getCourses, getTeachers, getAllStudentUsers,
+  getEnrollmentStatuses, getEnrollmentsByTurma,
   type AttendanceItem, type EventItem, type StudentItem, type TurmaItem,
   type DisciplinaItem, type CourseItem, type TeacherItem
 } from '../lib/supabaseService';
+import { resolveLaunchAllowedStatusIds, filterStudentsForTurmaLaunch } from '../lib/enrollmentLaunchFilter';
 import Modal from '../components/Modal';
 import {
   parseFrequenciaCSV,
@@ -68,6 +70,7 @@ export default function Frequencia() {
   });
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[]; created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number }; enrollments: number } | null>(null);
+  const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     loadData();
@@ -83,7 +86,7 @@ export default function Frequencia() {
     try {
       const [
         attendanceData, eventsData, studentsData, usersData, turmasData,
-        disciplinasData, coursesData, teachersData
+        disciplinasData, coursesData, teachersData, enrollmentStatuses
       ] = await Promise.all([
         getAttendance(),
         getEvents(),
@@ -92,8 +95,12 @@ export default function Frequencia() {
         getTurmas(),
         getDisciplinas(),
         getCourses(),
-        getTeachers()
+        getTeachers(),
+        getEnrollmentStatuses(),
       ]);
+
+      const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
+      setLaunchAllowedStatusIds(allowedIds);
 
       setAttendance(attendanceData);
       setEvents(eventsData);
@@ -348,11 +355,21 @@ export default function Frequencia() {
   };
 
   // Abrir modal para lançar frequência de um evento
-  const openAttendanceModal = (event: EventItem) => {
+  const openAttendanceModal = async (event: EventItem) => {
     setSelectedEvent(event);
     
-    // Obter alunos da turma
-    const turmaStudents = event.turma_id ? getStudentsForTurma(event.turma_id) : [];
+    // Obter alunos da turma (apenas status permitidos para lançamento, quando configurado)
+    let turmaStudents = event.turma_id ? getStudentsForTurma(event.turma_id) : [];
+    if (launchAllowedStatusIds.size > 0 && event.turma_id) {
+      const enrollments = await getEnrollmentsByTurma(event.turma_id);
+      turmaStudents = filterStudentsForTurmaLaunch(
+        turmaStudents,
+        enrollments,
+        event.turma_id,
+        event.course_id,
+        launchAllowedStatusIds
+      );
+    }
     
     // Verificar frequências já registradas
     const existingAttendance = attendance.filter(a => a.event_id === event.id);
@@ -464,7 +481,7 @@ export default function Frequencia() {
     };
     
     setManualModalOpen(false);
-    openAttendanceModal(virtualEvent);
+    void openAttendanceModal(virtualEvent);
   };
 
   // Importação: carregar arquivo e gerar preview
@@ -961,7 +978,7 @@ export default function Frequencia() {
                     return (
                       <div
                         key={event.id}
-                        onClick={() => openAttendanceModal(event)}
+                        onClick={() => void openAttendanceModal(event)}
                         className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition-all ${
                           hasAttendance 
                             ? 'border-green-200 bg-green-50 hover:bg-green-100' 

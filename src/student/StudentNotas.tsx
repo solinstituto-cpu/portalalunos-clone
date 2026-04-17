@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
-  getGrades, getExams, getDisciplinas, getCourses, getStudents, getEvents, getStudentEnrollments,
-  getEnrollmentsFromTable, getTurmaExamsFromSupabase, getStudentAttemptsForExam, eventMatchesStudentEnrollments,
+  getGrades, getExams, getDisciplinas, getCourses, getStudents, getEvents, getPortalStudentEnrollments,
+  getTurmaExamsFromSupabase, getStudentAttemptsForExam, eventMatchesStudentEnrollments,
   type GradeItem, type DisciplinaItem, type CourseItem 
 } from '../lib/supabaseService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
@@ -11,8 +11,13 @@ import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { 
   getPracticalGrades, 
   getStudentBonuses,
+  calculateStudentGrade,
+  filterManualProvaGradesForDisciplina,
+  pickManualProvaScoreFromLoadedGrades,
+  mergeStudentGradeSummaryWithManualProva,
   type PracticalGrade,
-  type ExerciseBonus
+  type ExerciseBonus,
+  type StudentGradeSummary,
 } from '../features/exercicios';
 import jsPDF from 'jspdf';
 
@@ -29,6 +34,8 @@ interface DisciplinaGrades {
   practicalGrade?: number;
   bonusTotal?: number;
   finalGrade?: number;
+  /** Quando a disciplina tem nota prática: mesmo cálculo do portal (gestão/professor). */
+  gradeSummary?: StudentGradeSummary | null;
 }
 
 interface AttendanceStats {
@@ -107,7 +114,7 @@ export default function StudentNotas() {
         getDisciplinas(),
         getCourses(),
         getEvents(),
-        isPreviewWithStudent ? getEnrollmentsFromTable(currentStudent!.id, currentStudent!.id) : getStudentEnrollments(effectiveId),
+        getPortalStudentEnrollments(effectiveId),
       ]);
 
       const enrolledCourseIds = enrollments.length > 0
@@ -124,9 +131,12 @@ export default function StudentNotas() {
 
       const courseDisciplinas = disciplinas.filter((d) => d.course_id && enrolledCourseIds.includes(d.course_id));
 
-      // Filtrar notas do aluno (tabela grades)
-      const studentGrades = student 
-        ? allGrades.filter(g => g.student_id === student.id)
+      // Filtrar notas do aluno (tabela grades) aceitando legado em user_id
+      const gradeStudentIds = student
+        ? [student.id, (student as { user_id?: string }).user_id].filter(Boolean)
+        : [];
+      const studentGrades = student
+        ? allGrades.filter(g => !!g.student_id && gradeStudentIds.includes(g.student_id))
         : [];
 
       // Notas de provas por turma (student_exam_attempts + turma_exams)
@@ -216,56 +226,89 @@ export default function StudentNotas() {
         // Regra de negócio: nota manual de prova substitui a nota de prova do portal, mesmo se menor.
         const combined = oneManual.length > 0 ? oneManual : withExam;
         const disciplinaGradesList = combined.map((g: GradeWithTitle): GradeWithTitle => {
+            const hasPercentage = typeof g.percentage === 'number' && Number.isFinite(g.percentage);
+            const hasScore = typeof g.score === 'number' && Number.isFinite(g.score);
+            const hasMax = typeof g.max_score === 'number' && Number.isFinite(g.max_score) && g.max_score > 0;
+            let normalizedPercentage = hasPercentage ? g.percentage : undefined;
+            if (normalizedPercentage == null && hasScore && hasMax) {
+              normalizedPercentage = (g.score! / g.max_score!) * 100;
+            }
+            if (normalizedPercentage == null && hasScore && !g.exam_id) {
+              // Lançamento manual sem percentage legado: score 0-10 -> 0-100
+              normalizedPercentage = g.score! * 10;
+            }
             if (g.examTitle) return g;
             const exam = allExams.find(e => e.id === g.exam_id);
             return {
               ...g,
+              percentage: normalizedPercentage,
               examTitle: exam?.title || 'Avaliação',
               examType: exam?.type || 'prova'
             };
           });
 
-        // Média das provas (convertida de % para nota 0-10)
-        const provaAverage = disciplinaGradesList.length > 0
-          ? disciplinaGradesList.reduce((acc, g) => acc + (g.percentage || 0), 0) / disciplinaGradesList.length / 10
-          : 0;
-
-        // Nota prática
-        const practicalGrade = practicalGrades.find(pg => pg.disciplina_id === disciplina.id);
-        const praticaNota = practicalGrade?.grade || 0;
-
-        // Bônus total
-        const disciplinaBonuses = bonuses.filter(b => b.disciplina_id === disciplina.id);
-        const bonusTotal = disciplinaBonuses.reduce((sum, b) => sum + (b.bonus_value || 0), 0);
-
-        // Calcular nota final baseado na composição da disciplina
-        let notaBase = provaAverage;
-        if (disciplina.has_practical_grade) {
-          switch (disciplina.grade_composition) {
-            case 'prova_only':
-              notaBase = provaAverage;
-              break;
-            case 'pratica_only':
-              notaBase = praticaNota;
-              break;
-            case 'mixed':
-              // Média simples: (prova + prática) / 2 — igual à tela de Notas Práticas da gestão
-              notaBase = (provaAverage + praticaNota) / 2;
-              break;
-            default:
-              notaBase = provaAverage;
-          }
+        let gradeSummary: StudentGradeSummary | null = null;
+        if (disciplina.has_practical_grade && student) {
+          const calculated = await calculateStudentGrade(student.id, disciplina.id);
+          const manualGradesForDisc = filterManualProvaGradesForDisciplina(allStudentGrades, disciplina.id);
+          const manualProva = pickManualProvaScoreFromLoadedGrades(manualGradesForDisc, student, {
+            turmaCourseId: disciplina.course_id || null,
+          });
+          gradeSummary = calculated ? mergeStudentGradeSummaryWithManualProva(calculated, manualProva) : null;
         }
-        const finalGrade = Math.min(10, notaBase + bonusTotal);
 
-        // Converter nota final para percentual para manter compatibilidade
+        let provaAverage: number;
+        let praticaNota: number;
+        let bonusTotal: number;
+        let finalGrade: number;
+
+        if (gradeSummary) {
+          provaAverage = gradeSummary.nota_prova;
+          praticaNota = gradeSummary.nota_pratica;
+          bonusTotal = gradeSummary.total_bonus;
+          finalGrade = gradeSummary.media_final;
+        } else {
+          provaAverage =
+            disciplinaGradesList.length > 0
+              ? disciplinaGradesList.reduce((acc, g) => acc + (g.percentage || 0), 0) /
+                disciplinaGradesList.length /
+                10
+              : 0;
+
+          const practicalGrade = practicalGrades.find((pg) => pg.disciplina_id === disciplina.id);
+          praticaNota = practicalGrade?.grade || 0;
+
+          const disciplinaBonuses = bonuses.filter((b) => b.disciplina_id === disciplina.id);
+          bonusTotal = disciplinaBonuses.reduce((sum, b) => sum + (b.bonus_value || 0), 0);
+
+          let notaBase = provaAverage;
+          if (disciplina.has_practical_grade) {
+            switch (disciplina.grade_composition) {
+              case 'prova_only':
+                notaBase = provaAverage;
+                break;
+              case 'pratica_only':
+                notaBase = praticaNota;
+                break;
+              case 'mixed':
+                notaBase = (provaAverage + praticaNota) / 2;
+                break;
+              default:
+                notaBase = provaAverage;
+            }
+          }
+          finalGrade = Math.min(10, notaBase + bonusTotal);
+        }
+
         const average = finalGrade * 10;
 
-        const attendanceData = attendance.find(a => a.disciplinaId === disciplina.id);
+        const attendanceData = attendance.find((a) => a.disciplinaId === disciplina.id);
         const frequencyOk = (attendanceData?.percentage || 100) >= minFrequency;
 
+        const hasEvidence = disciplinaGradesList.length > 0 || gradeSummary != null;
+
         let status: 'aprovado' | 'reprovado' | 'em_andamento' = 'em_andamento';
-        if (disciplinaGradesList.length > 0) {
+        if (hasEvidence) {
           if (average >= minAvgPct && frequencyOk) {
             status = 'aprovado';
           } else if (average < minAvgPct || !frequencyOk) {
@@ -285,7 +328,8 @@ export default function StudentNotas() {
           status,
           practicalGrade: praticaNota > 0 ? praticaNota : undefined,
           bonusTotal: bonusTotal > 0 ? bonusTotal : undefined,
-          finalGrade: finalGrade > 0 ? finalGrade : undefined
+          finalGrade: gradeSummary != null ? finalGrade : finalGrade > 0 ? finalGrade : undefined,
+          gradeSummary: gradeSummary ?? undefined,
         });
       }
 
@@ -625,9 +669,15 @@ export default function StudentNotas() {
                       <div className={`text-center p-2 rounded-lg ${isDark ? 'bg-white/5' : 'bg-white'}`}>
                         <div className={`text-xs ${isDark ? 'text-blue-400' : 'text-gray-500'}`}>Prova</div>
                         <div className={`text-lg font-bold ${isDark ? 'text-white' : 'text-gray-800'}`}>
-                          {dg.grades.length > 0 
-                            ? (dg.grades.reduce((acc, g) => acc + (g.percentage || 0), 0) / dg.grades.length / 10).toFixed(1)
-                            : '-'}
+                          {dg.gradeSummary != null
+                            ? dg.gradeSummary.nota_prova.toFixed(1)
+                            : dg.grades.length > 0
+                              ? (
+                                  dg.grades.reduce((acc, g) => acc + (g.percentage || 0), 0) /
+                                  dg.grades.length /
+                                  10
+                                ).toFixed(1)
+                              : '-'}
                         </div>
                       </div>
                       
@@ -636,7 +686,9 @@ export default function StudentNotas() {
                         <div className={`text-center p-2 rounded-lg ${isDark ? 'bg-white/5' : 'bg-white'}`}>
                           <div className={`text-xs ${isDark ? 'text-blue-400' : 'text-gray-500'}`}>Prática</div>
                           <div className={`text-lg font-bold ${isDark ? 'text-white' : 'text-gray-800'}`}>
-                            {dg.practicalGrade?.toFixed(1) || '-'}
+                            {dg.gradeSummary != null
+                              ? dg.gradeSummary.nota_pratica.toFixed(1)
+                              : dg.practicalGrade?.toFixed(1) || '-'}
                           </div>
                         </div>
                       )}

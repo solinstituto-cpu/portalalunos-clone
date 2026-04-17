@@ -10,8 +10,8 @@ import { isVercelPortal } from '../lib/vercelFinance';
 import { setPasswordViaApi } from '../lib/setPasswordApi';
 import { getCourses, getTurmas, getDisciplinas, getStudent, upsertStudent, deleteStudent, 
   getStudentEnrollments, upsertTurma, upsertTeacher, getEnrollmentsFromTable, upsertStudentEnrollment,
-  uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses, getUsers as getUsersFromSupabase,
-  type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus } from '../lib/supabaseService';
+  uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses, getUsers as getUsersFromSupabase, getAllEnrollments,
+  type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus, type StudentEnrollment } from '../lib/supabaseService';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
 
 // Mapeamento de roles: Frontend (português) <-> Supabase (inglês)
@@ -88,6 +88,7 @@ export default function Usuarios() {
   const [editingUser, setEditingUser] = useState<SystemUserItem | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<UserRole | ''>('');
+  const [enrollmentModeFilter, setEnrollmentModeFilter] = useState<'' | 'complete' | 'by_disciplina'>('');
   const [activeTab, setActiveTab] = useState<UserRole | 'todos'>('todos');
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const location = useLocation();
@@ -98,6 +99,7 @@ export default function Usuarios() {
     id?: string;
     courseId: string; 
     turmaId: string; 
+    enrollmentType: 'complete' | 'by_disciplina';
     disciplinaIds: string[];
     statusId?: string; // Status da matrícula
     // Campos financeiros por matrícula
@@ -109,6 +111,7 @@ export default function Usuarios() {
     vendidoPor: string;
   }>>([]);
   const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
+  const [enrollmentModeByUser, setEnrollmentModeByUser] = useState<Record<string, { complete: number; byDisciplina: number }>>({});
 
   // Form state
   const [formData, setFormData] = useState<{
@@ -270,6 +273,7 @@ export default function Usuarios() {
               id: e.id,
               courseId: e.course_id,
               turmaId: e.turma_id || '',
+              enrollmentType: (e.disciplina_ids && e.disciplina_ids.length > 0) ? 'by_disciplina' : 'complete',
               disciplinaIds: e.disciplina_ids || [],
               statusId: e.status_id || undefined,
               numParcelas: e.num_parcelas ?? '',
@@ -353,6 +357,18 @@ export default function Usuarios() {
       
       console.log('✅ Usuários carregados do Supabase:', mappedUsers.length);
       setUsers(mappedUsers);
+
+      // Resumo de modalidades de matrícula por aluno (para exibir na listagem).
+      const allEnrollments = await getAllEnrollments();
+      const summary: Record<string, { complete: number; byDisciplina: number }> = {};
+      (allEnrollments || []).forEach((e: StudentEnrollment) => {
+        const key = e.student_id || e.user_id;
+        if (!key) return;
+        if (!summary[key]) summary[key] = { complete: 0, byDisciplina: 0 };
+        if (Array.isArray(e.disciplina_ids) && e.disciplina_ids.length > 0) summary[key].byDisciplina += 1;
+        else summary[key].complete += 1;
+      });
+      setEnrollmentModeByUser(summary);
     } catch (err) {
       console.error('Erro ao carregar usuários:', err);
     }
@@ -375,6 +391,16 @@ export default function Usuarios() {
     if (!editingUser && !formData.password.trim()) {
       alert('Senha é obrigatória para novos usuários!');
       return;
+    }
+
+    if (formData.role === 'aluno') {
+      const invalidByDisc = enrollments.some(
+        (e) => e.courseId && e.turmaId && e.enrollmentType === 'by_disciplina' && e.disciplinaIds.length === 0
+      );
+      if (invalidByDisc) {
+        alert('Para matrículas por disciplina, selecione pelo menos uma disciplina na turma.');
+        return;
+      }
     }
 
     // Verificar se CPF já existe no Supabase (apenas para novos usuários ou se mudou o CPF)
@@ -457,7 +483,11 @@ export default function Usuarios() {
           updates.turma_id = firstEnrollment?.turmaId ?? null;
           updates.materials_access = formData.materialsAccess;
           updates.materials_block_message = formData.materialsBlockMessage || null;
-          updates.enrolled_disciplinas = (firstEnrollment?.disciplinaIds?.length ? firstEnrollment.disciplinaIds : formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : []) as string[];
+          updates.enrolled_disciplinas = (
+            firstEnrollment
+              ? (firstEnrollment.enrollmentType === 'complete' ? [] : firstEnrollment.disciplinaIds || [])
+              : (formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : [])
+          ) as string[];
         } else {
           updates.course_id = null;
           updates.turma_id = null;
@@ -482,7 +512,9 @@ export default function Usuarios() {
           const valid = enrollments.filter(e => e.courseId && e.turmaId);
           const courseIds = valid.map(e => e.courseId);
           const turmaIds = valid.map(e => e.turmaId);
-          const enrollmentsExtra = enrollments.map(e => ({ disciplina_ids: e.disciplinaIds || [] }));
+          const enrollmentsExtra = enrollments.map(e => ({
+            disciplina_ids: e.enrollmentType === 'complete' ? [] : (e.disciplinaIds || [])
+          }));
           const firstEnrollment = valid[0];
           await upsertStudent({
             id: editingUser.id,
@@ -514,7 +546,7 @@ export default function Usuarios() {
               student_id: editingUser.id,
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
-              disciplina_ids: enrollment.disciplinaIds || [],
+              disciplina_ids: enrollment.enrollmentType === 'complete' ? [] : (enrollment.disciplinaIds || []),
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -600,7 +632,11 @@ export default function Usuarios() {
           newUser.turma_id = firstEnrollment?.turmaId ?? null;
           newUser.materials_access = formData.materialsAccess;
           newUser.materials_block_message = formData.materialsBlockMessage || null;
-          newUser.enrolled_disciplinas = (firstEnrollment?.disciplinaIds?.length ? firstEnrollment.disciplinaIds : formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : []) as string[];
+          newUser.enrolled_disciplinas = (
+            firstEnrollment
+              ? (firstEnrollment.enrollmentType === 'complete' ? [] : firstEnrollment.disciplinaIds || [])
+              : (formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : [])
+          ) as string[];
         }
         
         const { data: createdUser, error } = await supabase.from('users').insert(newUser).select().single();
@@ -622,7 +658,9 @@ export default function Usuarios() {
           const valid = enrollments.filter(e => e.courseId && e.turmaId);
           const courseIds = valid.map(e => e.courseId);
           const turmaIds = valid.map(e => e.turmaId);
-          const enrollmentsExtra = enrollments.map(e => ({ disciplina_ids: e.disciplinaIds || [] }));
+          const enrollmentsExtra = enrollments.map(e => ({
+            disciplina_ids: e.enrollmentType === 'complete' ? [] : (e.disciplinaIds || [])
+          }));
           const firstEnrollment = valid[0];
           await upsertStudent({
             id: uid,
@@ -654,7 +692,7 @@ export default function Usuarios() {
               student_id: uid,
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
-              disciplina_ids: enrollment.disciplinaIds || [],
+              disciplina_ids: enrollment.enrollmentType === 'complete' ? [] : (enrollment.disciplinaIds || []),
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -798,6 +836,7 @@ export default function Usuarios() {
         id: e.id,
         courseId: e.course_id,
         turmaId: e.turma_id || '',
+        enrollmentType: (e.disciplina_ids && e.disciplina_ids.length > 0) ? 'by_disciplina' : 'complete',
         disciplinaIds: e.disciplina_ids || [],
         statusId: e.status_id || undefined,
         numParcelas: e.num_parcelas ?? '',
@@ -892,7 +931,14 @@ export default function Usuarios() {
                          user.email.toLowerCase().includes(searchTerm.toLowerCase());
     const roleForFilter = activeTab === 'todos' ? roleFilter : activeTab;
     const matchesRole = !roleForFilter || user.role === roleForFilter;
-    return matchesSearch && matchesRole;
+    const mode = enrollmentModeByUser[user.id];
+    const matchesEnrollmentMode =
+      user.role !== 'aluno' ||
+      !enrollmentModeFilter ||
+      (enrollmentModeFilter === 'complete'
+        ? !!(mode && mode.complete > 0)
+        : !!(mode && mode.byDisciplina > 0));
+    return matchesSearch && matchesRole && matchesEnrollmentMode;
   });
 
   const handleTabChange = (tab: UserRole | 'todos') => {
@@ -938,14 +984,30 @@ export default function Usuarios() {
 
       {/* Busca */}
       <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-        <label className="block text-sm font-medium text-gray-700 mb-1">Buscar usuários</label>
-        <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Nome, username ou email..."
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
-        />
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Buscar usuários</label>
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Nome, username ou email..."
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Tipo de matrícula (alunos)</label>
+            <select
+              value={enrollmentModeFilter}
+              onChange={(e) => setEnrollmentModeFilter(e.target.value as '' | 'complete' | 'by_disciplina')}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+            >
+              <option value="">Todos</option>
+              <option value="complete">Com matrícula completa</option>
+              <option value="by_disciplina">Com matrícula por disciplina</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       {/* Form Modal */}
@@ -1427,6 +1489,7 @@ export default function Usuarios() {
                             setEnrollments([...enrollments, { 
                               courseId: '', 
                               turmaId: '', 
+                              enrollmentType: 'complete',
                               disciplinaIds: [],
                               statusId: defaultStatus?.id || '',
                               numParcelas: '',
@@ -1446,6 +1509,26 @@ export default function Usuarios() {
                       <div className="space-y-4">
                         {enrollments.map((enrollment, idx) => (
                           <div key={idx} className="p-4 border border-gray-300 rounded-lg bg-gray-50">
+                            <div className="flex items-center justify-between mb-3">
+                              <span className="text-xs font-semibold text-gray-700">
+                                Matrícula #{idx + 1}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                  enrollment.enrollmentType === 'complete'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-orange-50 text-orange-700 border-orange-200'
+                                }`}
+                                title={
+                                  enrollment.enrollmentType === 'complete'
+                                    ? 'Aluno matriculado em todas as disciplinas da turma'
+                                    : 'Aluno matriculado apenas nas disciplinas selecionadas'
+                                }
+                              >
+                                {enrollment.enrollmentType === 'complete' ? 'Completa' : 'Por disciplina'}
+                              </span>
+                            </div>
+
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                               <div>
                                 <label className="block text-xs font-medium text-gray-700 mb-1">Curso *</label>
@@ -1455,6 +1538,7 @@ export default function Usuarios() {
                                     const updated = [...enrollments];
                                     updated[idx].courseId = e.target.value;
                                     updated[idx].turmaId = ''; // Reset turma ao mudar curso
+                                    updated[idx].enrollmentType = 'complete';
                                     updated[idx].disciplinaIds = [];
                                     setEnrollments(updated);
                                   }}
@@ -1473,14 +1557,9 @@ export default function Usuarios() {
                                   onChange={(e) => {
                                     const updated = [...enrollments];
                                     updated[idx].turmaId = e.target.value;
-                                    // Pré-selecionar todas as disciplinas da turma
-                                    const turma = turmas.find(t => t.id === e.target.value);
-                                    if (turma) {
-                                      const turmaDisciplinas = turma.disciplina_ids && turma.disciplina_ids.length > 0
-                                        ? turma.disciplina_ids
-                                        : (turma.disciplina_id ? [turma.disciplina_id] : []);
-                                      updated[idx].disciplinaIds = turmaDisciplinas;
-                                    }
+                                    // Matrícula completa por padrão ao escolher turma.
+                                    updated[idx].enrollmentType = 'complete';
+                                    updated[idx].disciplinaIds = [];
                                     setEnrollments(updated);
                                   }}
                                   className="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:ring-orange-500"
@@ -1523,8 +1602,48 @@ export default function Usuarios() {
                                 ))}
                               </div>
                             </div>
-                            
+
                             {enrollment.turmaId && (
+                              <div className="mb-3">
+                                <label className="block text-xs font-medium text-gray-700 mb-1">Tipo de matrícula nesta turma</label>
+                                <div className="flex flex-wrap gap-3">
+                                  <label className="inline-flex items-center gap-1.5 text-xs text-gray-700">
+                                    <input
+                                      type="radio"
+                                      checked={enrollment.enrollmentType === 'complete'}
+                                      onChange={() => {
+                                        const updated = [...enrollments];
+                                        updated[idx].enrollmentType = 'complete';
+                                        updated[idx].disciplinaIds = [];
+                                        setEnrollments(updated);
+                                      }}
+                                      className="text-orange-600 focus:ring-orange-500"
+                                    />
+                                    Matrícula completa (todas as disciplinas da turma)
+                                  </label>
+                                  <label className="inline-flex items-center gap-1.5 text-xs text-gray-700">
+                                    <input
+                                      type="radio"
+                                      checked={enrollment.enrollmentType === 'by_disciplina'}
+                                      onChange={() => {
+                                        const updated = [...enrollments];
+                                        updated[idx].enrollmentType = 'by_disciplina';
+                                        setEnrollments(updated);
+                                      }}
+                                      className="text-orange-600 focus:ring-orange-500"
+                                    />
+                                    Matrícula por disciplina
+                                  </label>
+                                </div>
+                                <p className="text-[11px] text-gray-500 mt-1">
+                                  {enrollment.enrollmentType === 'complete'
+                                    ? 'Acesso liberado para todas as disciplinas da turma.'
+                                    : `Acesso liberado somente para ${enrollment.disciplinaIds.length} disciplina(s) selecionada(s).`}
+                                </p>
+                              </div>
+                            )}
+                            
+                            {enrollment.turmaId && enrollment.enrollmentType === 'by_disciplina' && (
                               <div className="mb-2">
                                 <label className="block text-xs font-medium text-gray-700 mb-1">
                                   Disciplinas desta turma *
@@ -1676,7 +1795,8 @@ export default function Usuarios() {
                         {enrollments.length === 0 && (
                           <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
                             <p className="text-sm text-blue-800">
-                              💡 Clique em "Adicionar Matrícula" para vincular o aluno a um curso e turma, escolhendo quais disciplinas ele cursará.
+                              💡 Clique em "Adicionar Matrícula" para vincular o aluno a um curso e turma. Depois, escolha
+                              matrícula completa (todas as disciplinas) ou matrícula por disciplina.
                             </p>
                           </div>
                         )}
@@ -1905,6 +2025,24 @@ export default function Usuarios() {
                     {user.department && (
                       <div className="text-xs text-gray-500 mt-1">{user.department}</div>
                     )}
+                    {user.role === 'aluno' && (() => {
+                      const mode = enrollmentModeByUser[user.id];
+                      if (!mode || (mode.complete + mode.byDisciplina) === 0) return null;
+                      return (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {mode.complete > 0 && (
+                            <span className="inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
+                              Completa: {mode.complete}
+                            </span>
+                          )}
+                          {mode.byDisciplina > 0 && (
+                            <span className="inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full border bg-orange-50 text-orange-700 border-orange-200">
+                              Por disciplina: {mode.byDisciplina}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${

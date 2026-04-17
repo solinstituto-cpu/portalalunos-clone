@@ -71,13 +71,26 @@ export default function TeacherAgenda() {
   }, []);
 
   const filteredList = useMemo(() => {
+    const nowMs = Date.now();
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+    const sixMonthsAgoMs = sixMonthsAgo.getTime();
     let list = events.map((ev: EventItem) => {
       const startMs = new Date(ev.start_time).getTime();
       const endMs = new Date(ev.end_time).getTime();
       const diffMin = Math.floor((startMs - agora.getTime()) / 60000);
       const podeIniciar = ev.modality !== 'online' ? false : diffMin <= 5 && diffMin >= -120;
       return { ...ev, start: startMs, end: endMs, diffMin, podeIniciar };
-    }).sort((a, b) => a.start - b.start);
+    }).sort((a, b) => {
+      const aPast = a.end < nowMs;
+      const bPast = b.end < nowMs;
+      if (aPast !== bPast) return aPast ? 1 : -1; // futuras/atuais primeiro
+      if (!aPast && !bPast) return a.start - b.start; // próximas primeiro
+      return b.start - a.start; // passadas: mais recente primeiro
+    });
+
+    // Ocultar aulas muito antigas no portal do professor (mais de 6 meses passadas).
+    list = list.filter((ev) => ev.end >= sixMonthsAgoMs);
 
     if (filterStart) {
       const start = new Date(filterStart + 'T00:00:00').getTime();

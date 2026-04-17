@@ -214,14 +214,14 @@ export default function VitrineVideos() {
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
         {filtered.map((item) => {
           const courseName = courses.find((c) => c.id === item.origin_course_id)?.name || 'Curso não informado';
           const embed = toEmbedVideoUrl(item.video_url);
           return (
-            <div key={item.id} className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+            <div key={item.id} className="bg-white rounded-xl border border-gray-200 p-3 shadow-sm">
               <div className="flex items-start justify-between gap-2">
-                <h3 className="font-semibold text-gray-800">{item.title}</h3>
+                <h3 className="font-semibold text-sm text-gray-800 line-clamp-2">{item.title}</h3>
                 <div className="flex gap-1">
                   {item.is_featured && (
                     <span className="text-xs px-2 py-1 rounded bg-orange-100 text-orange-700">Destaque</span>
@@ -231,7 +231,7 @@ export default function VitrineVideos() {
                   </span>
                 </div>
               </div>
-              {item.description && <p className="text-sm text-gray-600 mt-1">{item.description}</p>}
+              {item.description && <p className="text-xs text-gray-600 mt-1 line-clamp-2">{item.description}</p>}
               <p className="text-xs text-gray-500 mt-2">Curso de origem: {courseName}</p>
               {!!item.cta_url && (
                 <p className="text-xs text-blue-700 mt-1">
@@ -250,7 +250,7 @@ export default function VitrineVideos() {
                   ))}
                 </div>
               )}
-              <div className="mt-3 aspect-video rounded-lg overflow-hidden border border-gray-200">
+              <div className="mt-2 h-36 rounded-lg overflow-hidden border border-gray-200">
                 {item.thumbnail_url ? (
                   <img src={item.thumbnail_url} alt={item.title} className="w-full h-full object-cover" />
                 ) : (
@@ -263,11 +263,11 @@ export default function VitrineVideos() {
                   />
                 )}
               </div>
-              <div className="flex gap-2 mt-3">
-                <button type="button" onClick={() => openEdit(item)} className="px-3 py-1.5 rounded border border-gray-300 text-gray-700 hover:bg-gray-50">
+              <div className="flex gap-2 mt-2">
+                <button type="button" onClick={() => openEdit(item)} className="px-2.5 py-1 rounded text-sm border border-gray-300 text-gray-700 hover:bg-gray-50">
                   Editar
                 </button>
-                <button type="button" onClick={() => handleDelete(item.id)} className="px-3 py-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50">
+                <button type="button" onClick={() => handleDelete(item.id)} className="px-2.5 py-1 rounded text-sm border border-red-200 text-red-700 hover:bg-red-50">
                   Excluir
                 </button>
               </div>

@@ -4,7 +4,13 @@
 
 import { supabase } from '../../../lib/supabase';
 import { getStudent, getProvaGradeForStudentDisciplina } from '../../../lib/supabaseService';
-import { calculateStudentGrade } from '../../exercicios/services/practicalGradeService';
+import type { GradeItem } from '../../../lib/supabaseService';
+import {
+  calculateStudentGrade,
+  filterManualProvaGradesForDisciplina,
+  pickManualProvaScoreFromLoadedGrades,
+  mergeStudentGradeSummaryWithManualProva,
+} from '../../exercicios/services/practicalGradeService';
 import type {
   DocumentType,
   SchoolSettings,
@@ -55,6 +61,7 @@ interface SupabaseCourse {
 interface SupabaseTurma {
   id: string;
   name: string;
+  course_id?: string;
   shift?: string;
   disciplina_id?: string;
   disciplina_ids?: string[];
@@ -73,7 +80,11 @@ interface SupabaseGrade {
   id: string;
   student_id: string;
   disciplina_id: string;
+  exam_id?: string | null;
+  course_id?: string | null;
   score?: number;
+  created_at?: string;
+  updated_at?: string;
 }
 
 interface SupabaseAttendance {
@@ -422,22 +433,21 @@ export async function buildBoletimData(studentId: string, period?: string, conte
   const turmaId = context?.turma_id ?? user.turma_id;
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
-  
-  // Buscar notas do aluno
+
+  const { data: studentRow } = await supabase
+    .from('students')
+    .select('id, user_id, course_id')
+    .eq('user_id', studentId)
+    .maybeSingle();
+
+  const studentIdForAttendance = studentRow?.id || studentId;
+  const gradeCalcStudentId = studentRow?.id || studentId;
+  const gradeQueryIds = Array.from(new Set([studentId, studentRow?.id].filter(Boolean) as string[]));
+
   const { data: grades } = await supabase
     .from('grades')
     .select('*')
-    .eq('student_id', studentId);
-  
-  // Buscar frequência do aluno - busca por student_id ou user_id para compatibilidade
-  // Também busca na tabela students pelo user_id para obter o student_id correto
-  const { data: studentRecord } = await supabase
-    .from('students')
-    .select('id')
-    .eq('user_id', studentId)
-    .maybeSingle();
-  
-  const studentIdForAttendance = studentRecord?.id || studentId;
+    .in('student_id', gradeQueryIds.length > 0 ? gradeQueryIds : [studentId]);
   
   const { data: attendance } = await supabase
     .from('attendance')
@@ -448,19 +458,31 @@ export async function buildBoletimData(studentId: string, period?: string, conte
   const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
     (d: SupabaseDisciplina) => d.course_id === courseId
   ) || [];
+  const allGradesForPicker = (grades || []) as unknown as GradeItem[];
+
   const disciplinas = await Promise.all(courseDisciplinas.map(async (disc: SupabaseDisciplina) => {
     const discGrades = (grades as SupabaseGrade[] | null)?.filter((g: SupabaseGrade) => g.disciplina_id === disc.id) || [];
     const discAttendance = (attendance as SupabaseAttendance[] | null)?.filter((a: SupabaseAttendance) => a.disciplina_id === disc.id) || [];
-    
-    // Usar calculateStudentGrade que já integra prova, prática e bônus de exercícios
-    const gradeSummary = await calculateStudentGrade(studentId, disc.id);
-    
-    // Se tiver resumo de notas (com bônus e tudo), usar. Senão, fallback para notas manuais
+
+    const manualRows = filterManualProvaGradesForDisciplina(allGradesForPicker, disc.id);
+    const manualProva = pickManualProvaScoreFromLoadedGrades(
+      manualRows,
+      {
+        id: studentRow?.id,
+        user_id: studentId,
+        course_id: studentRow?.course_id ?? courseId ?? null,
+      },
+      { turmaCourseId: turma?.course_id ?? disc.course_id ?? courseId ?? null }
+    );
+
+    const rawSummary = await calculateStudentGrade(gradeCalcStudentId, disc.id);
+    const gradeSummary = rawSummary ? mergeStudentGradeSummaryWithManualProva(rawSummary, manualProva) : null;
+
     let average = 0;
     let notaProva = 0;
     let notaPratica = 0;
     let bonus = 0;
-    
+
     if (gradeSummary) {
       average = gradeSummary.media_final;
       notaProva = gradeSummary.nota_prova;
@@ -468,7 +490,7 @@ export async function buildBoletimData(studentId: string, period?: string, conte
       bonus = gradeSummary.total_bonus;
     } else {
       // Fallback: usar notas manuais caso não tenha prova/exercícios
-      const provaGrade = await getProvaGradeForStudentDisciplina(studentId, disc.id);
+      const provaGrade = await getProvaGradeForStudentDisciplina(gradeCalcStudentId, disc.id);
       const manualAverage = discGrades.length > 0
         ? discGrades.reduce((sum: number, g: SupabaseGrade) => sum + (g.score || 0), 0) / discGrades.length
         : 0;
@@ -568,17 +590,21 @@ export async function buildHistoricoData(studentId: string, context?: DocumentCo
   const { data: allDisciplinas } = await supabase.from('disciplinas').select('*');
   const courseId = context?.course_id ?? user.course_id;
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
-  
-  // Buscar notas e frequência
-  const { data: grades } = await supabase.from('grades').select('*').eq('student_id', studentId);
-  // Buscar student_id da tabela students pelo user_id
-  const { data: studentRecordHist } = await supabase
+
+  const { data: studentRowHist } = await supabase
     .from('students')
-    .select('id')
+    .select('id, user_id, course_id')
     .eq('user_id', studentId)
     .maybeSingle();
-  
-  const studentIdForAttendanceHist = studentRecordHist?.id || studentId;
+
+  const studentIdForAttendanceHist = studentRowHist?.id || studentId;
+  const gradeCalcStudentIdHist = studentRowHist?.id || studentId;
+  const gradeQueryIdsHist = Array.from(new Set([studentId, studentRowHist?.id].filter(Boolean) as string[]));
+
+  const { data: grades } = await supabase
+    .from('grades')
+    .select('*')
+    .in('student_id', gradeQueryIdsHist.length > 0 ? gradeQueryIdsHist : [studentId]);
   
   const { data: attendance } = await supabase
     .from('attendance')
@@ -589,27 +615,38 @@ export async function buildHistoricoData(studentId: string, context?: DocumentCo
   const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
     (d: SupabaseDisciplina) => d.course_id === courseId
   ) || [];
+  const allGradesHistPicker = (grades || []) as unknown as GradeItem[];
+
   const disciplinas = await Promise.all(courseDisciplinas.map(async (disc: SupabaseDisciplina) => {
     const discGrades = (grades as SupabaseGrade[] | null)?.filter((g: SupabaseGrade) => g.disciplina_id === disc.id) || [];
     const discAttendance = (attendance as SupabaseAttendance[] | null)?.filter((a: SupabaseAttendance) => a.disciplina_id === disc.id) || [];
-    
-    // Usar calculateStudentGrade que já integra prova, prática e bônus de exercícios
-    const gradeSummary = await calculateStudentGrade(studentId, disc.id);
-    
-    // Se tiver resumo de notas (com bônus e tudo), usar. Senão, fallback para notas manuais
+
+    const manualRows = filterManualProvaGradesForDisciplina(allGradesHistPicker, disc.id);
+    const manualProva = pickManualProvaScoreFromLoadedGrades(
+      manualRows,
+      {
+        id: studentRowHist?.id,
+        user_id: studentId,
+        course_id: studentRowHist?.course_id ?? courseId ?? null,
+      },
+      { turmaCourseId: disc.course_id ?? courseId ?? null }
+    );
+
+    const rawSummary = await calculateStudentGrade(gradeCalcStudentIdHist, disc.id);
+    const gradeSummary = rawSummary ? mergeStudentGradeSummaryWithManualProva(rawSummary, manualProva) : null;
+
     let grade = 0;
     let notaProva = 0;
     let notaPratica = 0;
     let bonus = 0;
-    
+
     if (gradeSummary) {
       grade = gradeSummary.media_final;
       notaProva = gradeSummary.nota_prova;
       notaPratica = gradeSummary.nota_pratica;
       bonus = gradeSummary.total_bonus;
     } else {
-      // Fallback: usar notas manuais caso não tenha prova/exercícios
-      const provaGrade = await getProvaGradeForStudentDisciplina(studentId, disc.id);
+      const provaGrade = await getProvaGradeForStudentDisciplina(gradeCalcStudentIdHist, disc.id);
       const manualGrade = discGrades.length > 0
         ? discGrades.reduce((sum: number, g: SupabaseGrade) => sum + (g.score || 0), 0) / discGrades.length
         : 0;
@@ -621,7 +658,6 @@ export async function buildHistoricoData(studentId: string, context?: DocumentCo
     const presentClasses = discAttendance.filter((a: SupabaseAttendance) => a.status === 'presente' || a.status === 'atrasado').length;
     const frequency = totalClasses > 0 ? (presentClasses / totalClasses) * 100 : 100;
 
-    // Usar critérios configurados na escola
     const minAvgApproval = school?.min_average_approval ?? 7.0;
     const minFreqApproval = school?.min_frequency_approval ?? 75;
     const recoveryMinAvg = school?.recovery_min_average ?? 4.0;

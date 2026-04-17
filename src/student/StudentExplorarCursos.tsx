@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import {
   getCourses,
-  getStudentEnrollments,
-  getEnrollmentsFromTable,
+  getPortalStudentEnrollments,
   type CourseItem,
   type StudentEnrollment,
 } from '../lib/supabaseService';
@@ -48,14 +47,11 @@ export default function StudentExplorarCursos() {
 
         let enrollments: StudentEnrollment[] = [];
         if (isPreviewMode && currentStudent) {
-          enrollments = await getEnrollmentsFromTable(
-            currentStudent.id,
-            (currentStudent as { user_id?: string }).user_id ?? currentStudent.id
-          );
+          enrollments = await getPortalStudentEnrollments(currentStudent.id);
         } else {
           const u = getCurrentUser();
           if (u?.id) {
-            enrollments = await getStudentEnrollments(u.id, u.id);
+            enrollments = await getPortalStudentEnrollments(u.id);
           }
         }
         const ids = new Set<string>();

@@ -1,0 +1,104 @@
+/**
+ * Filtro de alunos para lançamento de frequência e notas:
+ * apenas matrículas com estes status (nomes como cadastrados em Gestão → Status).
+ */
+import type { StudentEnrollment, StudentItem } from './supabaseService';
+
+export const LAUNCH_ALLOWED_ENROLLMENT_STATUS_NAMES = ['Concluído', 'Curso rápido', 'Confirmado'] as const;
+
+function normalizeStatusLabel(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '');
+}
+
+/** Resolve IDs dos status permitidos a partir da lista cadastrada no banco. */
+export function resolveLaunchAllowedStatusIds(statuses: { id: string; name: string }[]): {
+  ids: Set<string>;
+  resolved: boolean;
+} {
+  const wanted = new Set(LAUNCH_ALLOWED_ENROLLMENT_STATUS_NAMES.map((n) => normalizeStatusLabel(n)));
+  const ids = new Set<string>();
+  for (const st of statuses) {
+    if (wanted.has(normalizeStatusLabel(st.name))) ids.add(st.id);
+  }
+  return { ids, resolved: ids.size > 0 };
+}
+
+/** Lista base (id + name) filtrada por matrículas na turma com status permitido. */
+export function filterStudentsForTurmaLaunch(
+  baseStudents: { id: string; name: string }[],
+  enrollments: StudentEnrollment[],
+  turmaId: string,
+  courseId: string | undefined,
+  allowedStatusIds: Set<string>
+): { id: string; name: string }[] {
+  if (allowedStatusIds.size === 0) return baseStudents;
+
+  const allowedStudentIds = new Set<string>();
+  for (const e of enrollments) {
+    if (e.turma_id !== turmaId || !e.student_id) continue;
+    if (courseId && e.course_id && e.course_id !== courseId) continue;
+    if (e.status_id && allowedStatusIds.has(e.status_id)) allowedStudentIds.add(e.student_id);
+  }
+
+  return baseStudents.filter((s) => {
+    const hasFormal = enrollments.some((e) => e.student_id === s.id && e.turma_id === turmaId);
+    if (!hasFormal) return false;
+    return allowedStudentIds.has(s.id);
+  });
+}
+
+/** Portal professor / gestão: aluno entra na lista de notas se tiver matrícula com status permitido. */
+export function studentAllowedForNotasLaunch(
+  student: StudentItem,
+  enrollments: StudentEnrollment[],
+  selectedTurmaId: string,
+  allowedStatusIds: Set<string>
+): boolean {
+  if (allowedStatusIds.size === 0) return true;
+
+  const sid = student.id;
+  const mine = enrollments.filter((e) => e.student_id === sid);
+  if (mine.length === 0) return false;
+
+  if (selectedTurmaId) {
+    return mine.some(
+      (e) =>
+        e.turma_id === selectedTurmaId && e.status_id && allowedStatusIds.has(e.status_id)
+    );
+  }
+
+  const turmasAluno = new Set<string>(
+    [student.turma_id, ...(student.turma_ids || [])].filter(Boolean) as string[]
+  );
+  return mine.some(
+    (e) => turmasAluno.has(e.turma_id) && e.status_id && allowedStatusIds.has(e.status_id)
+  );
+}
+
+/** Frequência: mesma regra que filterStudentsForTurmaLaunch, com StudentItem[]. */
+export function filterStudentItemsForTurmaLaunch(
+  baseStudents: StudentItem[],
+  enrollments: StudentEnrollment[],
+  turmaId: string,
+  courseId: string | undefined,
+  allowedStatusIds: Set<string>
+): StudentItem[] {
+  if (allowedStatusIds.size === 0) return baseStudents;
+
+  const allowedStudentIds = new Set<string>();
+  for (const e of enrollments) {
+    if (e.turma_id !== turmaId || !e.student_id) continue;
+    if (courseId && e.course_id && e.course_id !== courseId) continue;
+    if (e.status_id && allowedStatusIds.has(e.status_id)) allowedStudentIds.add(e.student_id);
+  }
+
+  return baseStudents.filter((s) => {
+    const hasFormal = enrollments.some((e) => e.student_id === s.id && e.turma_id === turmaId);
+    if (!hasFormal) return false;
+    return allowedStudentIds.has(s.id);
+  });
+}

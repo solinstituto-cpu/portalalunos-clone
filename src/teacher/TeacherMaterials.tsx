@@ -45,6 +45,8 @@ export default function TeacherMaterials() {
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [openCourseId, setOpenCourseId] = useState<string | null>(null);
+  const [openDisciplinaByCourse, setOpenDisciplinaByCourse] = useState<Record<string, string | null>>({});
   const [loading, setLoading] = useState(true);
   const currentUser = getCurrentUser();
   const userId = currentUser?.id || localStorage.getItem('userId') || 'prof';
@@ -98,26 +100,51 @@ export default function TeacherMaterials() {
     }
   }
 
-  const list = useMemo(() => {
-    void givenTick;
-    if (!q.trim()) return materials;
-    const k = q.toLowerCase();
-    return materials.filter(m => {
-      const disciplina = disciplinas.find(d => d.id === m.disciplina_id);
-      return (m.title || '').toLowerCase().includes(k) || 
-             (disciplina?.name || '').toLowerCase().includes(k);
+  const groupedData = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    const sortedMaterials = [...materials].sort((a, b) => {
+      const orderDiff = (a.display_order ?? 0) - (b.display_order ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+      return (a.title || '').localeCompare(b.title || '', 'pt-BR');
     });
-  }, [q, materials, disciplinas, givenTick]);
 
-  const getDisciplinaName = (disciplinaId?: string) => {
-    const disciplina = disciplinas.find(d => d.id === disciplinaId);
-    return disciplina?.name || 'Sem disciplina';
-  };
+    const out = courses
+      .map((course) => {
+        const courseDisciplinas = disciplinas.filter((d) => d.course_id === course.id);
+        const disciplinasComMateriais = courseDisciplinas
+          .map((disciplina) => {
+            let mats = sortedMaterials.filter((m) => m.disciplina_id === disciplina.id);
+            if (query) {
+              mats = mats.filter((m) => {
+                const courseName = course.name || '';
+                const discName = disciplina.name || '';
+                return (
+                  (m.title || '').toLowerCase().includes(query) ||
+                  (m.description || '').toLowerCase().includes(query) ||
+                  courseName.toLowerCase().includes(query) ||
+                  discName.toLowerCase().includes(query)
+                );
+              });
+            }
+            return { disciplina, materials: mats };
+          })
+          .filter((x) => x.materials.length > 0);
 
-  const getCourseName = (courseId?: string) => {
-    const course = courses.find(c => c.id === courseId);
-    return course?.name || '';
-  };
+        if (disciplinasComMateriais.length === 0) return null;
+        return {
+          course,
+          disciplinas: disciplinasComMateriais,
+          total: disciplinasComMateriais.reduce((acc, d) => acc + d.materials.length, 0),
+        };
+      })
+      .filter(Boolean) as {
+      course: CourseItem;
+      disciplinas: { disciplina: DisciplinaItem; materials: MaterialItem[] }[];
+      total: number;
+    }[];
+
+    return out;
+  }, [q, materials, disciplinas, courses]);
 
   const isPdf = (m: MaterialItem, url: string) => {
     if (m.type === 'pdf' || (m as { file_type?: string }).file_type === 'pdf') return true;
@@ -170,69 +197,129 @@ export default function TeacherMaterials() {
       </div>
       <div className={`rounded-xl border shadow-lg ${isDark ? 'bg-white/10 border-white/20' : 'bg-white border-orange-200'}`}>
         <div className={`px-6 py-4 border-b font-bold text-lg ${isDark ? 'bg-white/5 border-white/10 text-orange-200' : 'border-orange-100 bg-gradient-to-r from-orange-50 to-amber-50 text-orange-800'}`}>
-          Lista de Materiais ({list.length})
+          Materiais por Curso e Disciplina ({groupedData.reduce((acc, x) => acc + x.total, 0)})
         </div>
-        <div className="p-6 space-y-3">
-          {list.map((m: MaterialItem) => {
-            const given = getTeacherGiven(userId).some(i => i.materialId === m.id);
-            const mainUrl = m.url?.trim() || '';
-            const fileUrl = Array.isArray(m.files) && m.files[0] && (m.files[0].url || m.files[0].path || m.files[0].file_url);
-            const openUrl = mainUrl || fileUrl || '';
-            const isAnexo = !mainUrl && Boolean(fileUrl);
+        <div className="p-6 space-y-4">
+          {groupedData.map(({ course, disciplinas: groupedDisciplinas, total }) => {
+            const isCourseOpen = openCourseId === course.id;
             return (
-              <div key={m.id} className={`flex flex-wrap items-center justify-between gap-4 p-4 rounded-lg border transition-colors ${isDark ? 'border-white/20 hover:bg-white/10' : 'border-orange-100 hover:bg-orange-50'}`}>
-                <div className="flex-1 min-w-0">
-                  <div className={`font-semibold ${isDark ? 'text-white' : 'text-gray-800'}`}>{m.title}</div>
-                  <div className={`text-xs mt-0.5 ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>
-                    {getCourseName(m.course_id)} {m.course_id && '•'} {getDisciplinaName(m.disciplina_id)}
+              <div key={course.id} className={`rounded-xl border ${isDark ? 'border-white/20 bg-white/5' : 'border-orange-100 bg-white'}`}>
+                <button
+                  type="button"
+                  onClick={() => setOpenCourseId((prev) => (prev === course.id ? null : course.id))}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left ${isDark ? 'hover:bg-white/10' : 'hover:bg-orange-50'} rounded-xl`}
+                >
+                  <div>
+                    <h3 className={`font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>{course.name}</h3>
+                    <p className={`text-xs ${isDark ? 'text-orange-300' : 'text-gray-500'}`}>
+                      {groupedDisciplinas.length} disciplina(s) • {total} material(is)
+                    </p>
                   </div>
-                  {m.description && (
-                    <p className={`text-sm mt-1 line-clamp-2 ${isDark ? 'text-orange-200' : 'text-gray-600'}`}>{m.description}</p>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  {openUrl ? (
-                    isPdf(m, openUrl) ? (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenMaterial(m, openUrl)}
-                        className="px-4 py-2 rounded-lg font-medium text-white bg-orange-600 hover:bg-orange-700 transition-colors"
-                      >
-                        {isAnexo ? 'Abrir anexo' : 'Abrir material'}
-                      </button>
-                    ) : openUrl.startsWith('data:') ? (
-                      <button
-                        type="button"
-                        onClick={() => openFile(openUrl)}
-                        className="px-4 py-2 rounded-lg font-medium text-white bg-orange-600 hover:bg-orange-700 transition-colors"
-                      >
-                        {isAnexo ? 'Abrir anexo' : 'Abrir material'}
-                      </button>
-                    ) : (
-                      <a
-                        href={toAbsoluteUrl(openUrl)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-4 py-2 rounded-lg font-medium text-white bg-orange-600 hover:bg-orange-700 transition-colors inline-block"
-                      >
-                        {isAnexo ? 'Abrir anexo' : 'Abrir material'}
-                      </a>
-                    )
-                  ) : m.description ? (
-                    <span className={`text-sm px-3 py-2 ${isDark ? 'text-orange-400' : 'text-gray-500'}`} title={m.description}>Apenas descrição</span>
-                  ) : (
-                    <span className={`text-sm px-3 py-2 ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>Sem link ou anexo</span>
-                  )}
-                  {given ? (
-                    <button className={`text-xs px-3 py-2 rounded-lg transition-all font-medium border ${isDark ? 'bg-green-500/30 border-green-400/30 text-green-200 hover:bg-green-500/50' : 'bg-green-100 border-green-200 text-green-700 hover:bg-green-200'}`} onClick={() => { unmarkMaterialGiven(userId, m.id); setGivenTick(x=>x+1); }}>Aula dada ✓</button>
-                  ) : (
-                    <button className={`text-xs px-3 py-2 rounded-lg transition-all font-medium border ${isDark ? 'bg-orange-500/30 border-orange-400/30 text-orange-200 hover:bg-orange-500/50' : 'bg-orange-100 border-orange-200 text-orange-700 hover:bg-orange-200'}`} onClick={() => { markMaterialGiven(userId, m.id); setGivenTick(x=>x+1); }}>Marcar como dada</button>
-                  )}
-                </div>
+                  <span className={`text-sm font-medium ${isDark ? 'text-orange-300' : 'text-orange-700'}`}>{isCourseOpen ? 'Fechar' : 'Abrir'}</span>
+                </button>
+
+                {isCourseOpen && (
+                  <div className="px-4 pb-4 space-y-3">
+                    {groupedDisciplinas.map(({ disciplina, materials: discMaterials }) => {
+                      const isDiscOpen = openDisciplinaByCourse[course.id] === disciplina.id;
+                      return (
+                        <div key={disciplina.id} className={`rounded-lg border ${isDark ? 'border-white/15 bg-white/5' : 'border-gray-200 bg-gray-50'}`}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenDisciplinaByCourse((prev) => ({
+                                ...prev,
+                                [course.id]: prev[course.id] === disciplina.id ? null : disciplina.id,
+                              }))
+                            }
+                            className={`w-full px-3 py-2 flex items-center justify-between text-left ${isDark ? 'hover:bg-white/10' : 'hover:bg-gray-100'} rounded-lg`}
+                          >
+                            <span className={`font-medium ${isDark ? 'text-orange-100' : 'text-gray-800'}`}>{disciplina.name}</span>
+                            <span className={`text-xs ${isDark ? 'text-orange-300' : 'text-gray-500'}`}>{discMaterials.length} material(is)</span>
+                          </button>
+
+                          {isDiscOpen && (
+                            <div className="px-3 pb-3 space-y-2">
+                              {discMaterials.map((m) => {
+                                const given = getTeacherGiven(userId).some((i) => i.materialId === m.id);
+                                const mainUrl = m.url?.trim() || '';
+                                const fileUrl = Array.isArray(m.files) && m.files[0] && (m.files[0].url || m.files[0].path || m.files[0].file_url);
+                                const openUrl = mainUrl || fileUrl || '';
+                                const isAnexo = !mainUrl && Boolean(fileUrl);
+                                return (
+                                  <div key={m.id} className={`flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border ${isDark ? 'border-white/15 bg-white/5' : 'border-gray-200 bg-white'}`}>
+                                    <div className="flex-1 min-w-0">
+                                      <p className={`font-medium ${isDark ? 'text-white' : 'text-gray-900'}`}>{m.title}</p>
+                                      {m.description && (
+                                        <p className={`text-sm mt-0.5 line-clamp-2 ${isDark ? 'text-orange-200' : 'text-gray-600'}`}>{m.description}</p>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      {openUrl ? (
+                                        isPdf(m, openUrl) ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenMaterial(m, openUrl)}
+                                            className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-orange-600 hover:bg-orange-700 transition-colors"
+                                          >
+                                            {isAnexo ? 'Abrir anexo' : 'Abrir material'}
+                                          </button>
+                                        ) : openUrl.startsWith('data:') ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => openFile(openUrl)}
+                                            className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-orange-600 hover:bg-orange-700 transition-colors"
+                                          >
+                                            {isAnexo ? 'Abrir anexo' : 'Abrir material'}
+                                          </button>
+                                        ) : (
+                                          <a
+                                            href={toAbsoluteUrl(openUrl)}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-orange-600 hover:bg-orange-700 transition-colors inline-block"
+                                          >
+                                            {isAnexo ? 'Abrir anexo' : 'Abrir material'}
+                                          </a>
+                                        )
+                                      ) : (
+                                        <span className={`text-sm px-2 py-1 ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>Sem link/anexo</span>
+                                      )}
+                                      {given ? (
+                                        <button
+                                          className={`text-xs px-2.5 py-1.5 rounded-lg transition-all font-medium border ${isDark ? 'bg-green-500/30 border-green-400/30 text-green-200 hover:bg-green-500/50' : 'bg-green-100 border-green-200 text-green-700 hover:bg-green-200'}`}
+                                          onClick={() => { unmarkMaterialGiven(userId, m.id); setGivenTick((x) => x + 1); }}
+                                        >
+                                          Aula dada ✓
+                                        </button>
+                                      ) : (
+                                        <button
+                                          className={`text-xs px-2.5 py-1.5 rounded-lg transition-all font-medium border ${isDark ? 'bg-orange-500/30 border-orange-400/30 text-orange-200 hover:bg-orange-500/50' : 'bg-orange-100 border-orange-200 text-orange-700 hover:bg-orange-200'}`}
+                                          onClick={() => { markMaterialGiven(userId, m.id); setGivenTick((x) => x + 1); }}
+                                        >
+                                          Marcar como dada
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}
-          {list.length === 0 && <div className={`text-sm text-center py-8 rounded-lg border ${isDark ? 'text-orange-300 bg-white/5 border-white/20' : 'text-orange-600 bg-orange-50 border-orange-200'}`}>Nenhum material encontrado.</div>}
+
+          {groupedData.length === 0 && (
+            <div className={`text-sm text-center py-8 rounded-lg border ${isDark ? 'text-orange-300 bg-white/5 border-white/20' : 'text-orange-600 bg-orange-50 border-orange-200'}`}>
+              Nenhum material encontrado.
+            </div>
+          )}
         </div>
       </div>
 

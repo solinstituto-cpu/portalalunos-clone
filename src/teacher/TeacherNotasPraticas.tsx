@@ -7,12 +7,16 @@ import {
   CalculatorIcon,
 } from '@heroicons/react/24/outline';
 import { getCurrentUser } from '../lib/storage';
-import { getDisciplinas, getTurmas, getStudents, getTeacherByCurrentUser } from '../lib/supabaseService';
-import type { DisciplinaItem, TurmaItem, StudentItem } from '../lib/supabaseService';
+import { getDisciplinas, getTurmas, getStudents, getTeacherByCurrentUser, getAllEnrollments, getEnrollmentStatuses, getGrades } from '../lib/supabaseService';
+import type { DisciplinaItem, TurmaItem, StudentItem, StudentEnrollment } from '../lib/supabaseService';
+import { resolveLaunchAllowedStatusIds, studentAllowedForNotasLaunch } from '../lib/enrollmentLaunchFilter';
 import {
   getPracticalGrades,
   upsertPracticalGrade,
   calculateStudentGrade,
+  filterManualProvaGradesForDisciplina,
+  pickManualProvaScoreFromLoadedGrades,
+  mergeStudentGradeSummaryWithManualProva,
   type PracticalGrade,
   type StudentGradeSummary,
 } from '../features/exercicios';
@@ -27,6 +31,9 @@ export default function TeacherNotasPraticas() {
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [practicalGrades, setPracticalGrades] = useState<PracticalGrade[]>([]);
   const [calculatedGrades, setCalculatedGrades] = useState<Map<string, StudentGradeSummary>>(new Map());
+  const [allEnrollments, setAllEnrollments] = useState<StudentEnrollment[]>([]);
+  const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
+  const [refreshGradesTrigger, setRefreshGradesTrigger] = useState(0);
 
   const [selectedDisciplina, setSelectedDisciplina] = useState('');
   const [selectedTurma, setSelectedTurma] = useState('');
@@ -50,11 +57,17 @@ export default function TeacherNotasPraticas() {
       const discIds = Array.isArray(teacher?.specialties) ? teacher.specialties : [];
       setTeacherDisciplinaIds(discIds);
 
-      const [disciplinasData, turmasData, studentsData] = await Promise.all([
+      const [disciplinasData, turmasData, studentsData, enrollmentsData, enrollmentStatuses] = await Promise.all([
         getDisciplinas(),
         getTurmas(),
         getStudents(),
+        getAllEnrollments(),
+        getEnrollmentStatuses(),
       ]);
+
+      const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
+      setLaunchAllowedStatusIds(allowedIds);
+      setAllEnrollments(enrollmentsData);
 
       const withPractical = disciplinasData.filter(
         (d: DisciplinaItem) => d.has_practical_grade && (discIds.length === 0 || discIds.includes(d.id))
@@ -89,6 +102,9 @@ export default function TeacherNotasPraticas() {
         turma_id: selectedTurma || undefined,
       });
       setPracticalGrades(grades);
+      const allGrades = await getGrades();
+      const turmaCourseId = turmas.find((t) => t.id === selectedTurma)?.course_id;
+      const manualGradesForDisc = filterManualProvaGradesForDisciplina(allGrades, selectedDisciplina);
 
       const filteredStudents = getFilteredStudents();
       const gradesMap = new Map<string, StudentGradeSummary>();
@@ -96,7 +112,12 @@ export default function TeacherNotasPraticas() {
       for (const student of filteredStudents) {
         try {
           const calculated = await calculateStudentGrade(student.id, selectedDisciplina);
-          if (calculated) gradesMap.set(student.id, calculated);
+          if (calculated) {
+            const manualProva = pickManualProvaScoreFromLoadedGrades(manualGradesForDisc, student, {
+              turmaCourseId: turmaCourseId || null,
+            });
+            gradesMap.set(student.id, mergeStudentGradeSummaryWithManualProva(calculated, manualProva));
+          }
         } catch (e) {
           console.error(`Error calculating grade for student ${student.id}:`, e);
         }
@@ -105,7 +126,7 @@ export default function TeacherNotasPraticas() {
     };
 
     loadGrades();
-  }, [selectedDisciplina, selectedTurma, students]);
+  }, [selectedDisciplina, selectedTurma, students, allEnrollments, launchAllowedStatusIds, filterText, turmas, refreshGradesTrigger]);
 
   const getTurmaName = (id?: string) => turmas.find((t) => t.id === id)?.name || '-';
 
@@ -115,6 +136,12 @@ export default function TeacherNotasPraticas() {
     if (selectedTurma) {
       filtered = filtered.filter(
         (s) => s.turma_id === selectedTurma || (s.turma_ids && s.turma_ids.includes(selectedTurma))
+      );
+    }
+
+    if (launchAllowedStatusIds.size > 0) {
+      filtered = filtered.filter((s) =>
+        studentAllowedForNotasLaunch(s, allEnrollments, selectedTurma, launchAllowedStatusIds)
       );
     }
 
@@ -129,7 +156,7 @@ export default function TeacherNotasPraticas() {
     }
 
     return filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [students, selectedTurma, filterText]);
+  }, [students, selectedTurma, filterText, allEnrollments, launchAllowedStatusIds]);
 
   const getStudentPracticalGrade = (studentId: string): PracticalGrade | undefined =>
     practicalGrades.find((g) => g.student_id === studentId && g.disciplina_id === selectedDisciplina);
@@ -166,15 +193,7 @@ export default function TeacherNotasPraticas() {
           turma_id: selectedTurma || undefined,
         });
         setPracticalGrades(grades);
-
-        const calculated = await calculateStudentGrade(studentId, selectedDisciplina);
-        if (calculated) {
-          setCalculatedGrades((prev) => {
-            const newMap = new Map(prev);
-            newMap.set(studentId, calculated);
-            return newMap;
-          });
-        }
+        setRefreshGradesTrigger((t) => t + 1);
         setEditingStudent(null);
       } else {
         alert('Erro ao salvar nota');

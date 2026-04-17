@@ -1,4 +1,4 @@
-import { getMaterials, getEvents, getTurmaExamsFromSupabase, getStudentEnrollments, type MaterialItem, type EventItem } from '../../lib/supabaseService';
+import { getMaterials, getEvents, getTurmaExamsFromSupabase, getPortalStudentEnrollments, type MaterialItem, type EventItem } from '../../lib/supabaseService';
 import { getRecados, type SchoolRecado } from '../recados/recadosService';
 
 const MAX_PER_CATEGORY = 5;
@@ -33,7 +33,7 @@ export async function searchGlobalStudent(
   const [allMaterials, allEvents, enrollments, recados] = await Promise.all([
     getMaterials(),
     getEvents(),
-    getStudentEnrollments(studentId),
+    getPortalStudentEnrollments(studentId),
     getRecados('student'),
   ]);
 

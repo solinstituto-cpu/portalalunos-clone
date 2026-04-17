@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
-import { getDisciplinas, getStudents, type DisciplinaItem } from '../lib/supabaseService';
+import { getDisciplinas, getStudents, getPortalStudentEnrollments, getTurmas, type DisciplinaItem } from '../lib/supabaseService';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   getAvailableExercisesForStudent,
@@ -130,14 +130,31 @@ export default function StudentExercicios() {
         return;
       }
 
-      const [exercisesData, disciplinasData, inProgressData] = await Promise.all([
-        getDisciplinas().then(async discs => {
-          const discIds = discs.map(d => d.id);
-          return getAvailableExercisesForStudent(studentId!, discIds);
-        }),
+      const [disciplinasData, inProgressData, enrollments, turmasData] = await Promise.all([
         getDisciplinas(),
-        getAllInProgressAttempts(studentId!)
+        getAllInProgressAttempts(studentId!),
+        getPortalStudentEnrollments(userId),
+        getTurmas(),
       ]);
+
+      const allowedDiscIds = new Set<string>();
+      for (const e of enrollments) {
+        const discIds = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
+        if (discIds.length > 0) {
+          discIds.forEach((id) => allowedDiscIds.add(id));
+          continue;
+        }
+        const turma = turmasData.find((t) => t.id === e.turma_id);
+        if (!turma) continue;
+        if (Array.isArray(turma.disciplina_ids) && turma.disciplina_ids.length > 0) {
+          turma.disciplina_ids.forEach((id) => allowedDiscIds.add(id));
+        } else if (turma.disciplina_id) {
+          allowedDiscIds.add(turma.disciplina_id);
+        }
+      }
+      // Fallback legada: sem matrículas, mantém comportamento antigo (todas disciplinas).
+      const disciplinaScope = allowedDiscIds.size > 0 ? Array.from(allowedDiscIds) : disciplinasData.map((d) => d.id);
+      const exercisesData = await getAvailableExercisesForStudent(studentId!, disciplinaScope);
 
       // Exercícios já vêm com attemptsUsed, bestScore e disciplinaName do service
       setExercises(exercisesData as ExerciseDisplay[]);

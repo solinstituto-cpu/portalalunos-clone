@@ -3,8 +3,10 @@ import { getCurrentUser } from '../lib/storage';
 import { 
   getEvents, getStudents, getTurmas, getTeacherByCurrentUser,
   getAttendance, getAttendanceByEvent, upsertAttendanceBatch,
+  getAllEnrollments, getEnrollmentStatuses,
   type EventItem, type StudentItem, type TurmaItem, type TeacherItem, type AttendanceItem 
 } from '../lib/supabaseService';
+import { resolveLaunchAllowedStatusIds, filterStudentItemsForTurmaLaunch } from '../lib/enrollmentLaunchFilter';
 import { useTheme } from '../contexts/ThemeContext';
 
 export default function TeacherAttendance() {
@@ -17,6 +19,8 @@ export default function TeacherAttendance() {
   const [existingAttendanceRecords, setExistingAttendanceRecords] = useState<AttendanceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [teacher, setTeacher] = useState<TeacherItem | null>(null);
+  const [allEnrollments, setAllEnrollments] = useState<Awaited<ReturnType<typeof getAllEnrollments>>>([]);
+  const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -50,9 +54,19 @@ export default function TeacherAttendance() {
         .sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
       
       setEvents(teacherEvents);
-      setStudents(await getStudents());
-      setTurmas(await getTurmas());
-      setAllAttendance(await getAttendance());
+      const [studentsData, turmasData, attendanceData, enrollmentsData, enrollmentStatuses] = await Promise.all([
+        getStudents(),
+        getTurmas(),
+        getAttendance(),
+        getAllEnrollments(),
+        getEnrollmentStatuses(),
+      ]);
+      setStudents(studentsData);
+      setTurmas(turmasData);
+      setAllAttendance(attendanceData);
+      setAllEnrollments(enrollmentsData);
+      const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
+      setLaunchAllowedStatusIds(allowedIds);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     } finally {
@@ -75,10 +89,20 @@ export default function TeacherAttendance() {
   // Alunos da turma: por turma_id na tabela students (e opcionalmente em turma.student_ids)
   const getStudentsForEvent = (event: EventItem): StudentItem[] => {
     if (!event.turma_id) return [];
-    return students.filter(
+    let list = students.filter(
       s => (s.turma_id === event.turma_id || turmas.find(t => t.id === event.turma_id)?.student_ids?.includes(s.id))
         && s.status === 'ativo'
     );
+    if (launchAllowedStatusIds.size > 0) {
+      list = filterStudentItemsForTurmaLaunch(
+        list,
+        allEnrollments,
+        event.turma_id,
+        event.course_id,
+        launchAllowedStatusIds
+      );
+    }
+    return list;
   };
 
   const handleMarkAllPresent = () => {

@@ -53,6 +53,14 @@ type DeleteConfirmState =
   | { kind: 'disciplina'; id: string; name: string; materialCount: number }
   | { kind: 'curso'; id: string; name: string; totalMaterials: number };
 
+type DuplicateDisciplineState = {
+  sourceCourseId: string;
+  sourceCourseName: string;
+  sourceDisciplinaId: string;
+  sourceDisciplinaName: string;
+  materialCount: number;
+} | null;
+
 type FormState = {
   id?: string;
   title: string;
@@ -104,6 +112,11 @@ export default function MateriaisGestao() {
   const [filterText, setFilterText] = useState('');
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [duplicateSource, setDuplicateSource] = useState<DuplicateDisciplineState>(null);
+  const [duplicateTargetCourseId, setDuplicateTargetCourseId] = useState('');
+  const [duplicateTargetDisciplinaId, setDuplicateTargetDisciplinaId] = useState('');
+  const [duplicateMode, setDuplicateMode] = useState<'append' | 'replace'>('append');
+  const [duplicateBusy, setDuplicateBusy] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -183,6 +196,11 @@ export default function MateriaisGestao() {
     if (!form.courseId) return [];
     return allDisciplinas.filter(d => d.course_id === form.courseId);
   }, [form.courseId, allDisciplinas]);
+
+  const duplicateTargetDisciplinas = useMemo(() => {
+    if (!duplicateTargetCourseId) return [];
+    return allDisciplinas.filter((d) => d.course_id === duplicateTargetCourseId);
+  }, [duplicateTargetCourseId, allDisciplinas]);
 
   const canDeleteMaterials = currentUserHasPermission('delete_materials');
   const canDeleteDisciplines = currentUserHasPermission('delete_disciplines');
@@ -342,6 +360,90 @@ export default function MateriaisGestao() {
       }
     } finally {
       setDeleteBusy(false);
+    }
+  }
+
+  function openDuplicateDisciplina(
+    courseId: string,
+    courseName: string,
+    disciplinaId: string,
+    disciplinaName: string,
+    materialCount: number
+  ) {
+    setDuplicateSource({
+      sourceCourseId: courseId,
+      sourceCourseName: courseName,
+      sourceDisciplinaId: disciplinaId,
+      sourceDisciplinaName: disciplinaName,
+      materialCount,
+    });
+    setDuplicateTargetCourseId(courseId);
+    setDuplicateTargetDisciplinaId('');
+    setDuplicateMode('append');
+  }
+
+  async function executeDuplicateDisciplina() {
+    if (!duplicateSource) return;
+    if (!duplicateTargetCourseId) return alert('Selecione o curso de destino.');
+    if (!duplicateTargetDisciplinaId) return alert('Selecione a disciplina de destino.');
+    if (
+      duplicateSource.sourceCourseId === duplicateTargetCourseId &&
+      duplicateSource.sourceDisciplinaId === duplicateTargetDisciplinaId
+    ) {
+      return alert('Selecione um destino diferente da disciplina de origem.');
+    }
+
+    const sourceMaterials = items
+      .filter((m) => m.disciplina_id === duplicateSource.sourceDisciplinaId)
+      .sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
+    if (sourceMaterials.length === 0) {
+      alert('Não há materiais para duplicar nesta disciplina.');
+      return;
+    }
+
+    setDuplicateBusy(true);
+    try {
+      const targetMaterials = items.filter((m) => m.disciplina_id === duplicateTargetDisciplinaId);
+      const currentMaxOrder = duplicateMode === 'replace'
+        ? -1
+        : targetMaterials.reduce((max, m) => Math.max(max, m.display_order ?? -1), -1);
+
+      if (duplicateMode === 'replace' && targetMaterials.length > 0) {
+        for (const existing of targetMaterials) {
+          const ok = await deleteMaterial(existing.id);
+          if (!ok) {
+            throw new Error(`Falha ao excluir material de destino: ${existing.title || existing.id}`);
+          }
+        }
+      }
+
+      for (let index = 0; index < sourceMaterials.length; index++) {
+        const src = sourceMaterials[index];
+        await upsertMaterial({
+          title: src.title,
+          description: src.description,
+          type: src.type,
+          url: src.url,
+          content: src.content,
+          files: Array.isArray(src.files) ? src.files : [],
+          course_id: duplicateTargetCourseId,
+          disciplina_id: duplicateTargetDisciplinaId,
+          display_order: currentMaxOrder + index + 1,
+          is_active: src.is_active !== false,
+        });
+      }
+
+      await loadData();
+      setDuplicateSource(null);
+      setDuplicateTargetCourseId('');
+      setDuplicateTargetDisciplinaId('');
+      setDuplicateMode('append');
+      alert(`Materiais duplicados com sucesso: ${sourceMaterials.length}.`);
+    } catch (error) {
+      console.error('Erro ao duplicar materiais da disciplina:', error);
+      alert('Não foi possível duplicar os materiais. Tente novamente.');
+    } finally {
+      setDuplicateBusy(false);
     }
   }
 
@@ -586,6 +688,24 @@ export default function MateriaisGestao() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {disciplina.id !== 'geral' && materials.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openDuplicateDisciplina(
+                            courseData.course.id,
+                            courseData.course.name || 'Curso',
+                            disciplina.id,
+                            disciplina.name || 'Disciplina',
+                            materials.length
+                          );
+                        }}
+                        className="px-3 py-1.5 text-sm text-orange-700 border border-orange-200 rounded-lg hover:bg-orange-50"
+                      >
+                        Duplicar materiais
+                      </button>
+                    )}
                     {canDeleteDisciplines && disciplina.id !== 'geral' && (
                       <button
                         type="button"
@@ -1089,6 +1209,120 @@ export default function MateriaisGestao() {
             {previewMaterial.type !== 'texto' && previewMaterial.type !== 'video' && previewMaterial.type !== 'documento' && previewMaterial.type !== 'pdf' && previewMaterial.type !== 'arquivo' && previewMaterial.type !== 'link' && (
               <p className="text-gray-500">Prévia não disponível para este tipo.</p>
             )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!duplicateSource}
+        onClose={() => {
+          if (duplicateBusy) return;
+          setDuplicateSource(null);
+          setDuplicateTargetCourseId('');
+          setDuplicateTargetDisciplinaId('');
+          setDuplicateMode('append');
+        }}
+        title="Duplicar materiais da disciplina"
+        maxWidth="md"
+        footer={
+          <div className="flex gap-2 justify-end">
+            <button
+              type="button"
+              className="border px-4 py-2 rounded-lg"
+              disabled={duplicateBusy}
+              onClick={() => {
+                setDuplicateSource(null);
+                setDuplicateTargetCourseId('');
+                setDuplicateTargetDisciplinaId('');
+                setDuplicateMode('append');
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="px-4 py-2 rounded-lg bg-orange-600 text-white hover:bg-orange-700 disabled:opacity-50 font-medium"
+              disabled={duplicateBusy}
+              onClick={() => void executeDuplicateDisciplina()}
+            >
+              {duplicateBusy ? 'Duplicando…' : 'Duplicar materiais'}
+            </button>
+          </div>
+        }
+      >
+        {duplicateSource && (
+          <div className="space-y-4">
+            <div className="text-sm text-gray-700 bg-orange-50 border border-orange-200 rounded-lg p-3">
+              Origem: <strong>{duplicateSource.sourceCourseName}</strong> {'>'} <strong>{duplicateSource.sourceDisciplinaName}</strong>
+              <br />
+              Total de materiais a copiar: <strong>{duplicateSource.materialCount}</strong>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Curso de destino *</label>
+              <select
+                className="w-full border rounded p-2"
+                value={duplicateTargetCourseId}
+                onChange={(e) => {
+                  setDuplicateTargetCourseId(e.target.value);
+                  setDuplicateTargetDisciplinaId('');
+                }}
+              >
+                <option value="">Selecione um curso</option>
+                {courses.filter((c) => c.status === 'active').map((course) => (
+                  <option key={course.id} value={course.id}>{course.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina de destino *</label>
+              <select
+                className="w-full border rounded p-2"
+                value={duplicateTargetDisciplinaId}
+                onChange={(e) => setDuplicateTargetDisciplinaId(e.target.value)}
+                disabled={!duplicateTargetCourseId}
+              >
+                <option value="">Selecione uma disciplina</option>
+                {duplicateTargetDisciplinas.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Comportamento da cópia *</label>
+              <div className="space-y-2">
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="duplicate-mode"
+                    checked={duplicateMode === 'append'}
+                    onChange={() => setDuplicateMode('append')}
+                  />
+                  <span>
+                    <strong>Anexar ao destino</strong> — mantém os materiais já existentes e adiciona os novos ao final.
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="duplicate-mode"
+                    checked={duplicateMode === 'replace'}
+                    onChange={() => setDuplicateMode('replace')}
+                  />
+                  <span>
+                    <strong>Sobrescrever destino</strong> — apaga os materiais atuais da disciplina de destino e substitui pelos copiados.
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <p className="text-xs text-gray-500">
+              {duplicateMode === 'append'
+                ? 'Os materiais serão copiados para o destino escolhido e inseridos após os materiais já existentes na disciplina de destino.'
+                : 'Atenção: todos os materiais atuais da disciplina de destino serão removidos antes da cópia.'}
+            </p>
           </div>
         )}
       </Modal>

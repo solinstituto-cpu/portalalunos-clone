@@ -9,7 +9,6 @@ import { useTheme } from '../../hooks/useTheme';
 import {
   getStudentsWithContract,
   getParcelasWithStatusByEnrollment,
-  getParcelasWithStatus,
   darBaixaEnrollment,
   darBaixaEnrollmentViaApi,
   removerBaixa,
@@ -29,7 +28,7 @@ import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, getEnrollmentsFromTable, getFinancePaymentsForStudent, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForEnrollments, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 
 const statusConfig = {
   pago: { label: 'Pago', color: 'bg-green-100 text-green-800 border-green-200', icon: '✅' },
@@ -70,6 +69,7 @@ export default function FinanceiroAlunosPage() {
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [studentsFinanceInfo, setStudentsFinanceInfo] = useState<StudentFinanceInfo[]>([]);
+  const [allEnrollmentsByStudent, setAllEnrollmentsByStudent] = useState<Map<string, StudentEnrollment[]>>(new Map());
   const [loading, setLoading] = useState(true);
   const [loadingFinanceInfo, setLoadingFinanceInfo] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState<StudentItem | null>(null);
@@ -142,7 +142,7 @@ export default function FinanceiroAlunosPage() {
     if (!isVercel) return;
     (async () => {
       setLoading(true);
-      const [list, courseList] = await Promise.all([getStudents(), getCourses()]);
+      const [list, courseList, allEnrollments] = await Promise.all([getStudents(), getCourses(), getAllEnrollments()]);
       setStudents(list);
       setCourses(courseList);
       setLoading(false);
@@ -151,10 +151,34 @@ export default function FinanceiroAlunosPage() {
       setLoadingFinanceInfo(true);
       const infoList: StudentFinanceInfo[] = [];
       const hoje = new Date().toISOString().slice(0, 10);
+      const enrollmentsByStudent = new Map<string, StudentEnrollment[]>();
+      for (const e of allEnrollments) {
+        if (!e.student_id) continue;
+        const listForStudent = enrollmentsByStudent.get(e.student_id) ?? [];
+        listForStudent.push(e);
+        enrollmentsByStudent.set(e.student_id, listForStudent);
+      }
+      setAllEnrollmentsByStudent(enrollmentsByStudent);
+
+      const allEnrollmentIds = allEnrollments.map((e) => e.id);
+      const [overridesAll, allPayments] = await Promise.all([
+        getParcelaOverridesBatch(allEnrollmentIds),
+        getFinancePaymentsForEnrollments(allEnrollmentIds),
+      ]);
+      const paidByEnrollment = new Map<string, Set<number>>();
+      for (const p of allPayments) {
+        if (!p.enrollment_id) continue;
+        let paid = paidByEnrollment.get(p.enrollment_id);
+        if (!paid) {
+          paid = new Set<number>();
+          paidByEnrollment.set(p.enrollment_id, paid);
+        }
+        paid.add(p.parcela_numero);
+      }
       
       for (const student of list) {
         try {
-          const enrollments = await getEnrollmentsFromTable(student.id);
+          const enrollments = enrollmentsByStudent.get(student.id) ?? [];
           const enrollmentsWithFinanceData = enrollments.filter(e => 
             (e.num_parcelas != null && e.num_parcelas > 0) &&
             e.data_vencimento &&
@@ -162,12 +186,6 @@ export default function FinanceiroAlunosPage() {
           );
           
           if (enrollmentsWithFinanceData.length === 0) continue;
-          
-          // Buscar pagamentos do aluno
-          const payments = await getFinancePaymentsForStudent(student.id);
-          const paidParcelas = new Set(payments.map(p => `${p.enrollment_id || ''}_${p.parcela_numero}`));
-          
-          const overridesAll = await getParcelaOverridesBatch(enrollmentsWithFinanceData.map(e => e.id));
           
           let totalParcelas = 0;
           let parcelasEmAtraso = 0;
@@ -185,9 +203,9 @@ export default function FinanceiroAlunosPage() {
             valorComDesconto += parcelas.reduce((s, p) => s + p.valor_parcela, 0);
             
             // Contar parcelas em atraso (não pagas e vencidas)
+            const paidParcelas = paidByEnrollment.get(e.id) ?? new Set<number>();
             parcelas.forEach(p => {
-              const key = `${e.id}_${p.numero}`;
-              if (!paidParcelas.has(key) && p.data_vencimento < hoje) {
+              if (!paidParcelas.has(p.numero) && p.data_vencimento < hoje) {
                 parcelasEmAtraso++;
               }
             });
@@ -216,6 +234,7 @@ export default function FinanceiroAlunosPage() {
       }
       
       setStudentsFinanceInfo(infoList);
+      setReportAtraso(infoList.filter((i) => i.inadimplente).map((i) => i.student));
       setLoadingFinanceInfo(false);
     })();
   }, [isVercel]);
@@ -229,7 +248,8 @@ export default function FinanceiroAlunosPage() {
       return;
     }
     let cancelled = false;
-    getEnrollmentsFromTable(selectedStudent.id).then((enrollments) => {
+    const enrollments = allEnrollmentsByStudent.get(selectedStudent.id) ?? [];
+    Promise.resolve(enrollments).then((enrollments) => {
       if (cancelled) return;
       setStudentEnrollments(enrollments);
       // Selecionar primeiro enrollment com dados financeiros
@@ -246,7 +266,7 @@ export default function FinanceiroAlunosPage() {
       }
     });
     return () => { cancelled = true; };
-  }, [isVercel, selectedStudent?.id]);
+  }, [isVercel, selectedStudent?.id, allEnrollmentsByStudent]);
 
   // Carregar parcelas quando enrollment selecionado mudar
   useEffect(() => {
@@ -386,19 +406,6 @@ export default function FinanceiroAlunosPage() {
       }
     }
   };
-
-  useEffect(() => {
-    if (!isVercel || students.length === 0) return;
-    (async () => {
-      const withAtraso: StudentItem[] = [];
-      for (const s of students) {
-        const { summary: sum } = await getParcelasWithStatus(s.id);
-        const temAtraso = sum.parcelas.some((p) => p.status === 'em_atraso');
-        if (temAtraso) withAtraso.push(s);
-      }
-      setReportAtraso(withAtraso);
-    })();
-  }, [isVercel, students]);
 
   // Redirecionar automaticamente para ClipEscola se não estiver no Vercel
   useEffect(() => {

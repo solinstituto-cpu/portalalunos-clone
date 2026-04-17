@@ -247,6 +247,7 @@ export interface GradeItem {
   graded_at?: string;
   graded_by?: string;
   created_at?: string;
+  updated_at?: string;
 }
 
 // =============================================================================
@@ -699,6 +700,22 @@ export async function getFinancePaymentsForStudent(studentId: string): Promise<S
     .order('parcela_numero', { ascending: true });
   if (error) {
     console.error('Erro ao carregar pagamentos do aluno:', error);
+    return [];
+  }
+  return (data as StudentFinancePaymentRow[]) || [];
+}
+
+/** Busca pagamentos financeiros em lote por matrículas (enrollment_id). */
+export async function getFinancePaymentsForEnrollments(enrollmentIds: string[]): Promise<StudentFinancePaymentRow[]> {
+  if (!enrollmentIds || enrollmentIds.length === 0) return [];
+  const { data, error } = await supabase
+    .from('student_finance_payments')
+    .select('*')
+    .in('enrollment_id', enrollmentIds)
+    .order('enrollment_id', { ascending: true })
+    .order('parcela_numero', { ascending: true });
+  if (error) {
+    console.error('Erro ao carregar pagamentos por matrícula:', error);
     return [];
   }
   return (data as StudentFinancePaymentRow[]) || [];
@@ -1713,22 +1730,126 @@ export async function deleteGrade(id: string): Promise<boolean> {
   return true;
 }
 
-/** Nota de prova (0–10) do aluno na disciplina, a partir das tentativas em provas por turma. Retorna null se não houver tentativa. */
-export async function getProvaGradeForStudentDisciplina(studentId: string, disciplinaId: string): Promise<number | null> {
-  // Nota manual tem prioridade e substitui a nota da prova do portal.
-  const { data: manual } = await supabase
+async function resolveStudentGradeIds(studentId: string): Promise<string[]> {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const isUuid = (value?: string | null): value is string => !!value && uuidRegex.test(value);
+  const ids = new Set<string>();
+  if (isUuid(studentId)) ids.add(studentId);
+  const { data } = await supabase
+    .from('students')
+    .select('id, user_id, email')
+    .or(`id.eq.${studentId},user_id.eq.${studentId}`)
+    .maybeSingle();
+  const row = data as { id?: string; user_id?: string; email?: string } | null;
+  if (isUuid(row?.id)) ids.add(row.id);
+  if (isUuid(row?.user_id)) ids.add(row.user_id);
+
+  // Legado: em algumas bases `grades.student_id` usa users.id, mas `students.user_id` pode estar vazio.
+  // Nesse caso, tentamos mapear por e-mail para obter o id correspondente na tabela users.
+  const email = row?.email?.trim().toLowerCase();
+  if (email) {
+    const { data: userByEmail } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', email)
+      .maybeSingle();
+    const uid = (userByEmail as { id?: string } | null)?.id;
+    if (isUuid(uid)) ids.add(uid);
+  } else if (isUuid(studentId)) {
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('id, email')
+      .eq('id', studentId)
+      .maybeSingle();
+    const userEmail = (userRow as { email?: string } | null)?.email?.trim().toLowerCase();
+    if (userEmail) {
+      const { data: studentByEmail } = await supabase
+        .from('students')
+        .select('id, user_id')
+        .eq('email', userEmail)
+        .maybeSingle();
+      const s = studentByEmail as { id?: string; user_id?: string } | null;
+      if (isUuid(s?.id)) ids.add(s.id);
+      if (isUuid(s?.user_id)) ids.add(s.user_id);
+    }
+  }
+  return Array.from(ids);
+}
+
+/**
+ * Última nota de prova lançada manualmente em `grades` (sem vínculo com prova do portal: exam_id nulo).
+ * Não usar `.maybeSingle()` com `.limit(1)` — o cliente pode tratar a resposta como inválida.
+ */
+export async function getManualProvaGradeScore(studentId: string, disciplinaId: string): Promise<number | null> {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const isUuid = (value?: string | null): value is string => !!value && uuidRegex.test(value);
+  const studentIds = await resolveStudentGradeIds(studentId);
+  const validStudentIds = studentIds.filter((id) => isUuid(id));
+  if (validStudentIds.length === 0 || !disciplinaId) return null;
+
+  const { data: studentCtx } = await supabase
+    .from('students')
+    .select('id, user_id, course_id, course_ids')
+    .or(`id.eq.${studentId},user_id.eq.${studentId}`)
+    .maybeSingle();
+
+  const ctx = studentCtx as { course_id?: string | null; course_ids?: string[] | null } | null;
+  const courseIds = new Set<string>();
+  if (ctx?.course_id && isUuid(ctx.course_id)) courseIds.add(ctx.course_id);
+  if (Array.isArray(ctx?.course_ids)) {
+    for (const cid of ctx.course_ids) {
+      if (isUuid(cid)) courseIds.add(cid);
+    }
+  }
+
+  const readScore = (rows: unknown[] | null | undefined): number | null => {
+    const row = rows?.[0] as { score?: number | null } | undefined;
+    if (row?.score == null) return null;
+    const score = Number(row.score);
+    return Number.isFinite(score) ? Math.round(score * 100) / 100 : null;
+  };
+
+  if (courseIds.size > 0) {
+    const { data: courseScoped, error: courseScopedError } = await supabase
+      .from('grades')
+      .select('score, updated_at, created_at')
+      .in('student_id', validStudentIds)
+      .eq('disciplina_id', disciplinaId)
+      .in('course_id', Array.from(courseIds))
+      .is('exam_id', null)
+      .order('updated_at', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false, nullsFirst: false })
+      .limit(1);
+
+    if (!courseScopedError) {
+      const scopedScore = readScore(courseScoped as unknown[] | null | undefined);
+      if (scopedScore != null) return scopedScore;
+    } else {
+      console.warn('getManualProvaGradeScore (course scoped):', courseScopedError);
+    }
+  }
+
+  const { data, error } = await supabase
     .from('grades')
     .select('score, updated_at, created_at')
-    .eq('student_id', studentId)
+    .in('student_id', validStudentIds)
     .eq('disciplina_id', disciplinaId)
+    .is('exam_id', null)
     .order('updated_at', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-  if (manual && (manual as { score?: number }).score != null) {
-    const score = Number((manual as { score?: number }).score);
-    if (Number.isFinite(score)) return Math.round(score * 100) / 100;
+    .limit(1);
+
+  if (error) {
+    console.warn('getManualProvaGradeScore:', error);
+    return null;
   }
+  return readScore(data as unknown[] | null | undefined);
+}
+
+/** Nota de prova (0–10) do aluno na disciplina, a partir das tentativas em provas por turma. Retorna null se não houver tentativa. */
+export async function getProvaGradeForStudentDisciplina(studentId: string, disciplinaId: string): Promise<number | null> {
+  const manual = await getManualProvaGradeScore(studentId, disciplinaId);
+  if (manual != null) return manual;
 
   const { data: examsData, error: examsError } = await supabase
     .from('turma_exams')
@@ -2048,7 +2169,16 @@ export function eventMatchesStudentEnrollments(
 export async function getStudentEnrollments(userId?: string, studentId?: string): Promise<StudentEnrollment[]> {
   const id = userId || studentId;
   if (!id) return [];
-  const student = await getStudent(id);
+  let student = await getStudent(id);
+  if (!student) {
+    const { data, error } = await supabase
+      .from('students')
+      .select('*')
+      .eq('user_id', id)
+      .maybeSingle();
+    if (error) console.error('Erro ao buscar aluno por user_id:', error);
+    student = data ?? null;
+  }
   if (!student) return [];
   const cids = Array.isArray(student.course_ids) ? student.course_ids : [];
   const tids = Array.isArray(student.turma_ids) ? student.turma_ids : [];
@@ -2074,6 +2204,17 @@ export async function getStudentEnrollments(userId?: string, studentId?: string)
     }];
   }
   return [];
+}
+
+/**
+ * Matrículas para o portal do aluno: prioriza `student_enrollments` (mesma regra que Materiais);
+ * senão monta a partir do cadastro em `students` (inclui resolução por user_id).
+ */
+export async function getPortalStudentEnrollments(userOrStudentId: string): Promise<StudentEnrollment[]> {
+  if (!userOrStudentId) return [];
+  const fromTable = await getEnrollmentsFromTable(userOrStudentId, userOrStudentId);
+  if (fromTable.length > 0) return fromTable;
+  return getStudentEnrollments(userOrStudentId);
 }
 
 export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollment>): Promise<StudentEnrollment | null> {
@@ -2491,10 +2632,15 @@ export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
     course_id: row.course_id,
     turma_id: row.turma_id,
     disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
+    status_id: row.status_id,
+    status_changed_at: row.status_changed_at,
+    status_reason: row.status_reason,
+    transferred_to_turma_id: row.transferred_to_turma_id,
     num_parcelas: row.num_parcelas,
     data_vencimento: row.data_vencimento,
     valor_sem_desconto: row.valor_sem_desconto,
     valor_com_desconto: row.valor_com_desconto,
+    valor_matricula: row.valor_matricula,
     vendido_por: row.vendido_por,
     created_at: row.created_at,
     updated_at: row.updated_at,

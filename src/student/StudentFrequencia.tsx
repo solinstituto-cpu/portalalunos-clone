@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { getEvents, getDisciplinas, getStudents, getStudentEnrollments, getEnrollmentsFromTable, getAttendanceByStudent, eventMatchesStudentEnrollments, type EventItem, type DisciplinaItem, type AttendanceItem, type StudentEnrollment } from '../lib/supabaseService';
+import { getEvents, getDisciplinas, getStudents, getPortalStudentEnrollments, getAttendanceByStudent, eventMatchesStudentEnrollments, type EventItem, type DisciplinaItem, type AttendanceItem, type StudentEnrollment } from '../lib/supabaseService';
 import { getCurrentUser } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
@@ -52,7 +52,7 @@ export default function StudentFrequencia() {
         getDisciplinas(),
         getStudents(),
         getEvents(),
-        isPreviewWithStudent ? getEnrollmentsFromTable(currentStudent!.id, currentStudent!.id) : getStudentEnrollments(effectiveId),
+        getPortalStudentEnrollments(effectiveId),
       ]);
       setDisciplinas(disciplinasData);
 

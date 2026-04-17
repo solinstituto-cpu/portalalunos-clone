@@ -1,7 +1,7 @@
 import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useEffect, useState, useMemo } from 'react';
 import { getLoginPath } from '../lib/basePath';
-import { getCourses, getTurmas, getStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem } from '../lib/supabaseService';
+import { getCourses, getTurmas, getPortalStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem } from '../lib/supabaseService';
 import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
 import { getCurrentUser } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
@@ -17,6 +17,7 @@ import { getSchoolSettings } from '../features/documentos/services/documentServi
 /** Menu base do portal do aluno - ordem e itens. A visibilidade é controlada em Configurações da Escola. */
 export const STUDENT_MENU_ITEMS = [
   { label: 'INÍCIO', path: '/aluno', icon: '🏠' },
+  { label: 'MANUAL DO ALUNO', path: '/aluno/manual', icon: '📖' },
   { label: 'MATERIAIS', path: '/aluno/materiais', icon: '📚' },
   { label: 'Vitrine de Cursos', path: '/aluno/explorar-cursos', icon: '🎬' },
   { label: 'AGENDA', path: '/aluno/agenda', icon: '📅' },
@@ -115,7 +116,10 @@ export default function StudentLayout() {
   useEffect(() => {
     if (menuEnabledPaths === null || menuEnabledPaths.length === 0) return;
     const currentPath = location.pathname;
-    const isAllowed = currentPath === '/aluno' || menuEnabledPaths.includes(currentPath);
+    const isAllowed =
+      currentPath === '/aluno' ||
+      currentPath === '/aluno/manual' ||
+      menuEnabledPaths.includes(currentPath);
     if (!isAllowed) navigate('/aluno', { replace: true });
   }, [menuEnabledPaths, location.pathname, navigate]);
 
@@ -196,7 +200,7 @@ export default function StudentLayout() {
       const [courses, turmas, enrollments] = await Promise.all([
         getCourses(),
         getTurmas(),
-        getStudentEnrollments(currentUser.id)
+        getPortalStudentEnrollments(currentUser.id)
       ]);
 
       if (enrollments.length > 0) {

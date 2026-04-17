@@ -1,5 +1,5 @@
 import { getCurrentUser } from '../lib/storage';
-import { getCourses, getTurmas, getDisciplinas, getStudentEnrollments, getEvents, getEnrollmentsFromTable, getFinancePaymentsForStudent, eventMatchesStudentEnrollments, type DisciplinaItem, type EventItem, type StudentEnrollment } from '../lib/supabaseService';
+import { getCourses, getTurmas, getDisciplinas, getPortalStudentEnrollments, getEvents, getEnrollmentsFromTable, getFinancePaymentsForStudent, eventMatchesStudentEnrollments, type DisciplinaItem, type EventItem, type StudentEnrollment } from '../lib/supabaseService';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
@@ -7,6 +7,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { isVercelPortal } from '../lib/vercelFinance';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 import { VideoCameraIcon, PlayIcon } from '@heroicons/react/24/solid';
+import { BookOpenIcon } from '@heroicons/react/24/outline';
 
 function isStudentRole(role: string): boolean {
   return ['aluno', 'student', 'Student'].includes(role);
@@ -106,7 +107,7 @@ export default function StudentHome() {
         getCourses(),
         getTurmas(),
         getDisciplinas(),
-        getStudentEnrollments(currentUser.id),
+        getPortalStudentEnrollments(currentUser.id),
         getEvents()
       ]);
       const enrollmentsWithData = enrollments.length > 0
@@ -198,6 +199,17 @@ export default function StudentHome() {
         <p className={`mt-2 ${isDark ? 'text-blue-200' : 'text-gray-600'}`}>
           Aqui você pode acompanhar suas disciplinas, materiais e atividades acadêmicas.
         </p>
+        <Link
+          to="/aluno/manual"
+          className={`mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+            isDark
+              ? 'bg-white/15 text-white hover:bg-white/25 border border-white/20'
+              : 'bg-orange-100 text-orange-900 hover:bg-orange-200 border border-orange-200'
+          }`}
+        >
+          <BookOpenIcon className="w-5 h-5 shrink-0" />
+          Manual do aluno (acesso, menus e dicas)
+        </Link>
       </div>
 
       {/* Cards de informações */}

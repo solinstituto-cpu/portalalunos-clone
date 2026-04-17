@@ -1,7 +1,8 @@
+
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getAllEnrollments, getFinancePaymentsForEnrollments } from '../../lib/supabaseService';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, type ParcelaItem } from './financeService';
 import { Link } from 'react-router-dom';
 import { getSchoolSettings } from '../documentos/services/documentService';
@@ -39,7 +40,6 @@ export default function DashboardFinanceiroPage() {
   const [inadimplentes, setInadimplentes] = useState<AlunoInadimplente[]>([]);
   const [monthlyData, setMonthlyData] = useState<MonthData[]>([]);
   const [statusCounts, setStatusCounts] = useState({ pago: 0, pendente: 0, em_atraso: 0 });
-  const [totalAlunos, setTotalAlunos] = useState(0);
   const [totalCobrancasPix, setTotalCobrancasPix] = useState(0);
   const [totalCobrancasBoleto, setTotalCobrancasBoleto] = useState(0);
   const [filterMes, setFilterMes] = useState(() => {
@@ -59,10 +59,9 @@ export default function DashboardFinanceiroPage() {
   const loadDashboard = async () => {
     setLoading(true);
     try {
-      const [students, enrollments, courses] = await Promise.all([
+      const [students, enrollments] = await Promise.all([
         getStudents(),
         getAllEnrollments(),
-        getCourses(),
       ]);
 
       const hoje = new Date().toISOString().slice(0, 10);
@@ -71,14 +70,29 @@ export default function DashboardFinanceiroPage() {
       let allParcelas: (ParcelaItem & { studentId: string; studentName: string; studentEmail: string; studentPhone: string })[] = [];
 
       const studentMap = new Map(students.map(s => [s.id, s]));
-      const overridesAll = await getParcelaOverridesBatch(enrollments.map(e => e.id));
+      const enrollmentIds = enrollments.map((e) => e.id);
+      const [overridesAll, allPayments] = await Promise.all([
+        getParcelaOverridesBatch(enrollmentIds),
+        getFinancePaymentsForEnrollments(enrollmentIds),
+      ]);
+
+      const paymentsByEnrollment = new Map<string, Map<number, { valor_pago: number; data_pagamento: string }>>();
+      for (const pay of allPayments) {
+        if (!pay.enrollment_id) continue;
+        let map = paymentsByEnrollment.get(pay.enrollment_id);
+        if (!map) {
+          map = new Map();
+          paymentsByEnrollment.set(pay.enrollment_id, map);
+        }
+        map.set(pay.parcela_numero, { valor_pago: Number(pay.valor_pago), data_pagamento: pay.data_pagamento });
+      }
 
       for (const enrollment of enrollments) {
+        if (!enrollment.student_id) continue;
         let parcelas = computeParcelasFromEnrollment(enrollment);
         const overrides = overridesAll.get(enrollment.id);
         if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
-        const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
-        const payMap = new Map(payments.map(p => [p.parcela_numero, p]));
+        const payMap = paymentsByEnrollment.get(enrollment.id) ?? new Map();
         const student = studentMap.get(enrollment.student_id);
 
         for (const p of parcelas) {
@@ -114,8 +128,6 @@ export default function DashboardFinanceiroPage() {
 
       const totalParcelas = allParcelas.length;
       setTaxaInadimplencia(totalParcelas > 0 ? (atrasadas.length / totalParcelas) * 100 : 0);
-
-      setTotalAlunos(students.length);
 
       const inadMap = new Map<string, AlunoInadimplente>();
       for (const p of atrasadas) {

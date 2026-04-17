@@ -4,6 +4,53 @@ import { getRecadosForUser, markRecadoAsReadAdvanced, getRecadosReadIds, getReca
 import { MegaphoneIcon, PaperClipIcon } from '@heroicons/react/24/outline';
 import { useTheme } from '../contexts/ThemeContext';
 
+type ParsedLink = { label: string; url: string };
+
+function parseBodyAndLinks(body: string): { text: string; links: ParsedLink[] } {
+  const marker = '\n\nLinks úteis:\n';
+  const idx = body.indexOf(marker);
+  if (idx < 0) return { text: body, links: [] };
+  const text = body.slice(0, idx).trimEnd();
+  const block = body.slice(idx + marker.length);
+  const links: ParsedLink[] = [];
+  for (const raw of block.split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('- ')) continue;
+    const rest = line.slice(2);
+    const sep = rest.indexOf(': ');
+    if (sep <= 0) continue;
+    const label = rest.slice(0, sep).trim();
+    const url = rest.slice(sep + 2).trim();
+    if (/^https?:\/\//i.test(url)) links.push({ label, url });
+  }
+  return { text, links };
+}
+
+function renderTextWithLinks(text: string, className: string) {
+  const urlRegex = /(https?:\/\/[^\s]+)/g;
+  const parts = text.split(urlRegex);
+  return (
+    <p className={className}>
+      {parts.map((part, i) => {
+        if (/^https?:\/\//i.test(part)) {
+          return (
+            <a
+              key={i}
+              href={part}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline break-all text-orange-500 hover:text-orange-600"
+            >
+              {part}
+            </a>
+          );
+        }
+        return <span key={i}>{part}</span>;
+      })}
+    </p>
+  );
+}
+
 export default function StudentRecados() {
   const [recados, setRecados] = useState<SchoolRecado[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
@@ -85,6 +132,7 @@ export default function StudentRecados() {
         <ul className="mt-8 space-y-4">
           {recados.map((r) => {
             const isRead = readIds.has(r.id);
+            const parsed = parseBodyAndLinks(r.body || '');
             return (
               <li
                 key={r.id}
@@ -102,9 +150,26 @@ export default function StudentRecados() {
                     {isRead ? 'Lido' : 'Não lido'}
                   </span>
                 </div>
-                <p className={`mt-2 whitespace-pre-wrap text-sm ${isDark ? 'text-orange-100' : 'text-gray-600'}`}>
-                  {r.body}
-                </p>
+                {renderTextWithLinks(parsed.text, `mt-2 whitespace-pre-wrap text-sm ${isDark ? 'text-orange-100' : 'text-gray-600'}`)}
+                {parsed.links.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {parsed.links.map((l, i) => (
+                      <a
+                        key={`${l.url}-${i}`}
+                        href={l.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium border ${
+                          isDark
+                            ? 'bg-white/10 border-white/20 text-orange-200 hover:bg-white/20'
+                            : 'bg-orange-50 border-orange-200 text-orange-700 hover:bg-orange-100'
+                        }`}
+                      >
+                        🔗 {l.label || `Link ${i + 1}`}
+                      </a>
+                    ))}
+                  </div>
+                )}
                 {r.attachment_name && (
                   <p className="mt-2">
                     <button

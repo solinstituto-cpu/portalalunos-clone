@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
 import { 
-  getExams, getGrades, getDisciplinas, getStudents, getStudentEnrollments, getEnrollmentsFromTable, getTurmaExamsFromSupabase,
+  getExams, getGrades, getDisciplinas, getStudents, getPortalStudentEnrollments, getTurmaExamsFromSupabase,
   getTurmaExamById, getQuestionsByDisciplina, saveStudentExamAttempt, getStudentAttemptsForExam,
   getExamQuestionsByIds,
   type ExamItem, type GradeItem, type ExamQuestionRow, type StudentAttemptRow 
@@ -95,7 +95,7 @@ export default function StudentProvas() {
         getExams(),
         getGrades(),
         getDisciplinas(),
-        effectiveId ? (isPreviewWithStudent ? getEnrollmentsFromTable(student?.id ?? effectiveId, effectiveId) : getStudentEnrollments(effectiveId)) : Promise.resolve([])
+        effectiveId ? getPortalStudentEnrollments(effectiveId) : Promise.resolve([])
       ]);
 
       const courseId = isPreviewWithStudent ? currentStudent.courseId : user?.courseId;
@@ -106,18 +106,46 @@ export default function StudentProvas() {
       const allowedPairs = new Set(
         enrollments.map((e) => `${e.course_id ?? ''}:${e.turma_id ?? ''}`)
       );
+      const turmaDisciplinaAllow = new Map<string, Set<string>>();
+      const turmaHasComplete = new Set<string>();
+      for (const e of enrollments) {
+        if (!e.turma_id) continue;
+        const discIds = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
+        if (discIds.length === 0) {
+          turmaHasComplete.add(e.turma_id);
+          continue;
+        }
+        const set = turmaDisciplinaAllow.get(e.turma_id) || new Set<string>();
+        discIds.forEach((id) => set.add(id));
+        turmaDisciplinaAllow.set(e.turma_id, set);
+      }
+
+      const allowsDisciplinaInTurma = (turma: string | undefined, disciplinaId?: string): boolean => {
+        if (!turma) return true;
+        if (!disciplinaId) return true;
+        if (turmaHasComplete.has(turma)) return true;
+        const set = turmaDisciplinaAllow.get(turma);
+        if (!set) return false;
+        return set.has(disciplinaId);
+      };
 
       const studentExams = allExams.filter((exam) => {
         if (!exam.course_id && !exam.turma_id) return true;
         if (allowedPairs.size > 0) {
-          return allowedPairs.has(`${exam.course_id ?? ''}:${exam.turma_id ?? ''}`);
+          if (!allowedPairs.has(`${exam.course_id ?? ''}:${exam.turma_id ?? ''}`)) return false;
+          return allowsDisciplinaInTurma(exam.turma_id, exam.disciplina_id);
         }
-        return exam.course_id === courseId || exam.turma_id === turmaId;
+        const legacyAllowed = exam.course_id === courseId || exam.turma_id === turmaId;
+        if (!legacyAllowed) return false;
+        return allowsDisciplinaInTurma(exam.turma_id, exam.disciplina_id);
       });
 
+      const gradeStudentIds = student
+        ? [student.id, (student as { user_id?: string }).user_id].filter(Boolean)
+        : [];
       const examsWithGrades: ExamWithGrade[] = studentExams.map((exam) => {
         const grade = student
-          ? allGrades.find((g) => g.exam_id === exam.id && g.student_id === student!.id)
+          ? allGrades.find((g) => g.exam_id === exam.id && !!g.student_id && gradeStudentIds.includes(g.student_id))
           : undefined;
         return {
           ...exam,
@@ -128,8 +156,11 @@ export default function StudentProvas() {
 
       const turmaIdsList = Array.from(allowedTurmaIds);
       const turmaExamsFromDb = await getTurmaExamsFromSupabase(turmaIdsList);
+      const turmaExamsScoped = turmaExamsFromDb.filter((te) =>
+        allowsDisciplinaInTurma(te.turma_id, te.disciplina_id)
+      );
       const turmaExamsForStudent: TurmaExamDisplay[] = await Promise.all(
-        turmaExamsFromDb.map(async (te) => {
+        turmaExamsScoped.map(async (te) => {
           const attempts = student ? await getStudentAttemptsForExam(student.id, te.id) : [];
           return {
             id: te.id,
