@@ -10,7 +10,11 @@ import {
   type DisciplinaItem, type TurmaItem, type RoomItem, type CourseItem,
   type AttendanceItem
 } from '../lib/supabaseService';
-import { resolveLaunchAllowedStatusIds, filterStudentsForTurmaLaunch } from '../lib/enrollmentLaunchFilter';
+import {
+  resolveLaunchAllowedStatusIds,
+  buildEnrollmentStatusNameMap,
+  filterStudentsForTurmaFrequency,
+} from '../lib/enrollmentLaunchFilter';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import type { EventTypeConfig } from '../features/documentos/types';
 import { uid, randomUUID } from '../lib/storage';
@@ -177,6 +181,7 @@ export default function Agenda() {
   const [studentAttendances, setStudentAttendances] = useState<StudentAttendanceRow[]>([]);
   const [savingFrequencia, setSavingFrequencia] = useState(false);
   const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
+  const [enrollmentStatusesList, setEnrollmentStatusesList] = useState<{ id: string; name: string }[]>([]);
   // Configurações da escola: horário do calendário e tipos de aula
   const [agendaStartHour, setAgendaStartHour] = useState(7);
   const [agendaEndHour, setAgendaEndHour] = useState(20);
@@ -229,6 +234,7 @@ export default function Agenda() {
     ]);
     const { ids: allowedLaunchIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
     setLaunchAllowedStatusIds(allowedLaunchIds);
+    setEnrollmentStatusesList(enrollmentStatuses);
     setEvents(eventsData);
     setTeachers(teachersData);
     setDisciplinas(disciplinasData);
@@ -692,14 +698,21 @@ export default function Agenda() {
     if (!ev) return;
     setEventForFrequencia(ev);
     let turmaStudents = ev.turma_id ? getStudentsForTurma(ev.turma_id) : [];
-    if (launchAllowedStatusIds.size > 0 && ev.turma_id) {
+    if (ev.turma_id) {
       const enrollments = await getEnrollmentsByTurma(ev.turma_id);
-      turmaStudents = filterStudentsForTurmaLaunch(
+      const eventDate = new Date(ev.start_time).toISOString().split('T')[0];
+      const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
+      turmaStudents = filterStudentsForTurmaFrequency(
         turmaStudents,
         enrollments,
         ev.turma_id,
         ev.course_id,
-        launchAllowedStatusIds
+        {
+          eventDate,
+          eventDisciplinaId: ev.disciplina_id,
+          statusIdToName,
+          allowedStatusIds: launchAllowedStatusIds,
+        }
       );
     }
     const existing = attendance.filter(a => a.event_id === ev.id);

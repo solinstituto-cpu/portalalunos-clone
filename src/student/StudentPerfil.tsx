@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { getCurrentUser, setCurrentUser } from '../lib/storage';
-import { getCourses, getTurmas, updateUserPhoto, uploadProfilePhoto, updateUserProfilePhoto, MAX_PHOTO_SIZE_MB, getPortalStudentEnrollments, type CourseItem, type TurmaItem } from '../lib/supabaseService';
+import { getCourses, getTurmas, getDisciplinas, updateUserPhoto, uploadProfilePhoto, updateUserProfilePhoto, MAX_PHOTO_SIZE_MB, getPortalStudentEnrollments, type CourseItem, type TurmaItem, type StudentEnrollment } from '../lib/supabaseService';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 
 // Verifica se é role de aluno (aceita variações)
@@ -15,7 +15,8 @@ export default function StudentPerfil() {
   const [user, setUser] = useState<any>(null);
   const [course, setCourse] = useState<CourseItem | null>(null);
   const [turma, setTurma] = useState<TurmaItem | null>(null);
-  const [enrollmentsList, setEnrollmentsList] = useState<{ course: CourseItem; turma: TurmaItem }[]>([]);
+  const [enrollmentsList, setEnrollmentsList] = useState<Array<{ course: CourseItem; turma: TurmaItem; enrollment: StudentEnrollment }>>([]);
+  const [disciplinasById, setDisciplinasById] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -45,13 +46,15 @@ export default function StudentPerfil() {
       // Usar curso/turma do contexto quando disponíveis,
       // senão buscar do Supabase como fallback.
       try {
-        const [courses, turmas] = await Promise.all([getCourses(), getTurmas()]);
+        const [courses, turmas, disciplinas] = await Promise.all([getCourses(), getTurmas(), getDisciplinas()]);
+        setDisciplinasById(Object.fromEntries(disciplinas.map((d) => [d.id, d.name])));
         const enrollments = await getPortalStudentEnrollments(currentStudent.id);
         const list = enrollments.length > 0
           ? enrollments.map((e) => ({
+              enrollment: e,
               course: courses.find((c) => c.id === e.course_id),
               turma: turmas.find((t) => t.id === e.turma_id)
-            })).filter((x): x is { course: CourseItem; turma: TurmaItem } => !!(x.course && x.turma))
+            })).filter((x): x is { enrollment: StudentEnrollment; course: CourseItem; turma: TurmaItem } => !!(x.course && x.turma))
           : [];
         if (list.length > 0) {
           setEnrollmentsList(list);
@@ -102,17 +105,20 @@ export default function StudentPerfil() {
     setPhotoUrl(currentUser.photoUrl || null);
 
     try {
-      const [courses, turmas, enrollments] = await Promise.all([
+      const [courses, turmas, disciplinas, enrollments] = await Promise.all([
         getCourses(),
         getTurmas(),
+        getDisciplinas(),
         getPortalStudentEnrollments(currentUser.id)
       ]);
+      setDisciplinasById(Object.fromEntries(disciplinas.map((d) => [d.id, d.name])));
 
       const list = enrollments.length > 0
         ? enrollments.map((e) => ({
+            enrollment: e,
             course: courses.find((c) => c.id === e.course_id),
             turma: turmas.find((t) => t.id === e.turma_id)
-          })).filter((x): x is { course: CourseItem; turma: TurmaItem } => !!(x.course && x.turma))
+          })).filter((x): x is { enrollment: StudentEnrollment; course: CourseItem; turma: TurmaItem } => !!(x.course && x.turma))
         : [];
 
       if (list.length > 0) {
@@ -209,6 +215,15 @@ export default function StudentPerfil() {
     );
   }
 
+  const formatEnrollmentCourseLabel = (entry?: { course: CourseItem; enrollment: StudentEnrollment } | null) => {
+    if (!entry) return course?.name || 'Não informado';
+    const discIds = Array.isArray(entry.enrollment.disciplina_ids) ? entry.enrollment.disciplina_ids : [];
+    if (discIds.length === 0) return entry.course.name || 'Não informado';
+    const names = discIds.map((id) => disciplinasById[id]).filter(Boolean);
+    if (names.length === 0) return 'Disciplina contratada';
+    return names.length === 1 ? `Disciplina contratada: ${names[0]}` : `Disciplinas contratadas: ${names.join(', ')}`;
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -279,7 +294,7 @@ export default function StudentPerfil() {
               {enrollmentsList.length > 0 ? (
                 enrollmentsList.map((item, idx) => (
                   <span key={idx} className={`px-3 py-1 rounded-full text-sm ${isDark ? 'bg-green-500/30 text-green-200' : 'bg-green-100 text-green-800'}`}>
-                    📚 {item.course.name} — {item.turma.name}
+                    📚 {formatEnrollmentCourseLabel(item)} — {item.turma.name}
                   </span>
                 ))
               ) : (
@@ -322,7 +337,7 @@ export default function StudentPerfil() {
               <ul className={`mt-2 space-y-2 ${isDark ? 'text-white' : 'text-gray-900'}`}>
                 {enrollmentsList.map((item, idx) => (
                   <li key={idx} className="font-medium flex items-center gap-2">
-                    <span className={isDark ? 'text-green-300' : 'text-green-700'}>📚 {item.course.name}</span>
+                    <span className={isDark ? 'text-green-300' : 'text-green-700'}>📚 {formatEnrollmentCourseLabel(item)}</span>
                     <span className={isDark ? 'text-blue-300' : 'text-gray-600'}>—</span>
                     <span className={isDark ? 'text-purple-300' : 'text-purple-700'}>👥 {item.turma.name}</span>
                   </li>

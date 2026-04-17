@@ -1,10 +1,9 @@
 /**
  * Página de gestão: Financeiro dos alunos (parcelas e baixas).
- * Disponível apenas na versão Vercel. Design alinhado ao portal financeiro existente.
+ * Disponível no portal financeiro. Design alinhado ao portal financeiro existente.
  * Atualizado para buscar dados financeiros de cada enrollment (matrícula).
  */
 import { useState, useEffect, useMemo } from 'react';
-import { isVercelPortal } from '../../lib/vercelFinance';
 import { useTheme } from '../../hooks/useTheme';
 import {
   getStudentsWithContract,
@@ -107,7 +106,6 @@ export default function FinanceiroAlunosPage() {
   const selectedEnrollment = enrollmentsWithFinance.find(e => e.id === selectedEnrollmentId) || enrollmentsWithFinance[0];
   const selectedCourse = selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id) : null;
 
-  const isVercel = isVercelPortal();
   const { isDark } = useTheme();
   
   // Filtrar lista de alunos
@@ -139,7 +137,6 @@ export default function FinanceiroAlunosPage() {
   }, [studentsFinanceInfo, courses]);
 
   useEffect(() => {
-    if (!isVercel) return;
     (async () => {
       setLoading(true);
       const [list, courseList, allEnrollments] = await Promise.all([getStudents(), getCourses(), getAllEnrollments()]);
@@ -237,11 +234,11 @@ export default function FinanceiroAlunosPage() {
       setReportAtraso(infoList.filter((i) => i.inadimplente).map((i) => i.student));
       setLoadingFinanceInfo(false);
     })();
-  }, [isVercel]);
+  }, []);
 
   // Carregar enrollments quando selecionar um student
   useEffect(() => {
-    if (!isVercel || !selectedStudent?.id) {
+    if (!selectedStudent?.id) {
       setStudentEnrollments([]);
       setSelectedEnrollmentId(null);
       setSummary(null);
@@ -266,7 +263,7 @@ export default function FinanceiroAlunosPage() {
       }
     });
     return () => { cancelled = true; };
-  }, [isVercel, selectedStudent?.id, allEnrollmentsByStudent]);
+  }, [selectedStudent?.id, allEnrollmentsByStudent]);
 
   // Carregar parcelas quando enrollment selecionado mudar
   useEffect(() => {
@@ -331,11 +328,7 @@ export default function FinanceiroAlunosPage() {
       alert('Informe um valor válido.');
       return;
     }
-    if (isVercelPortal() && !getAuthToken()) {
-      alert('Faça login novamente para realizar esta ação.');
-      return;
-    }
-    const useApi = isVercelPortal();
+    const useApi = !!getAuthToken();
     const ok = useApi
       ? await darBaixaEnrollmentViaApi(
           selectedEnrollment.id,
@@ -406,38 +399,6 @@ export default function FinanceiroAlunosPage() {
       }
     }
   };
-
-  // Redirecionar automaticamente para ClipEscola se não estiver no Vercel
-  useEffect(() => {
-    if (!isVercel) {
-      const timer = setTimeout(() => {
-        window.location.href = 'https://www.clipescola.com.br/acesso/login.xhtml';
-      }, 2000);
-      return () => clearTimeout(timer);
-    }
-  }, [isVercel]);
-
-  if (!isVercel) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4">
-        <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-8 max-w-md text-center">
-          <div className="mb-4">
-            <div className="animate-spin inline-block w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full"></div>
-          </div>
-          <h1 className="text-xl font-bold text-gray-800 mb-2">Redirecionando para o ClipEscola...</h1>
-          <p className="text-gray-600 text-sm mb-4">
-            Você será redirecionado automaticamente para o portal de pagamentos.
-          </p>
-          <a 
-            href="https://www.clipescola.com.br/acesso/login.xhtml" 
-            className="text-blue-600 font-medium hover:underline"
-          >
-            Clique aqui se não for redirecionado
-          </a>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6">

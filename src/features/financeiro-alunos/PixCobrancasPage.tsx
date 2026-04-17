@@ -1,10 +1,8 @@
 /**
  * Gestão de cobranças PIX dentro do Portal Pagamentos.
  * Lista cobranças geradas (pix_charges), permite filtrar e cancelar pendentes.
- * Disponível apenas quando isVercelPortal() === true.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { isVercelPortal } from '../../lib/vercelFinance';
 import { supabase } from '../../lib/supabase';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
@@ -70,14 +68,12 @@ export default function PixCobrancasPage() {
     studentName: string;
   } | null>(null);
 
-  const isVercel = isVercelPortal();
   const { isDark } = useTheme();
 
   useEffect(() => {
-    if (!isVercel) return;
     void loadCharges();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVercel]);
+  }, []);
 
   async function loadCharges() {
     setLoading(true);
@@ -197,17 +193,18 @@ export default function PixCobrancasPage() {
     const charge = charges.find((c) => c.id === id);
     if (!charge || charge.status !== 'pending') return;
     if (!window.confirm('Confirmar cancelamento desta cobrança PIX pendente?')) return;
-    if (isVercel && !getAuthToken()) {
-      alert('Faça login novamente para realizar esta ação.');
-      return;
+    const hasToken = !!getAuthToken();
+    if (hasToken === false) {
+      const ok = window.confirm('Sessão de API não encontrada. Deseja tentar o cancelamento direto no banco?');
+      if (!ok) return;
     }
     setCancellingId(id);
     try {
-      const ok = isVercel
+      const ok = hasToken
         ? await cancelarCobrancaViaApi('pix', id)
         : (await supabase.from('pix_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending')).error == null;
       if (!ok) {
-        alert(isVercel ? 'Erro ao cancelar cobrança PIX. Faça login novamente.' : 'Erro ao cancelar cobrança PIX.');
+        alert(hasToken ? 'Erro ao cancelar cobrança PIX. Faça login novamente.' : 'Erro ao cancelar cobrança PIX.');
       } else {
         await loadCharges();
       }
@@ -256,20 +253,6 @@ export default function PixCobrancasPage() {
     } finally {
       setGerandoSegundaViaId(null);
     }
-  }
-
-  if (!isVercel) {
-    return (
-      <div className={`min-h-[60vh] flex items-center justify-center ${isDark ? 'bg-gray-900' : ''}`}>
-        <div className={`rounded-xl shadow-lg border p-8 max-w-md text-center ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
-          <h1 className={`text-xl font-bold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Módulo disponível apenas na versão Vercel</h1>
-          <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
-            As cobranças PIX são gerenciadas apenas no ambiente publicado em{' '}
-            <span className="font-semibold">drmschool.com.br</span>.
-          </p>
-        </div>
-      </div>
-    );
   }
 
   return (

@@ -2,7 +2,7 @@
 // COMPONENTE: Seleção de Destinatários para Recados
 // =============================================
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { 
   UserGroupIcon, 
   AcademicCapIcon, 
@@ -72,9 +72,21 @@ export default function RecadoTargetSelector({ value, onChange }: Props) {
   
   // Filtros cascata
   const [filterCourseId, setFilterCourseId] = useState<string>('');
+  const selectorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     loadData();
+  }, []);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (selectorRef.current && !selectorRef.current.contains(event.target as Node)) {
+        setShowTypeDropdown(false);
+        setShowItemSelector(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   // Sincronizar selectedItems quando targetIds mudar externamente
@@ -134,6 +146,7 @@ export default function RecadoTargetSelector({ value, onChange }: Props) {
     setSelectedItems(newItems);
     onChange({ ...value, targetIds: newItems.map(i => i.id) });
     setSearchTerm('');
+    setShowItemSelector(false);
   }
 
   function handleRemoveItem(id: string) {
@@ -209,7 +222,7 @@ export default function RecadoTargetSelector({ value, onChange }: Props) {
   const filteredItems = getFilteredItems();
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" ref={selectorRef}>
       {/* Seletor de tipo de destinatário */}
       <div className="relative">
         <label className="block text-sm font-medium text-gray-700 mb-1">

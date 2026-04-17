@@ -14,6 +14,115 @@ function normalizeStatusLabel(s: string): string {
     .replace(/\p{M}/gu, '');
 }
 
+export function buildEnrollmentStatusNameMap(statuses: { id: string; name: string }[]): Map<string, string> {
+  return new Map(statuses.map((s) => [s.id, s.name]));
+}
+
+/**
+ * Regras específicas de lista de chamada / frequência:
+ * - Concluído: nunca entra na lista.
+ * - Transferido / Cancelado: entra só para aulas com data **anterior** ao dia em que o status foi registrado (`status_changed_at`).
+ * - Disciplina: se a aula tem `disciplina_id` e a matrícula tem `disciplina_ids` não vazio, o aluno só entra se a disciplina da aula estiver na lista (igual ao portal).
+ * - Demais status: se `allowedStatusIds` estiver vazio, libera; senão exige status_id permitido (mesma regra de lançamento).
+ */
+export function enrollmentRowPassesFrequencyAccess(
+  e: StudentEnrollment,
+  opts: {
+    eventDisciplinaId: string | undefined;
+    eventDate: string;
+    statusIdToName: Map<string, string>;
+    allowedStatusIds: Set<string>;
+  }
+): boolean {
+  const { eventDisciplinaId, eventDate, statusIdToName, allowedStatusIds } = opts;
+  const discs = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
+  if (eventDisciplinaId && discs.length > 0 && !discs.includes(eventDisciplinaId)) {
+    return false;
+  }
+
+  const name = (e.status_id && statusIdToName.get(e.status_id)) || '';
+  const n = normalizeStatusLabel(name);
+  const concl = normalizeStatusLabel('Concluído');
+  const transf = normalizeStatusLabel('Transferido');
+  const canc = normalizeStatusLabel('Cancelado');
+
+  if (n === concl) return false;
+
+  const changedRaw = e.status_changed_at;
+  const changedDay = changedRaw ? String(changedRaw).slice(0, 10) : null;
+  if (n === transf || n === canc) {
+    if (!changedDay) return false;
+    if (eventDate >= changedDay) return false;
+    return true;
+  }
+
+  if (allowedStatusIds.size === 0) return true;
+  return !!(e.status_id && allowedStatusIds.has(e.status_id));
+}
+
+export function filterStudentsForTurmaFrequency(
+  baseStudents: { id: string; name: string }[],
+  enrollments: StudentEnrollment[],
+  turmaId: string,
+  courseId: string | undefined,
+  opts: {
+    eventDate: string;
+    eventDisciplinaId?: string | null;
+    statusIdToName: Map<string, string>;
+    allowedStatusIds: Set<string>;
+  }
+): { id: string; name: string }[] {
+  return baseStudents.filter((s) => {
+    const mine = enrollments.filter(
+      (e) =>
+        (e.student_id === s.id || e.user_id === s.id) &&
+        e.turma_id === turmaId &&
+        (!courseId || !e.course_id || e.course_id === courseId)
+    );
+    // Sem matrícula em student_enrollments: mantém compatibilidade só quando não há whitelist de status (ex.: professor).
+    if (mine.length === 0) return allowedStatusIds.size === 0;
+    return mine.some((e) =>
+      enrollmentRowPassesFrequencyAccess(e, {
+        eventDisciplinaId: opts.eventDisciplinaId || undefined,
+        eventDate: opts.eventDate,
+        statusIdToName: opts.statusIdToName,
+        allowedStatusIds: opts.allowedStatusIds,
+      })
+    );
+  });
+}
+
+export function filterStudentItemsForTurmaFrequency(
+  baseStudents: StudentItem[],
+  enrollments: StudentEnrollment[],
+  turmaId: string,
+  courseId: string | undefined,
+  opts: {
+    eventDate: string;
+    eventDisciplinaId?: string | null;
+    statusIdToName: Map<string, string>;
+    allowedStatusIds: Set<string>;
+  }
+): StudentItem[] {
+  return baseStudents.filter((s) => {
+    const mine = enrollments.filter(
+      (e) =>
+        (e.student_id === s.id || e.user_id === s.id) &&
+        e.turma_id === turmaId &&
+        (!courseId || !e.course_id || e.course_id === courseId)
+    );
+    if (mine.length === 0) return allowedStatusIds.size === 0;
+    return mine.some((e) =>
+      enrollmentRowPassesFrequencyAccess(e, {
+        eventDisciplinaId: opts.eventDisciplinaId || undefined,
+        eventDate: opts.eventDate,
+        statusIdToName: opts.statusIdToName,
+        allowedStatusIds: opts.allowedStatusIds,
+      })
+    );
+  });
+}
+
 /** Resolve IDs dos status permitidos a partir da lista cadastrada no banco. */
 export function resolveLaunchAllowedStatusIds(statuses: { id: string; name: string }[]): {
   ids: Set<string>;

@@ -112,9 +112,10 @@ export default function StudentHome() {
       ]);
       const enrollmentsWithData = enrollments.length > 0
         ? enrollments.map((e) => ({
+            enrollment: e,
             course: courses.find((c) => c.id === e.course_id),
             turma: turmas.find((t) => t.id === e.turma_id)
-          })).filter((x) => x.course && x.turma) as { course: NonNullable<typeof courses[0]>; turma: NonNullable<typeof turmas[0]> }[]
+          })).filter((x) => x.course && x.turma) as { enrollment: StudentEnrollment; course: NonNullable<typeof courses[0]>; turma: NonNullable<typeof turmas[0]> }[]
         : [];
       const course = enrollmentsWithData[0]?.course ?? courses.find((c) => c.id === currentUser.courseId);
       const turma = enrollmentsWithData[0]?.turma ?? turmas.find((t) => t.id === currentUser.turmaId);
@@ -190,6 +191,14 @@ export default function StudentHome() {
   }
 
   const { student, course, turma, disciplinas, enrollmentsList = [] } = studentInfo;
+  const getDisciplinaNameById = (id: string) => disciplinas.find((d: DisciplinaItem) => d.id === id)?.name || '';
+  const formatEnrollmentCourseLabel = (item?: { enrollment?: { disciplina_ids?: string[] }; course?: { name?: string } }) => {
+    const discIds = Array.isArray(item?.enrollment?.disciplina_ids) ? item!.enrollment!.disciplina_ids! : [];
+    if (discIds.length === 0) return item?.course?.name || course?.name || 'Não informado';
+    const names = discIds.map((id) => getDisciplinaNameById(id)).filter(Boolean);
+    if (names.length === 0) return 'Disciplina contratada';
+    return names.length === 1 ? `Disciplina contratada: ${names[0]}` : `Disciplinas contratadas: ${names.join(', ')}`;
+  };
 
   return (
     <div className="space-y-6">
@@ -224,7 +233,7 @@ export default function StudentHome() {
             </div>
             <div className="ml-4">
               <h3 className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>Seu Curso</h3>
-              <p className={`font-medium ${isDark ? 'text-blue-300' : 'text-orange-700'}`}>{course?.name || 'Não informado'}</p>
+              <p className={`font-medium ${isDark ? 'text-blue-300' : 'text-orange-700'}`}>{formatEnrollmentCourseLabel(enrollmentsList[0])}</p>
               <p className={`text-sm ${isDark ? 'text-blue-400' : 'text-gray-600'}`}>{course?.description || ''}</p>
             </div>
           </div>
@@ -382,12 +391,12 @@ export default function StudentHome() {
             <h2 className={`text-xl font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}>Seus outros cursos e turmas</h2>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {enrollmentsList.slice(1).map((item: { course: { name: string }; turma: { name: string } }, idx: number) => (
+            {enrollmentsList.slice(1).map((item: { course: { name: string }; turma: { name: string }; enrollment?: { disciplina_ids?: string[] } }, idx: number) => (
               <div
                 key={idx}
                 className={`rounded-xl p-4 transition-colors duration-200 ${isDark ? 'bg-white/5 hover:bg-white/10' : 'bg-orange-50 hover:bg-orange-100'}`}
               >
-                <p className={`font-semibold text-base ${isDark ? 'text-white' : 'text-gray-900'}`}>{item.course.name}</p>
+                <p className={`font-semibold text-base ${isDark ? 'text-white' : 'text-gray-900'}`}>{formatEnrollmentCourseLabel(item)}</p>
                 <p className={`text-sm mt-1 font-medium ${isDark ? 'text-orange-300' : 'text-orange-600'}`}>{item.turma.name}</p>
               </div>
             ))}

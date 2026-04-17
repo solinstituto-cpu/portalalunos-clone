@@ -6,7 +6,11 @@ import {
   getAllEnrollments, getEnrollmentStatuses,
   type EventItem, type StudentItem, type TurmaItem, type TeacherItem, type AttendanceItem 
 } from '../lib/supabaseService';
-import { resolveLaunchAllowedStatusIds, filterStudentItemsForTurmaLaunch } from '../lib/enrollmentLaunchFilter';
+import {
+  resolveLaunchAllowedStatusIds,
+  buildEnrollmentStatusNameMap,
+  filterStudentItemsForTurmaFrequency,
+} from '../lib/enrollmentLaunchFilter';
 import { useTheme } from '../contexts/ThemeContext';
 
 export default function TeacherAttendance() {
@@ -21,6 +25,7 @@ export default function TeacherAttendance() {
   const [teacher, setTeacher] = useState<TeacherItem | null>(null);
   const [allEnrollments, setAllEnrollments] = useState<Awaited<ReturnType<typeof getAllEnrollments>>>([]);
   const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
+  const [enrollmentStatusesList, setEnrollmentStatusesList] = useState<{ id: string; name: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -67,6 +72,7 @@ export default function TeacherAttendance() {
       setAllEnrollments(enrollmentsData);
       const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
       setLaunchAllowedStatusIds(allowedIds);
+      setEnrollmentStatusesList(enrollmentStatuses);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     } finally {
@@ -93,15 +99,20 @@ export default function TeacherAttendance() {
       s => (s.turma_id === event.turma_id || turmas.find(t => t.id === event.turma_id)?.student_ids?.includes(s.id))
         && s.status === 'ativo'
     );
-    if (launchAllowedStatusIds.size > 0) {
-      list = filterStudentItemsForTurmaLaunch(
-        list,
-        allEnrollments,
-        event.turma_id,
-        event.course_id,
-        launchAllowedStatusIds
-      );
-    }
+    const eventDate = new Date(event.start_time).toISOString().split('T')[0];
+    const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
+    list = filterStudentItemsForTurmaFrequency(
+      list,
+      allEnrollments,
+      event.turma_id,
+      event.course_id,
+      {
+        eventDate,
+        eventDisciplinaId: event.disciplina_id,
+        statusIdToName,
+        allowedStatusIds: launchAllowedStatusIds,
+      }
+    );
     return list;
   };
 

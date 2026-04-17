@@ -114,8 +114,8 @@ export interface StudentItem {
   /** Múltiplas matrículas (fonte única em students) — mesma ordem em ambos */
   course_ids?: string[] | null;
   turma_ids?: string[] | null;
-  /** Por matrícula: [{ disciplina_ids: string[] }, ...] na mesma ordem que course_ids/turma_ids */
-  enrollments_extra?: { disciplina_ids?: string[] }[] | null;
+  /** Por matrícula: [{ disciplina_ids, enrollment_type }, ...] na mesma ordem que course_ids/turma_ids */
+  enrollments_extra?: { disciplina_ids?: string[]; enrollment_type?: 'complete' | 'by_disciplina' }[] | null;
   enrollment_date?: string;
   status: 'ativo' | 'inativo' | 'trancado' | 'formado';
   materials_access?: boolean;
@@ -2301,7 +2301,7 @@ export async function ensureStudentEnrolledInTurma(
     const discIds = Array.isArray(extra[idx]?.disciplina_ids) ? extra[idx].disciplina_ids : [];
     if (!discIds.includes(disciplinaId)) {
       newExtra = [...extra];
-      newExtra[idx] = { disciplina_ids: [...discIds, disciplinaId] };
+      newExtra[idx] = { ...(typeof extra[idx] === 'object' && extra[idx] ? extra[idx] : {}), disciplina_ids: [...discIds, disciplinaId] };
     }
   } else {
     newCids = [...cids, courseId];
@@ -2403,7 +2403,7 @@ export async function updateStudentDisciplinasForTurma(
       user_id?: string | null;
       course_ids?: string[] | null;
       turma_ids?: string[] | null;
-      enrollments_extra?: { disciplina_ids?: string[] }[] | null;
+      enrollments_extra?: { disciplina_ids?: string[]; enrollment_type?: 'complete' | 'by_disciplina' }[] | null;
       course_id?: string | null;
       turma_id?: string | null;
     };
@@ -2420,8 +2420,11 @@ export async function updateStudentDisciplinasForTurma(
         : row.turma_id
           ? [row.turma_id]
           : [];
-    const ex: { disciplina_ids: string[] }[] = Array.isArray(row.enrollments_extra)
-      ? row.enrollments_extra.map((e) => ({ disciplina_ids: [...(e?.disciplina_ids || [])] }))
+    const ex: { disciplina_ids: string[]; enrollment_type?: 'complete' | 'by_disciplina' }[] = Array.isArray(row.enrollments_extra)
+      ? row.enrollments_extra.map((e) => ({
+          ...(typeof e === 'object' && e ? (e as Record<string, unknown>) : {}),
+          disciplina_ids: [...(e?.disciplina_ids || [])],
+        }))
       : [];
     while (ex.length < tids.length) {
       ex.push({ disciplina_ids: [] });
@@ -2434,7 +2437,7 @@ export async function updateStudentDisciplinasForTurma(
       ex.push({ disciplina_ids: [...disciplinaIds] });
       idx = tids.length - 1;
     } else {
-      ex[idx] = { disciplina_ids: [...disciplinaIds] };
+      ex[idx] = { ...ex[idx], disciplina_ids: [...disciplinaIds] };
     }
 
     const { error: upErr } = await supabase

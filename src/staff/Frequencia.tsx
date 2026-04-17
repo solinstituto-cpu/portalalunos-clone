@@ -6,7 +6,11 @@ import {
   type AttendanceItem, type EventItem, type StudentItem, type TurmaItem,
   type DisciplinaItem, type CourseItem, type TeacherItem
 } from '../lib/supabaseService';
-import { resolveLaunchAllowedStatusIds, filterStudentsForTurmaLaunch } from '../lib/enrollmentLaunchFilter';
+import {
+  resolveLaunchAllowedStatusIds,
+  buildEnrollmentStatusNameMap,
+  filterStudentsForTurmaFrequency,
+} from '../lib/enrollmentLaunchFilter';
 import Modal from '../components/Modal';
 import {
   parseFrequenciaCSV,
@@ -71,6 +75,7 @@ export default function Frequencia() {
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[]; created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number }; enrollments: number } | null>(null);
   const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
+  const [enrollmentStatusesList, setEnrollmentStatusesList] = useState<{ id: string; name: string }[]>([]);
 
   useEffect(() => {
     loadData();
@@ -101,6 +106,7 @@ export default function Frequencia() {
 
       const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
       setLaunchAllowedStatusIds(allowedIds);
+      setEnrollmentStatusesList(enrollmentStatuses);
 
       setAttendance(attendanceData);
       setEvents(eventsData);
@@ -358,16 +364,23 @@ export default function Frequencia() {
   const openAttendanceModal = async (event: EventItem) => {
     setSelectedEvent(event);
     
-    // Obter alunos da turma (apenas status permitidos para lançamento, quando configurado)
+    // Matrícula + status + disciplina + data da aula (Concluído nunca; Transferido/Cancelado só antes de status_changed_at)
     let turmaStudents = event.turma_id ? getStudentsForTurma(event.turma_id) : [];
-    if (launchAllowedStatusIds.size > 0 && event.turma_id) {
+    if (event.turma_id) {
       const enrollments = await getEnrollmentsByTurma(event.turma_id);
-      turmaStudents = filterStudentsForTurmaLaunch(
+      const eventDate = new Date(event.start_time).toISOString().split('T')[0];
+      const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
+      turmaStudents = filterStudentsForTurmaFrequency(
         turmaStudents,
         enrollments,
         event.turma_id,
         event.course_id,
-        launchAllowedStatusIds
+        {
+          eventDate,
+          eventDisciplinaId: event.disciplina_id,
+          statusIdToName,
+          allowedStatusIds: launchAllowedStatusIds,
+        }
       );
     }
     

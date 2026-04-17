@@ -11,7 +11,7 @@ import { setPasswordViaApi } from '../lib/setPasswordApi';
 import { getCourses, getTurmas, getDisciplinas, getStudent, upsertStudent, deleteStudent, 
   getStudentEnrollments, upsertTurma, upsertTeacher, getEnrollmentsFromTable, upsertStudentEnrollment,
   uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses, getUsers as getUsersFromSupabase, getAllEnrollments,
-  type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus, type StudentEnrollment } from '../lib/supabaseService';
+  type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus, type StudentEnrollment, type StudentItem } from '../lib/supabaseService';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
 
 // Mapeamento de roles: Frontend (português) <-> Supabase (inglês)
@@ -81,6 +81,39 @@ const PERMISSION_LABELS: Record<UserPermission, string> = {
   professionals_delete: 'Excluir Profissionais',
   config_escola: 'Configurações da Escola'
 };
+
+type LocalEnrollmentType = 'complete' | 'by_disciplina';
+
+/** Restaura o rádio "completa / por disciplina" a partir de `students.enrollments_extra` (compatível com dados antigos). */
+function enrollmentTypeFromStudentRow(
+  turmaId: string,
+  disciplinaIds: string[],
+  student: StudentItem | null | undefined
+): LocalEnrollmentType {
+  const tids = Array.isArray(student?.turma_ids) ? student.turma_ids : [];
+  const extra = Array.isArray(student?.enrollments_extra) ? student.enrollments_extra : [];
+  const idx = tids.indexOf(turmaId);
+  const kind = idx >= 0 ? extra[idx]?.enrollment_type : undefined;
+  if (kind === 'complete' || kind === 'by_disciplina') return kind;
+  return disciplinaIds.length > 0 ? 'by_disciplina' : 'complete';
+}
+
+function disciplinaIdsPersistedForDb(e: {
+  enrollmentType: LocalEnrollmentType;
+  disciplinaIds: string[];
+}): string[] {
+  if (e.enrollmentType === 'complete' && (!e.disciplinaIds || e.disciplinaIds.length === 0)) return [];
+  return [...(e.disciplinaIds || [])];
+}
+
+function buildEnrollmentsExtraPayload(
+  enrollments: Array<{ enrollmentType: LocalEnrollmentType; disciplinaIds: string[] }>
+) {
+  return enrollments.map((e) => ({
+    disciplina_ids: disciplinaIdsPersistedForDb(e),
+    enrollment_type: e.enrollmentType,
+  }));
+}
 
 export default function Usuarios() {
   const [users, setUsers] = useState<SystemUserItem[]>([]);
@@ -266,14 +299,14 @@ export default function Usuarios() {
         setActiveTab(user.role);
         setRoleFilter(user.role);
         
-        // Carregar enrollments com dados financeiros se for aluno
+        // Carregar enrollments + linha students (tipo de matrícula em enrollments_extra)
         if (user.role === 'aluno') {
-          getEnrollmentsFromTable(user.id).then(studentEnrollments => {
+          Promise.all([getEnrollmentsFromTable(user.id), getStudent(user.id)]).then(([studentEnrollments, student]) => {
             setEnrollments(studentEnrollments.map(e => ({
               id: e.id,
               courseId: e.course_id,
               turmaId: e.turma_id || '',
-              enrollmentType: (e.disciplina_ids && e.disciplina_ids.length > 0) ? 'by_disciplina' : 'complete',
+              enrollmentType: enrollmentTypeFromStudentRow(e.turma_id || '', e.disciplina_ids || [], student),
               disciplinaIds: e.disciplina_ids || [],
               statusId: e.status_id || undefined,
               numParcelas: e.num_parcelas ?? '',
@@ -283,8 +316,6 @@ export default function Usuarios() {
               valorMatricula: e.valor_matricula ?? '',
               vendidoPor: e.vendido_por ?? ''
             })));
-          });
-          getStudent(user.id).then(student => {
             if (student) {
               const bd = student.birth_date ? String(student.birth_date).slice(0, 10) : '';
               const st = student as { resp_financeiro_nome?: string | null; resp_financeiro_cpf?: string | null; resp_financeiro_phone?: string | null; resp_financeiro_email?: string | null; resp_financeiro_parentesco?: string | null };
@@ -485,7 +516,11 @@ export default function Usuarios() {
           updates.materials_block_message = formData.materialsBlockMessage || null;
           updates.enrolled_disciplinas = (
             firstEnrollment
-              ? (firstEnrollment.enrollmentType === 'complete' ? [] : firstEnrollment.disciplinaIds || [])
+              ? (firstEnrollment.disciplinaIds && firstEnrollment.disciplinaIds.length > 0
+                ? firstEnrollment.disciplinaIds
+                : firstEnrollment.enrollmentType === 'complete'
+                  ? []
+                  : [])
               : (formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : [])
           ) as string[];
         } else {
@@ -512,9 +547,7 @@ export default function Usuarios() {
           const valid = enrollments.filter(e => e.courseId && e.turmaId);
           const courseIds = valid.map(e => e.courseId);
           const turmaIds = valid.map(e => e.turmaId);
-          const enrollmentsExtra = enrollments.map(e => ({
-            disciplina_ids: e.enrollmentType === 'complete' ? [] : (e.disciplinaIds || [])
-          }));
+          const enrollmentsExtra = buildEnrollmentsExtraPayload(enrollments);
           const firstEnrollment = valid[0];
           await upsertStudent({
             id: editingUser.id,
@@ -546,7 +579,7 @@ export default function Usuarios() {
               student_id: editingUser.id,
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
-              disciplina_ids: enrollment.enrollmentType === 'complete' ? [] : (enrollment.disciplinaIds || []),
+              disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -634,7 +667,11 @@ export default function Usuarios() {
           newUser.materials_block_message = formData.materialsBlockMessage || null;
           newUser.enrolled_disciplinas = (
             firstEnrollment
-              ? (firstEnrollment.enrollmentType === 'complete' ? [] : firstEnrollment.disciplinaIds || [])
+              ? (firstEnrollment.disciplinaIds && firstEnrollment.disciplinaIds.length > 0
+                ? firstEnrollment.disciplinaIds
+                : firstEnrollment.enrollmentType === 'complete'
+                  ? []
+                  : [])
               : (formData.enrolledDisciplinas?.length ? formData.enrolledDisciplinas : [])
           ) as string[];
         }
@@ -658,9 +695,7 @@ export default function Usuarios() {
           const valid = enrollments.filter(e => e.courseId && e.turmaId);
           const courseIds = valid.map(e => e.courseId);
           const turmaIds = valid.map(e => e.turmaId);
-          const enrollmentsExtra = enrollments.map(e => ({
-            disciplina_ids: e.enrollmentType === 'complete' ? [] : (e.disciplinaIds || [])
-          }));
+          const enrollmentsExtra = buildEnrollmentsExtraPayload(enrollments);
           const firstEnrollment = valid[0];
           await upsertStudent({
             id: uid,
@@ -692,7 +727,7 @@ export default function Usuarios() {
               student_id: uid,
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
-              disciplina_ids: enrollment.enrollmentType === 'complete' ? [] : (enrollment.disciplinaIds || []),
+              disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -836,7 +871,7 @@ export default function Usuarios() {
         id: e.id,
         courseId: e.course_id,
         turmaId: e.turma_id || '',
-        enrollmentType: (e.disciplina_ids && e.disciplina_ids.length > 0) ? 'by_disciplina' : 'complete',
+        enrollmentType: enrollmentTypeFromStudentRow(e.turma_id || '', e.disciplina_ids || [], student),
         disciplinaIds: e.disciplina_ids || [],
         statusId: e.status_id || undefined,
         numParcelas: e.num_parcelas ?? '',
@@ -1521,8 +1556,8 @@ export default function Usuarios() {
                                 }`}
                                 title={
                                   enrollment.enrollmentType === 'complete'
-                                    ? 'Aluno matriculado em todas as disciplinas da turma'
-                                    : 'Aluno matriculado apenas nas disciplinas selecionadas'
+                                    ? 'Matrícula no curso/turma completa; lista de disciplinas vazia = acesso a todas, ou marque só as liberadas.'
+                                    : 'Matrícula restrita às disciplinas selecionadas (contrato por disciplina).'
                                 }
                               >
                                 {enrollment.enrollmentType === 'complete' ? 'Completa' : 'Por disciplina'}
@@ -1614,7 +1649,6 @@ export default function Usuarios() {
                                       onChange={() => {
                                         const updated = [...enrollments];
                                         updated[idx].enrollmentType = 'complete';
-                                        updated[idx].disciplinaIds = [];
                                         setEnrollments(updated);
                                       }}
                                       className="text-orange-600 focus:ring-orange-500"
@@ -1637,17 +1671,26 @@ export default function Usuarios() {
                                 </div>
                                 <p className="text-[11px] text-gray-500 mt-1">
                                   {enrollment.enrollmentType === 'complete'
-                                    ? 'Acesso liberado para todas as disciplinas da turma.'
+                                    ? enrollment.disciplinaIds.length === 0
+                                      ? 'Sem disciplinas marcadas abaixo: o aluno acessa todas as disciplinas da turma.'
+                                      : `Matrícula completa, com liberação progressiva: acesso só a ${enrollment.disciplinaIds.length} disciplina(s) marcada(s).`
                                     : `Acesso liberado somente para ${enrollment.disciplinaIds.length} disciplina(s) selecionada(s).`}
                                 </p>
                               </div>
                             )}
                             
-                            {enrollment.turmaId && enrollment.enrollmentType === 'by_disciplina' && (
+                            {enrollment.turmaId && (
                               <div className="mb-2">
                                 <label className="block text-xs font-medium text-gray-700 mb-1">
-                                  Disciplinas desta turma *
+                                  {enrollment.enrollmentType === 'complete'
+                                    ? 'Disciplinas com acesso (opcional)'
+                                    : 'Disciplinas desta turma *'}
                                 </label>
+                                {enrollment.enrollmentType === 'complete' && (
+                                  <p className="text-[11px] text-gray-500 mb-1">
+                                    Deixe todas desmarcadas para liberar a turma inteira; marque as que o aluno pode acessar agora (ex.: curso longo, disciplina a disciplina).
+                                  </p>
+                                )}
                                 <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-32 overflow-y-auto border border-gray-200 rounded p-2 bg-white">
                                   {(turmas.find(t => t.id === enrollment.turmaId)?.disciplina_ids && turmas.find(t => t.id === enrollment.turmaId)!.disciplina_ids!.length > 0
                                     ? turmas.find(t => t.id === enrollment.turmaId)!.disciplina_ids!
@@ -1675,7 +1718,7 @@ export default function Usuarios() {
                                     ) : null;
                                   })}
                                 </div>
-                                {enrollment.disciplinaIds.length === 0 && (
+                                {enrollment.enrollmentType === 'by_disciplina' && enrollment.disciplinaIds.length === 0 && (
                                   <p className="text-red-500 text-xs mt-1">Selecione pelo menos uma disciplina</p>
                                 )}
                               </div>

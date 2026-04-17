@@ -3,7 +3,6 @@
  * Lista boletos gerados (boleto_charges), filtros e cancelamento de pendentes.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { isVercelPortal } from '../../lib/vercelFinance';
 import { supabase } from '../../lib/supabase';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
@@ -68,13 +67,11 @@ export default function BoletoCobrancasPage() {
     studentName: string;
   } | null>(null);
 
-  const isVercel = isVercelPortal();
   const { isDark } = useTheme();
 
   useEffect(() => {
-    if (!isVercel) return;
     void loadCharges();
-  }, [isVercel]);
+  }, []);
 
   async function loadCharges() {
     setLoading(true);
@@ -137,16 +134,14 @@ export default function BoletoCobrancasPage() {
     const charge = charges.find((c) => c.id === id);
     if (!charge || charge.status !== 'pending') return;
     if (!window.confirm('Cancelar este boleto pendente?')) return;
-    if (isVercel && !getAuthToken()) {
-      alert('Faça login novamente para realizar esta ação.');
-      return;
-    }
+    const hasToken = !!getAuthToken();
+    if (!hasToken && !window.confirm('Sessão de API não encontrada. Deseja tentar o cancelamento direto no banco?')) return;
     setCancellingId(id);
     try {
-      const ok = isVercel
+      const ok = hasToken
         ? await cancelarCobrancaViaApi('boleto', id)
         : (await supabase.from('boleto_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending')).error == null;
-      if (!ok) alert(isVercel ? 'Erro ao cancelar. Faça login novamente.' : 'Erro ao cancelar boleto.');
+      if (!ok) alert(hasToken ? 'Erro ao cancelar. Faça login novamente.' : 'Erro ao cancelar boleto.');
       else await loadCharges();
     } finally {
       setCancellingId(null);
@@ -193,16 +188,6 @@ export default function BoletoCobrancasPage() {
     } finally {
       setGerandoSegundaViaId(null);
     }
-  }
-
-  if (!isVercel) {
-    return (
-      <div className={`min-h-[60vh] flex items-center justify-center ${isDark ? 'bg-gray-900' : ''}`}>
-        <div className={`rounded-xl shadow-lg border p-8 max-w-md text-center ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
-          <h1 className={`text-xl font-bold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Módulo disponível apenas na versão Vercel</h1>
-        </div>
-      </div>
-    );
   }
 
   return (

@@ -32,6 +32,11 @@ function resolveStudentRecordId(es: EnrollableStudent, students: StudentItem[]):
   return null;
 }
 
+type TurmaEnrollmentScope = {
+  mode: 'complete' | 'by_disciplina';
+  disciplinaIds: string[];
+};
+
 export default function Turmas() {
   const [turmas, setTurmas] = useState<TurmaItem[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
@@ -419,6 +424,52 @@ export default function Turmas() {
     return merged;
   };
 
+  const getEnrollmentForStudentInTurma = (turmaId: string, es: EnrollableStudent): StudentEnrollment | undefined => {
+    const enrollments = enrollmentsByTurma[turmaId] || [];
+    const studentRowId = resolveStudentRecordId(es, studentsFromTable);
+    return enrollments.find((e) =>
+      e.user_id === es.id ||
+      e.student_id === es.id ||
+      (studentRowId != null && e.student_id === studentRowId)
+    );
+  };
+
+  const getStudentScopeInTurma = (turma: TurmaItem, es: EnrollableStudent): TurmaEnrollmentScope => {
+    const enrollment = getEnrollmentForStudentInTurma(turma.id, es);
+    const disciplinaIds = Array.isArray(enrollment?.disciplina_ids)
+      ? (enrollment?.disciplina_ids || []).filter(Boolean)
+      : [];
+    if (disciplinaIds.length > 0) {
+      return { mode: 'by_disciplina', disciplinaIds };
+    }
+    return { mode: 'complete', disciplinaIds: [] };
+  };
+
+  const getTurmaEnrollmentBreakdown = (turma: TurmaItem) => {
+    const students = getEnrolledStudents(turma);
+    const completeStudents: string[] = [];
+    const byDisciplinaStudents: string[] = [];
+    const disciplinaToStudents = new Map<string, string[]>();
+    for (const s of students) {
+      const scope = getStudentScopeInTurma(turma, s);
+      if (scope.mode === 'complete') {
+        completeStudents.push(s.name);
+      } else {
+        byDisciplinaStudents.push(s.name);
+        for (const did of scope.disciplinaIds) {
+          const cur = disciplinaToStudents.get(did) || [];
+          cur.push(s.name);
+          disciplinaToStudents.set(did, cur);
+        }
+      }
+    }
+    return {
+      completeCount: completeStudents.length,
+      byDisciplinaCount: byDisciplinaStudents.length,
+      disciplinaToStudents,
+    };
+  };
+
   const filteredByText = filterText.trim()
     ? turmas.filter((t) => {
         const k = filterText.toLowerCase().trim();
@@ -760,7 +811,19 @@ export default function Turmas() {
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-700">{getCourseNameById(turma.course_id)}</td>
                     <td className="px-6 py-4 text-sm text-gray-700 max-w-[200px]" title={getDisciplinaNamesForTurma(turma)}>{getDisciplinaNamesForTurma(turma)}</td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{getEnrolledStudents(turma).length}/{turma.max_students || 40}</td>
+                    <td className="px-6 py-4 text-sm text-gray-700">
+                      {(() => {
+                        const breakdown = getTurmaEnrollmentBreakdown(turma);
+                        return (
+                          <div>
+                            <div>{getEnrolledStudents(turma).length}/{turma.max_students || 40}</div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              Completo: {breakdown.completeCount} · Por disciplina: {breakdown.byDisciplinaCount}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td className="px-6 py-4">
                       <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
                         turma.status === 'ativa' ? 'bg-green-100 text-green-800' :
@@ -894,6 +957,7 @@ export default function Turmas() {
                 const filteredStudents = statusFilterId 
                   ? allStudents.filter(s => s.statusId === statusFilterId)
                   : allStudents;
+                const breakdown = getTurmaEnrollmentBreakdown(selectedTurmaForAlunos);
                 
                 if (allStudents.length === 0) {
                   return <p className="text-gray-500 text-center py-6">Nenhum aluno matriculado nesta turma.</p>;
@@ -904,14 +968,53 @@ export default function Turmas() {
                 }
 
                 return (
+                  <div className="space-y-3">
+                    <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 bg-white dark:bg-gray-900">
+                      <div className="text-sm text-gray-700 dark:text-gray-200">
+                        <strong>Curso completo:</strong> {breakdown.completeCount} aluno(s) ·{' '}
+                        <strong>Por disciplina:</strong> {breakdown.byDisciplinaCount} aluno(s)
+                      </div>
+                      {breakdown.disciplinaToStudents.size > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {Array.from(breakdown.disciplinaToStudents.entries()).map(([did, names]) => (
+                            <span
+                              key={did}
+                              className="inline-flex px-2 py-1 text-xs rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                              title={names.join(', ')}
+                            >
+                              {getDisciplinaNameById(did)}: {names.length}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   <ul className="space-y-2">
                     {filteredStudents.map((s) => (
-                      <li key={s.id} className="flex items-center justify-between py-2 px-3 rounded-lg bg-gray-50 dark:bg-gray-700">
+                      <li key={s.id} className="flex items-center justify-between py-2 px-3 rounded-lg bg-gray-50 dark:bg-gray-700 gap-3">
                         <div className="flex items-center gap-3">
                           <span className="w-8 h-8 rounded-full bg-orange-100 text-orange-700 flex items-center justify-center text-sm font-medium">
                             {s.name.charAt(0).toUpperCase()}
                           </span>
-                          <span className="font-medium text-gray-800 dark:text-white">{s.name}</span>
+                          <div>
+                            <span className="font-medium text-gray-800 dark:text-white">{s.name}</span>
+                            {(() => {
+                              const scope = getStudentScopeInTurma(selectedTurmaForAlunos, s);
+                              if (scope.mode === 'complete') {
+                                return (
+                                  <div className="text-xs mt-0.5">
+                                    <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200">
+                                      Curso completo
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div className="text-xs mt-0.5 text-amber-700 dark:text-amber-200">
+                                  Por disciplina: {scope.disciplinaIds.map((id) => getDisciplinaNameById(id)).join(', ')}
+                                </div>
+                              );
+                            })()}
+                          </div>
                           <EnrollmentStatusBadge statusId={s.statusId} size="sm" />
                         </div>
                         {s.enrollmentId && (
@@ -931,6 +1034,7 @@ export default function Turmas() {
                       </li>
                     ))}
                   </ul>
+                  </div>
                 );
               })()}
             </div>
