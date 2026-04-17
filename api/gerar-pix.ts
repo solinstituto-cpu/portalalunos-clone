@@ -6,6 +6,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { getAuthPayload } from './lib/requireAuth.js';
+import { mirrorMercadoPagoBankCharge } from './lib/mirrorMercadoPagoCharge.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
@@ -245,6 +246,24 @@ export async function POST(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json' },
     });
   }
+
+  await mirrorMercadoPagoBankCharge({
+    supabase,
+    charge_type: 'pix',
+    student_id: studentId,
+    enrollment_id: enrollmentId || null,
+    parcela_numero: parcelaNumero,
+    valor: amount,
+    data_vencimento: dataVencimento || null,
+    provider_charge_id: txid || null,
+    provider_txid: txid || null,
+    request_payload: {
+      transaction_amount: (mpBody as { transaction_amount?: number }).transaction_amount,
+      description: (mpBody as { description?: string }).description,
+      payment_method_id: (mpBody as { payment_method_id?: string }).payment_method_id,
+    },
+    response_payload: mpData as Record<string, unknown>,
+  });
 
   return new Response(
     JSON.stringify({

@@ -132,3 +132,4 @@ Quando o banco liberar credenciais, siga `docs/PLANO_INTEGRACAO_SANTANDER.md` e 
 - `src/lib/bankCharges.ts` — tipos e `buildFinanceSystemRef` / `parseFinanceSystemRef` para correlacionar parcela ↔ webhook.
 - `src/lib/financeProvider.ts` — leitura de `VITE_FINANCE_PROVIDER` no cliente.
 - `api/lib/bankChargesDb.ts` — funções `insertBankCharge` e `insertBankWebhookEvent` para uso futuro nas rotas de cobrança/webhook (não chamam o Santander).
+- **Espelho Mercado Pago:** após gravar com sucesso em `pix_charges` ou `boleto_charges`, as APIs `gerar-pix` e `gerar-boleto` tentam inserir uma linha em `bank_charges` (`provider: mercado_pago`). Se a tabela ainda não existir ou houver cobrança pendente duplicada (índice único), o erro é só logado e a cobrança MP segue normal.
