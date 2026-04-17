@@ -8,6 +8,7 @@ import {
   ArrowDownTrayIcon,
   DocumentArrowDownIcon,
   PencilSquareIcon,
+  TrashIcon,
 } from '@heroicons/react/24/outline';
 import { getDisciplinas, getTurmas, getStudents, getGrades, getAllEnrollments, getEnrollmentStatuses } from '../lib/supabaseService';
 import type { DisciplinaItem, TurmaItem, StudentItem, StudentEnrollment } from '../lib/supabaseService';
@@ -15,6 +16,7 @@ import { resolveLaunchAllowedStatusIds, studentAllowedForNotasLaunch } from '../
 import {
   getPracticalGrades,
   upsertPracticalGrade,
+  deletePracticalGrade,
   calculateStudentGrade,
   filterManualProvaGradesForDisciplina,
   pickManualProvaScoreFromLoadedGrades,
@@ -249,23 +251,31 @@ export default function NotasPraticas() {
   const handleSaveGrade = async (studentId: string) => {
     if (!selectedDisciplina) return;
 
-    const gradeValue = parseFloat(editGrade);
-    if (isNaN(gradeValue) || gradeValue < 0 || gradeValue > 10) {
-      alert('Digite uma nota válida entre 0 e 10');
-      return;
-    }
-
     setSaving(studentId);
     try {
-      const result = await upsertPracticalGrade({
-        student_id: studentId,
-        disciplina_id: selectedDisciplina,
-        turma_id: selectedTurma || undefined,
-        grade: gradeValue,
-        observations: editObservations || undefined
-      });
+      const trimmed = editGrade.trim();
+      let ok = false;
+      if (!trimmed) {
+        // Permite "salvar em branco": remove a nota prática existente.
+        const existing = getStudentPracticalGrade(studentId);
+        ok = existing ? await deletePracticalGrade(existing.id) : true;
+      } else {
+        const gradeValue = parseFloat(trimmed);
+        if (Number.isNaN(gradeValue) || gradeValue < 0 || gradeValue > 10) {
+          alert('Digite uma nota válida entre 0 e 10, ou deixe em branco para remover.');
+          return;
+        }
+        const result = await upsertPracticalGrade({
+          student_id: studentId,
+          disciplina_id: selectedDisciplina,
+          turma_id: selectedTurma || undefined,
+          grade: gradeValue,
+          observations: editObservations || undefined
+        });
+        ok = !!result;
+      }
 
-      if (result) {
+      if (ok) {
         // Reload grades
         const grades = await getPracticalGrades({
           disciplina_id: selectedDisciplina,
@@ -287,6 +297,37 @@ export default function NotasPraticas() {
     setEditingStudent(null);
     setEditGrade('');
     setEditObservations('');
+  };
+
+  const handleRemoveGrade = async (studentId: string) => {
+    if (!selectedDisciplina) return;
+    const existing = getStudentPracticalGrade(studentId);
+    if (!existing?.id) {
+      setEditGrade('');
+      setEditingStudent(null);
+      return;
+    }
+
+    setSaving(studentId);
+    try {
+      const ok = await deletePracticalGrade(existing.id);
+      if (!ok) {
+        alert('Erro ao remover nota');
+        return;
+      }
+
+      const grades = await getPracticalGrades({
+        disciplina_id: selectedDisciplina,
+        turma_id: selectedTurma || undefined
+      });
+      setPracticalGrades(grades);
+      setRefreshGradesTrigger((t) => t + 1);
+      setEditGrade('');
+      setEditObservations('');
+      setEditingStudent(null);
+    } finally {
+      setSaving(null);
+    }
   };
 
   const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -921,6 +962,17 @@ export default function NotasPraticas() {
                                   <CheckCircleIcon className="w-4 h-4" />
                                 )}
                               </button>
+                              {practicalGrade?.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveGrade(student.id)}
+                                  disabled={saving === student.id}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-red-500 text-white rounded hover:bg-red-600 disabled:opacity-50 text-xs font-medium"
+                                >
+                                  <TrashIcon className="w-3.5 h-3.5" />
+                                  Remover nota
+                                </button>
+                              )}
                               <button
                                 onClick={handleCancelEdit}
                                 className="p-1.5 bg-gray-400 text-white rounded hover:bg-gray-500"

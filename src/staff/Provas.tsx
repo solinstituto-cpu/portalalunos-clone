@@ -5,7 +5,7 @@ import {
   upsertExam, deleteExam,
   uid, currentUserHasPermission
 } from '../lib/storage';
-import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment } from '../lib/supabaseService';
+import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment } from '../lib/supabaseService';
 import Modal from '../components/Modal';
 
 type Tab = 'exams' | 'questions' | 'turma-exams' | 'grades' | 'manual-grade';
@@ -2084,7 +2084,7 @@ Algumas questões podem se repetir entre tentativas.`);
             return (
               <div className="p-6">
                 <p className="text-sm text-gray-600 mb-4">
-                  <strong>{turmaName}</strong> · <strong>{disciplinaName}</strong> — Informe a nota (0 a 10) para cada aluno e clique em Salvar.
+                  <strong>{turmaName}</strong> · <strong>{disciplinaName}</strong> — Informe a nota (0 a 10) para cada aluno e clique em Salvar. Deixe em branco para remover a nota.
                 </p>
                 <div className="overflow-x-auto max-h-[50vh] overflow-y-auto">
                   <table className="w-full">
@@ -2143,14 +2143,28 @@ Algumas questões podem se repetir entre tentativas.`);
                             .map((e) => students.find((s) => s.id === e.student_id))
                             .filter(Boolean) as (StudentItem & { user_id?: string })[];
                           for (const student of toSave) {
-                            const val = manualGradeInputs[student.id]?.replace(',', '.');
-                            const num = val ? parseFloat(val) : NaN;
+                            const rawValue = manualGradeInputs[student.id] ?? '';
+                            const val = rawValue.trim().replace(',', '.');
+                            const gradeStudentIds = getStudentGradeIds(student);
+                            const existingList = gradesForDisciplina.filter(
+                              (g: GradeItem) => g.student_id && gradeStudentIds.includes(g.student_id) && !g.exam_id
+                            );
+                            const existing = existingList.length > 0 ? existingList[existingList.length - 1] : null;
+
+                            if (!val) {
+                              if (existing?.id) {
+                                await deleteGrade(existing.id);
+                              }
+                              continue;
+                            }
+
+                            const num = parseFloat(val);
+                            if (!Number.isFinite(num) || num < 0 || num > 10) {
+                              alert(`Nota inválida para ${student.name}. Use um valor entre 0 e 10, ou deixe em branco para remover.`);
+                              continue;
+                            }
+
                             if (Number.isFinite(num) && num >= 0 && num <= 10) {
-                              const gradeStudentIds = getStudentGradeIds(student);
-                              const existingList = gradesForDisciplina.filter(
-                                (g: GradeItem) => g.student_id && gradeStudentIds.includes(g.student_id) && !g.exam_id
-                              );
-                              const existing = existingList.length > 0 ? existingList[existingList.length - 1] : null;
                               await upsertGrade({
                                 ...(existing?.id && { id: existing.id }),
                                 student_id: student.id,
