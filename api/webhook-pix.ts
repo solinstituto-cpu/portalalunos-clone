@@ -4,6 +4,7 @@
  * Configurar no painel MP: https://drmschool.com.br/api/webhook-pix (ou sua URL)
  */
 import { createClient } from '@supabase/supabase-js';
+import { markMercadoPagoBankChargePaid } from './lib/bankChargesDb.js';
 
 export const config = {
   maxDuration: 30,
@@ -67,6 +68,8 @@ export async function POST(req: Request): Promise<Response> {
     .from(table)
     .update({ status: 'paid', paid_at: now })
     .eq('id', charge.id);
+
+  await markMercadoPagoBankChargePaid(supabase, String(paymentId), now);
 
   const dataVencimento = charge.data_vencimento || '';
   const paymentRow = {

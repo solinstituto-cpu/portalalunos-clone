@@ -97,3 +97,40 @@ export async function insertBankWebhookEvent(
   }
   return { id: data?.id ?? null, duplicate: false, error: null };
 }
+
+function isMissingBankChargesTable(message: string): boolean {
+  const m = message.toLowerCase();
+  return m.includes('bank_charges') && (m.includes('does not exist') || m.includes('não existe') || m.includes('schema cache'));
+}
+
+/**
+ * Marca cobrança unificada como paga (webhook Mercado Pago).
+ * Correlaciona por `provider_txid` ou `provider_charge_id` = id do pagamento no MP.
+ */
+export async function markMercadoPagoBankChargePaid(
+  supabase: SupabaseClient,
+  mercadoPagoPaymentId: string,
+  paidAtIso: string
+): Promise<void> {
+  const pid = String(mercadoPagoPaymentId).trim();
+  if (!pid) return;
+
+  const patch = { status: 'paid' as const, paid_at: paidAtIso };
+
+  for (const col of ['provider_txid', 'provider_charge_id'] as const) {
+    try {
+      const { error } = await supabase
+        .from('bank_charges')
+        .update(patch)
+        .eq('provider', 'mercado_pago')
+        .eq('status', 'pending')
+        .eq(col, pid);
+      if (error) {
+        if (isMissingBankChargesTable(error.message)) return;
+        console.error('[bank_charges] mark paid:', error.message);
+      }
+    } catch (e) {
+      console.error('[bank_charges] mark paid (exceção):', e);
+    }
+  }
+}
