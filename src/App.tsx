@@ -125,6 +125,15 @@ function ConfigEscolaRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Gestão de usuários: admin ou permissão users_manage (perfil personalizado). */
+function UsersManageRoute({ children }: { children: ReactNode }) {
+  const role = localStorage.getItem('role');
+  const canonical = role ? toCanonicalUserRole(role) : '';
+  if (canonical === 'admin') return <>{children}</>;
+  if (currentUserHasPermission('users_manage')) return <>{children}</>;
+  return <Navigate to="/gestao" replace />;
+}
+
 function LayoutInner({ children }: { children: ReactNode }) {
   const ctx = useContext(ThemeContext);
   const isDark = ctx?.theme === 'dark';
@@ -228,7 +237,7 @@ function App() {
           <Route path="/provas" element={<PrivateRoute allowed={['admin','professor','aluno']}><Provas /></PrivateRoute>} />
           <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador', 'secretaria']}><StaffLayout /></PrivateRoute>}>
             <Route index element={<StaffHome />} />
-            <Route path="usuarios" element={<Usuarios />} />
+            <Route path="usuarios" element={<UsersManageRoute><Usuarios /></UsersManageRoute>} />
             <Route path="alunos" element={<Alunos />} />
             <Route path="importar-alunos" element={<ImportarAlunos />} />
             <Route path="riscos-cancelamento" element={<RiscosCancelamento />} />

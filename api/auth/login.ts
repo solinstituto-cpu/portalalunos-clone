@@ -70,7 +70,7 @@ export async function POST(req: Request): Promise<Response> {
   const supabase = createClient(supabaseUrl, supabaseKey);
   const { data: userRow, error } = await supabase
     .from('users')
-    .select('id, email, password, name, role, status')
+    .select('id, email, password, name, role, status, permissions')
     .eq('email', email)
     .maybeSingle();
 
@@ -97,6 +97,22 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const role = userRow.role === 'student' ? 'aluno' : userRow.role === 'teacher' ? 'professor' : userRow.role;
+
+  const rawPerms = (userRow as { permissions?: unknown }).permissions;
+  let permissionsOut: string[] | undefined;
+  if (Array.isArray(rawPerms)) {
+    permissionsOut = rawPerms.filter((p): p is string => typeof p === 'string');
+  } else if (typeof rawPerms === 'string' && rawPerms.trim()) {
+    try {
+      const parsed = JSON.parse(rawPerms);
+      if (Array.isArray(parsed)) {
+        permissionsOut = parsed.filter((p): p is string => typeof p === 'string');
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   const payload = {
     userId: userRow.id,
     role,
@@ -118,6 +134,7 @@ export async function POST(req: Request): Promise<Response> {
         role,
         name: userRow.name ?? '',
         email: userRow.email ?? '',
+        ...(permissionsOut && permissionsOut.length > 0 ? { permissions: permissionsOut } : {}),
       },
     }),
     {

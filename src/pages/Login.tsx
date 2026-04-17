@@ -5,6 +5,7 @@ import { isSupabaseReady, supabase } from '../lib/supabase';
 import { validateLogin, sanitizeUserForStorage, safeSetItem } from '../lib/storage';
 import { setAuthToken } from '../lib/authToken';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
+import type { UserPermission } from '../lib/storage';
 
 const STORAGE_PRIMARY = 'school_login_primary_color';
 const STORAGE_BUTTON = 'school_login_button_color';
@@ -149,13 +150,21 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
           if (res.ok && data.token && data.user) {
             setAuthToken(data.token);
             const canonicalRole = toCanonicalUserRole(data.user.role);
-            const u = {
+            const rawP = (data.user as { permissions?: unknown }).permissions;
+            let permList: UserPermission[] | undefined;
+            if (Array.isArray(rawP) && rawP.length > 0) {
+              permList = rawP.filter((x): x is UserPermission => typeof x === 'string') as UserPermission[];
+            }
+            const u: Record<string, unknown> = {
               id: data.user.id,
               name: data.user.name,
               email: data.user.email,
               role: canonicalRole,
             };
-            const sanitized = sanitizeUserForStorage(u as unknown as Record<string, unknown>);
+            if (permList && permList.length > 0) {
+              u.permissions = permList;
+            }
+            const sanitized = sanitizeUserForStorage(u);
             safeSetItem('currentUser', JSON.stringify(sanitized));
             safeSetItem('userId', data.user.id);
             safeSetItem('username', data.user.email || data.user.id);

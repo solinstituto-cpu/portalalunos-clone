@@ -14,7 +14,7 @@ import { getCachedMenuPrimary, hexToRgba, darkenHex } from '../lib/menuColor';
 
 const menu = [
   { label: 'INÍCIO', path: '/gestao', roles: ['admin', 'funcionario', 'coordenador', 'secretaria'] },
-  { label: 'USUÁRIOS', path: '/gestao/usuarios', roles: ['admin'] },
+  { label: 'USUÁRIOS', path: '/gestao/usuarios', roles: ['admin', 'funcionario', 'coordenador', 'secretaria'] },
   { label: 'ALUNOS', path: '/gestao/alunos', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: 'IMPORTAR ALUNOS', path: '/gestao/importar-alunos', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: 'RISCOS DE CANCELAMENTO', path: '/gestao/riscos-cancelamento', roles: ['admin', 'funcionario', 'coordenador'] },
@@ -142,6 +142,10 @@ export default function StaffLayout() {
   // Filtrar menu baseado no papel e permissões específicas
   const availableMenuItems = menu.filter(item => {
     if (!item.roles.includes(currentRole)) return false;
+    // Usuários: admin sempre; demais perfis só com permissão explícita users_manage
+    if (item.path === '/gestao/usuarios') {
+      return currentRole === 'admin' || currentUserHasPermission('users_manage');
+    }
     // Verificação específica para Férias e Feriados
     if (item.path === '/gestao/ferias-feriados') {
       return currentUserHasPermission('holidays_manage');
