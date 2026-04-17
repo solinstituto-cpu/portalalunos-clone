@@ -449,6 +449,18 @@ export default function Turmas() {
     );
   };
 
+  /** Tipo de matrícula salvo em `students.enrollments_extra` (completa vs por disciplina), quando existir. */
+  const extraEnrollmentTypeForTurma = (turma: TurmaItem, es: EnrollableStudent): 'complete' | 'by_disciplina' | undefined => {
+    const stu =
+      studentsFromTable.find((s) => s.user_id === es.id) ?? studentsFromTable.find((s) => s.id === es.id);
+    if (!stu || !Array.isArray(stu.turma_ids) || !Array.isArray(stu.enrollments_extra)) return undefined;
+    const idx = stu.turma_ids.indexOf(turma.id);
+    if (idx < 0) return undefined;
+    const t = stu.enrollments_extra[idx]?.enrollment_type;
+    if (t === 'complete' || t === 'by_disciplina') return t;
+    return undefined;
+  };
+
   /** Curso livre / Pós-graduação ao lado do status na lista da turma. */
   const enrollmentProgramLabelFor = (turma: TurmaItem, es: EnrollableStudent): string => {
     const e = getEnrollmentForStudentInTurma(turma.id, es);
@@ -472,6 +484,16 @@ export default function Turmas() {
     const disciplinaIds = Array.isArray(enrollment?.disciplina_ids)
       ? (enrollment?.disciplina_ids || []).filter(Boolean)
       : [];
+
+    const fromExtra = extraEnrollmentTypeForTurma(turma, es);
+    // Matrícula "completa" no cadastro pode ter disciplinas marcadas (liberação progressiva) — ainda é curso completo na UI.
+    if (fromExtra === 'complete') {
+      return { mode: 'complete', disciplinaIds: [] };
+    }
+    if (fromExtra === 'by_disciplina') {
+      return { mode: 'by_disciplina', disciplinaIds };
+    }
+
     if (disciplinaIds.length === 0) {
       return { mode: 'complete', disciplinaIds: [] };
     }
