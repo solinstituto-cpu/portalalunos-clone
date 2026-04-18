@@ -14,6 +14,7 @@ import {
   upsertDocumentSettings,
 } from '../services/secretariaService';
 import { getSecretariaRooms, upsertSecretariaRoom, deleteSecretariaRoom, type SecretariaRoomItem } from '../services/secretariaService';
+import { currentUserHasPermission } from '../../../lib/storage';
 
 interface CashCategory {
   id: string;
@@ -56,6 +57,7 @@ export default function ConfigurationsPage() {
     available_durations: [15, 30, 45, 60, 90, 120] as number[],
   });
   const [documentForm, setDocumentForm] = useState({ company_name: 'Instituto Sol', logo_base64: null as string | null, primary_color: '#f97316' });
+  const canDeleteCategories = currentUserHasPermission('delete_categories');
 
   useEffect(() => {
     loadData();
@@ -99,6 +101,10 @@ export default function ConfigurationsPage() {
   };
 
   const handleDeleteCategory = async (id: string) => {
+    if (!canDeleteCategories) {
+      alert('Você não tem permissão para excluir categorias.');
+      return;
+    }
     const category = categories.find(c => c.id === id);
     if (category?.isDefault) {
       alert('Não é possível excluir categorias padrão do sistema!');
@@ -384,7 +390,7 @@ export default function ConfigurationsPage() {
                             >
                               ✏️ Editar
                             </button>
-                            {!category.isDefault && (
+                            {!category.isDefault && canDeleteCategories && (
                               <button
                                 onClick={() => handleDeleteCategory(category.id)}
                                 className="text-red-600 hover:text-red-900 ml-2"
@@ -417,7 +423,7 @@ export default function ConfigurationsPage() {
                         >
                           ✏️
                         </button>
-                        {!category.isDefault && (
+                        {!category.isDefault && canDeleteCategories && (
                           <button
                             onClick={() => handleDeleteCategory(category.id)}
                             className="text-red-600 hover:text-red-900 text-xs ml-1"

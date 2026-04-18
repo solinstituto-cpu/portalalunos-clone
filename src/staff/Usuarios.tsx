@@ -2,18 +2,21 @@ import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   getDefaultPermissions, type SystemUserItem, type UserRole, type UserPermission,
-  sanitizeUserForStorage, safeSetItem
+  sanitizeUserForStorage, safeSetItem, currentUserHasPermission
 } from '../lib/storage';
 import { supabase } from '../lib/supabase';
 import { getAuthToken } from '../lib/authToken';
 import { isVercelPortal } from '../lib/vercelFinance';
 import { setPasswordViaApi } from '../lib/setPasswordApi';
-import { getCourses, getTurmas, getDisciplinas, getStudent, upsertStudent, deleteStudent, 
+import { getCourses, getTurmas, getDisciplinas, getStudent, getStudents, upsertStudent, deleteStudent, 
   getStudentEnrollments, upsertTurma, upsertTeacher, getEnrollmentsFromTable, upsertStudentEnrollment,
   uploadProfilePhoto, MAX_PHOTO_SIZE_MB, getEnrollmentStatuses, getUsers as getUsersFromSupabase, getAllEnrollments,
   parseEnrollmentProgramType,
   type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus, type StudentEnrollment, type StudentItem,
-  type EnrollmentProgramType } from '../lib/supabaseService';
+} from '../lib/supabaseService';
+import { getSchoolSettings, resolveEnrollmentProgramTypes } from '../features/documentos/services/documentService';
+import { toCanonicalUserRole } from '../lib/roleNormalization';
+import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
 
 // Mapeamento de roles: Frontend (português) <-> Supabase (inglês)
@@ -104,9 +107,9 @@ function programTypeFromRow(
   turmaId: string,
   enrollment: Pick<StudentEnrollment, 'enrollment_program_type'>,
   student: StudentItem | null | undefined
-): EnrollmentProgramType {
+): string {
   const fromTable = enrollment.enrollment_program_type;
-  if (fromTable === 'pos_graduacao' || fromTable === 'curso_livre') return fromTable;
+  if (fromTable != null && String(fromTable).trim()) return parseEnrollmentProgramType(fromTable);
   const tids = Array.isArray(student?.turma_ids) ? student.turma_ids : [];
   const extra = Array.isArray(student?.enrollments_extra) ? student.enrollments_extra : [];
   const idx = tids.indexOf(turmaId);
@@ -123,13 +126,19 @@ function disciplinaIdsPersistedForDb(e: {
 }
 
 function buildEnrollmentsExtraPayload(
-  enrollments: Array<{ enrollmentType: LocalEnrollmentType; disciplinaIds: string[]; programType: EnrollmentProgramType }>
+  enrollments: Array<{ enrollmentType: LocalEnrollmentType; disciplinaIds: string[]; programType: string }>
 ) {
   return enrollments.map((e) => ({
     disciplina_ids: disciplinaIdsPersistedForDb(e),
     enrollment_type: e.enrollmentType,
     enrollment_program_type: e.programType ?? 'curso_livre',
   }));
+}
+
+/** Excluir linha na lista de usuários: admin, ou permissão explícita. */
+function canExcluirUsuarioNoPainel(): boolean {
+  const r = typeof window !== 'undefined' ? toCanonicalUserRole(localStorage.getItem('role') || '') : '';
+  return r === 'admin' || currentUserHasPermission('users_manage') || currentUserHasPermission('delete_students');
 }
 
 export default function Usuarios() {
@@ -151,7 +160,7 @@ export default function Usuarios() {
     turmaId: string; 
     enrollmentType: 'complete' | 'by_disciplina';
     disciplinaIds: string[];
-    programType: EnrollmentProgramType;
+    programType: string;
     statusId?: string; // Status da matrícula
     // Campos financeiros por matrícula
     numParcelas: number | '';
@@ -162,6 +171,9 @@ export default function Usuarios() {
     vendidoPor: string;
   }>>([]);
   const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
+  const [enrollmentProgramTypes, setEnrollmentProgramTypes] = useState<EnrollmentProgramTypeConfig[]>(() =>
+    resolveEnrollmentProgramTypes(null)
+  );
   const [enrollmentModeByUser, setEnrollmentModeByUser] = useState<Record<string, { complete: number; byDisciplina: number }>>({});
 
   // Form state
@@ -248,16 +260,18 @@ export default function Usuarios() {
 
   const loadAuxData = async () => {
     try {
-      const [coursesData, turmasData, disciplinasData, statusesData] = await Promise.all([
+      const [coursesData, turmasData, disciplinasData, statusesData, schoolSettings] = await Promise.all([
         getCourses(),
         getTurmas(),
         getDisciplinas(),
-        getEnrollmentStatuses()
+        getEnrollmentStatuses(),
+        getSchoolSettings(),
       ]);
       setCourses(coursesData);
       setTurmas(turmasData);
       setDisciplinas(disciplinasData);
       setEnrollmentStatuses(statusesData);
+      setEnrollmentProgramTypes(resolveEnrollmentProgramTypes(schoolSettings));
     } catch (error) {
       console.error('Erro ao carregar dados auxiliares:', error);
     }
@@ -408,14 +422,25 @@ export default function Usuarios() {
       console.log('✅ Usuários carregados do Supabase:', mappedUsers.length);
       setUsers(mappedUsers);
 
-      // Resumo de modalidades de matrícula por aluno (para exibir na listagem).
-      const allEnrollments = await getAllEnrollments();
+      // Resumo completa vs por disciplina (listagem): mesma regra do cadastro — lê
+      // `students.enrollments_extra[].enrollment_type` antes de olhar só disciplina_ids.
+      const [allEnrollments, studentsRows] = await Promise.all([getAllEnrollments(), getStudents()]);
+      const studentByKey = new Map<string, StudentItem>();
+      for (const st of studentsRows || []) {
+        studentByKey.set(st.id, st);
+        if (st.user_id) studentByKey.set(st.user_id, st);
+      }
       const summary: Record<string, { complete: number; byDisciplina: number }> = {};
       (allEnrollments || []).forEach((e: StudentEnrollment) => {
         const key = e.student_id || e.user_id;
         if (!key) return;
+        const stu =
+          (e.student_id ? studentByKey.get(e.student_id) : undefined) ??
+          (e.user_id ? studentByKey.get(e.user_id) : undefined);
+        const discIds = Array.isArray(e.disciplina_ids) ? e.disciplina_ids.filter(Boolean) : [];
+        const kind = enrollmentTypeFromStudentRow(e.turma_id || '', discIds, stu);
         if (!summary[key]) summary[key] = { complete: 0, byDisciplina: 0 };
-        if (Array.isArray(e.disciplina_ids) && e.disciplina_ids.length > 0) summary[key].byDisciplina += 1;
+        if (kind === 'by_disciplina') summary[key].byDisciplina += 1;
         else summary[key].complete += 1;
       });
       setEnrollmentModeByUser(summary);
@@ -920,6 +945,10 @@ export default function Usuarios() {
   };
 
   const handleDelete = async (id: string) => {
+    if (!canExcluirUsuarioNoPainel()) {
+      alert('Você não tem permissão para excluir usuários.');
+      return;
+    }
     const user = users.find(u => u.id === id);
     if (!user) return;
 
@@ -1667,13 +1696,22 @@ export default function Usuarios() {
                                 value={enrollment.programType}
                                 onChange={(e) => {
                                   const updated = [...enrollments];
-                                  updated[idx].programType = e.target.value as EnrollmentProgramType;
+                                  updated[idx].programType = e.target.value;
                                   setEnrollments(updated);
                                 }}
                                 className="w-full max-w-xs px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-orange-500 bg-white text-gray-900"
                               >
-                                <option value="curso_livre">Curso livre</option>
-                                <option value="pos_graduacao">Pós-graduação</option>
+                                {!enrollmentProgramTypes.some((p) => p.id === enrollment.programType) &&
+                                enrollment.programType ? (
+                                  <option value={enrollment.programType}>
+                                    {enrollment.programType} (não listado na config.)
+                                  </option>
+                                ) : null}
+                                {enrollmentProgramTypes.map((pt) => (
+                                  <option key={pt.id} value={pt.id}>
+                                    {pt.name}
+                                  </option>
+                                ))}
                               </select>
                             </div>
 
@@ -2149,12 +2187,14 @@ export default function Usuarios() {
                     >
                       {user.isActive ? 'Desativar' : 'Ativar'}
                     </button>
+                    {canExcluirUsuarioNoPainel() && (
                     <button
                       onClick={() => handleDelete(user.id)}
                       className="text-red-600 hover:text-red-900"
                     >
                       Excluir
                     </button>
+                    )}
                   </td>
                 </tr>
               ))}

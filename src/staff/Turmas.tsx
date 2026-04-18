@@ -4,11 +4,16 @@ import html2pdf from 'html2pdf.js';
 import { 
   getTurmas, getCourses, getDisciplinas, getStudents, getAllStudentUsers, upsertTurma, deleteTurma,
   getEnrollmentsByTurma, getEnrollmentStatuses, updateStudentDisciplinasForTurma,
-  ENROLLMENT_PROGRAM_LABELS, parseEnrollmentProgramType,
   type TurmaItem, type CourseItem, type DisciplinaItem, type StudentUserItem, type StudentItem,
   type StudentEnrollment, type EnrollmentStatus
 } from '../lib/supabaseService';
-import { getSchoolSettings, buildDiarioClasseData } from '../features/documentos/services/documentService';
+import {
+  getSchoolSettings,
+  buildDiarioClasseData,
+  resolveEnrollmentProgramTypes,
+  enrollmentProgramDisplayForId,
+} from '../features/documentos/services/documentService';
+import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import { DiarioClasseTemplate } from '../features/documentos/templates';
 import { currentUserHasPermission } from '../lib/storage';
 import ConfirmActionModal from '../components/ConfirmActionModal';
@@ -66,6 +71,9 @@ export default function Turmas() {
     { value: 'inativa', label: 'Inativa' },
     { value: 'concluida', label: 'Concluída' },
   ]);
+  const [enrollmentProgramTypes, setEnrollmentProgramTypes] = useState<EnrollmentProgramTypeConfig[]>(() =>
+    resolveEnrollmentProgramTypes(null)
+  );
 
   const [filterText, setFilterText] = useState('');
   const [filterStartDate, setFilterStartDate] = useState('');
@@ -131,6 +139,9 @@ export default function Turmas() {
       if (Array.isArray(schoolSettings.turma_statuses) && schoolSettings.turma_statuses.length > 0) {
         setTurmaStatuses(schoolSettings.turma_statuses);
       }
+      setEnrollmentProgramTypes(resolveEnrollmentProgramTypes(schoolSettings));
+    } else {
+      setEnrollmentProgramTypes(resolveEnrollmentProgramTypes(null));
     }
     const byTurma: Record<string, StudentEnrollment[]> = {};
     await Promise.all(
@@ -461,22 +472,20 @@ export default function Turmas() {
     return undefined;
   };
 
-  /** Curso livre / Pós-graduação ao lado do status na lista da turma. */
-  const enrollmentProgramLabelFor = (turma: TurmaItem, es: EnrollableStudent): string => {
+  /** Modalidade da matrícula (config. da escola: nome + cor). */
+  const enrollmentProgramDisplayForStudent = (turma: TurmaItem, es: EnrollableStudent): { label: string; color: string } => {
     const e = getEnrollmentForStudentInTurma(turma.id, es);
-    if (e) return ENROLLMENT_PROGRAM_LABELS[parseEnrollmentProgramType(e.enrollment_program_type)];
-    const stu = studentsFromTable.find((s) => s.user_id === es.id || s.id === es.id);
-    const tids = stu?.turma_ids;
-    const extra = stu?.enrollments_extra;
-    if (Array.isArray(tids) && Array.isArray(extra)) {
-      const ix = tids.indexOf(turma.id);
-      if (ix >= 0) {
-        return ENROLLMENT_PROGRAM_LABELS[
-          parseEnrollmentProgramType((extra[ix] as { enrollment_program_type?: unknown })?.enrollment_program_type)
-        ];
+    let raw: unknown = e?.enrollment_program_type;
+    if (raw == null || raw === '') {
+      const stu = studentsFromTable.find((s) => s.user_id === es.id || s.id === es.id);
+      const tids = stu?.turma_ids;
+      const extra = stu?.enrollments_extra;
+      if (Array.isArray(tids) && Array.isArray(extra)) {
+        const ix = tids.indexOf(turma.id);
+        if (ix >= 0) raw = (extra[ix] as { enrollment_program_type?: unknown })?.enrollment_program_type;
       }
     }
-    return ENROLLMENT_PROGRAM_LABELS.curso_livre;
+    return enrollmentProgramDisplayForId(raw as string | null | undefined, enrollmentProgramTypes);
   };
 
   const getStudentScopeInTurma = (turma: TurmaItem, es: EnrollableStudent): TurmaEnrollmentScope => {
@@ -1048,12 +1057,15 @@ export default function Turmas() {
                     </div>
                   <ul className="space-y-2">
                     {filteredStudents.map((s) => (
-                      <li key={s.id} className="flex items-center justify-between py-2 px-3 rounded-lg bg-gray-50 dark:bg-gray-700 gap-3">
-                        <div className="flex items-center gap-3">
-                          <span className="w-8 h-8 rounded-full bg-orange-100 text-orange-700 flex items-center justify-center text-sm font-medium">
+                      <li
+                        key={s.id}
+                        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 px-3 rounded-lg bg-gray-50 dark:bg-gray-700"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <span className="w-8 h-8 shrink-0 rounded-full bg-orange-100 text-orange-700 flex items-center justify-center text-sm font-medium">
                             {s.name.charAt(0).toUpperCase()}
                           </span>
-                          <div>
+                          <div className="min-w-0">
                             <span className="font-medium text-gray-800 dark:text-white">{s.name}</span>
                             {(() => {
                               const scope = getStudentScopeInTurma(selectedTurmaForAlunos, s);
@@ -1073,28 +1085,40 @@ export default function Turmas() {
                               );
                             })()}
                           </div>
-                          <span
-                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-600/50 dark:text-slate-200 border border-slate-200 dark:border-slate-500"
-                            title="Modalidade da matrícula"
-                          >
-                            {enrollmentProgramLabelFor(selectedTurmaForAlunos, s)}
-                          </span>
-                          <EnrollmentStatusBadge statusId={s.statusId} size="sm" />
                         </div>
-                        {s.enrollmentId && (
-                          <button
-                            type="button"
-                            onClick={() => setChangeStatusModal({
-                              enrollmentId: s.enrollmentId!,
-                              studentName: s.name,
-                              currentStatusId: s.statusId || null,
-                              turmaId: selectedTurmaForAlunos.id
-                            })}
-                            className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50"
-                          >
-                            Alterar Status
-                          </button>
-                        )}
+                        <div className="flex items-center gap-3.5 shrink-0 ml-auto sm:ml-0">
+                          {(() => {
+                            const mod = enrollmentProgramDisplayForStudent(selectedTurmaForAlunos, s);
+                            return (
+                              <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border"
+                                style={{
+                                  backgroundColor: `${mod.color}26`,
+                                  color: mod.color,
+                                  borderColor: `${mod.color}55`,
+                                }}
+                                title="Modalidade da matrícula"
+                              >
+                                {mod.label}
+                              </span>
+                            );
+                          })()}
+                          <EnrollmentStatusBadge statusId={s.statusId} size="sm" />
+                          {s.enrollmentId && (
+                            <button
+                              type="button"
+                              onClick={() => setChangeStatusModal({
+                                enrollmentId: s.enrollmentId!,
+                                studentName: s.name,
+                                currentStatusId: s.statusId || null,
+                                turmaId: selectedTurmaForAlunos.id
+                              })}
+                              className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 whitespace-nowrap"
+                            >
+                              Alterar Status
+                            </button>
+                          )}
+                        </div>
                       </li>
                     ))}
                   </ul>

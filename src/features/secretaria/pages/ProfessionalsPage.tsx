@@ -145,7 +145,8 @@ export default function ProfessionalsPage() {
     }
   };
 
-  const canDeleteProfessionals = currentUserHasPermission('delete_professionals');
+  const canDeleteProfessionals =
+    currentUserHasPermission('delete_professionals') || currentUserHasPermission('professionals_delete');
   const canEditProfessionals = currentUserHasPermission('professionals_edit');
 
   const resetForm = () => {

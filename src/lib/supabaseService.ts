@@ -118,7 +118,8 @@ export interface StudentItem {
   enrollments_extra?: {
     disciplina_ids?: string[];
     enrollment_type?: 'complete' | 'by_disciplina';
-    enrollment_program_type?: 'curso_livre' | 'pos_graduacao';
+    /** ID da modalidade (configurável em Configurações da Escola). */
+    enrollment_program_type?: string;
   }[] | null;
   enrollment_date?: string;
   status: 'ativo' | 'inativo' | 'trancado' | 'formado';
@@ -2126,18 +2127,14 @@ export async function getStudentAttendanceStats(studentId: string): Promise<{
 // STUDENT ENROLLMENTS (Matrículas - múltiplos cursos/turmas e disciplinas por turma)
 // =============================================================================
 
-/** Modalidade acadêmica da matrícula (exibida em Turmas / cadastro do aluno). */
-export type EnrollmentProgramType = 'curso_livre' | 'pos_graduacao';
-
-export const ENROLLMENT_PROGRAM_LABELS: Record<EnrollmentProgramType, string> = {
-  curso_livre: 'Curso livre',
-  pos_graduacao: 'Pós-graduação',
-};
-
-export function parseEnrollmentProgramType(v: unknown): EnrollmentProgramType {
-  if (v === 'pos_graduacao') return 'pos_graduacao';
+/** ID gravado em `enrollment_program_type` (modalidades configuráveis na escola). */
+export function normalizeEnrollmentProgramTypeId(v: unknown): string {
+  if (typeof v === 'string' && v.trim()) return v.trim();
   return 'curso_livre';
 }
+
+/** Alias legado do nome antigo da função. */
+export const parseEnrollmentProgramType = normalizeEnrollmentProgramTypeId;
 
 export interface StudentEnrollment {
   id: string;
@@ -2146,8 +2143,8 @@ export interface StudentEnrollment {
   course_id: string;
   turma_id: string;
   disciplina_ids: string[];
-  /** Curso livre ou pós-graduação (coluna `enrollment_program_type` no Supabase). */
-  enrollment_program_type?: EnrollmentProgramType | null;
+  /** ID da modalidade (coluna `enrollment_program_type` no Supabase). */
+  enrollment_program_type?: string | null;
   // Campos de status
   status_id?: string | null;
   status_changed_at?: string | null;
@@ -2221,7 +2218,7 @@ export async function getStudentEnrollments(userId?: string, studentId?: string)
       course_id: student.course_id,
       turma_id: student.turma_id,
       disciplina_ids: [],
-      enrollment_program_type: 'curso_livre' as EnrollmentProgramType,
+      enrollment_program_type: 'curso_livre',
     }];
   }
   return [];
@@ -2464,7 +2461,7 @@ export async function updateStudentDisciplinasForTurma(
     const ex: {
       disciplina_ids: string[];
       enrollment_type?: 'complete' | 'by_disciplina';
-      enrollment_program_type?: EnrollmentProgramType;
+      enrollment_program_type?: string;
     }[] = Array.isArray(row.enrollments_extra)
       ? row.enrollments_extra.map((e) => ({
           ...(typeof e === 'object' && e ? (e as Record<string, unknown>) : {}),

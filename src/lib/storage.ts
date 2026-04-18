@@ -1575,20 +1575,21 @@ export function getDefaultPermissions(role: UserRole): UserPermission[] {
         'courses_manage', 'students_manage', 'teachers_manage', 'schedule_manage',
         'materials_manage', 'exams_manage', 'rooms_manage', 'reports_view',
         'students_view', 'schedule_view', 'materials_view', 'courses_view',
-        'delete_materials', 'delete_disciplines'
+        'delete_materials', 'delete_disciplines',
+        'financial_manage',
       ];
     
     case 'funcionario':
       return [
         'students_manage', 'schedule_view', 'materials_view', 'courses_view',
-        'students_view'
+        'students_view', 'reports_view', 'financial_manage',
       ];
     
     case 'secretaria':
       return [
         'students_manage', 'schedule_manage', 'rooms_manage', 'students_view',
         'schedule_view', 'materials_view', 'courses_view', 'secretaria_manage',
-        'products_edit', 'products_delete'
+        'products_edit', 'products_delete', 'financial_manage',
       ];
     
     case 'professor':

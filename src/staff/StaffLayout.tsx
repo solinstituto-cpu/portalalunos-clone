@@ -7,6 +7,7 @@ import StudentPreviewModal from '../components/StudentPreviewModal';
 import { getLoginPath } from '../lib/basePath';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import { getCurrentUser, logAccess, currentUserHasPermission } from '../lib/storage';
+import { canAccessGestaoPath } from '../lib/gestaoPermissions';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
 import { clearSession } from '../lib/authToken';
 import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
@@ -139,21 +140,13 @@ export default function StaffLayout() {
     localStorage.getItem('userRole') || localStorage.getItem('role') || 'funcionario'
   );
   
-  // Filtrar menu baseado no papel e permissões específicas
+  // Filtrar menu: papel + permissões (centralizado em canAccessGestaoPath para /gestao/*)
   const availableMenuItems = menu.filter(item => {
     if (!item.roles.includes(currentRole)) return false;
-    // Usuários: admin sempre; demais perfis só com permissão explícita users_manage
-    if (item.path === '/gestao/usuarios') {
-      return currentRole === 'admin' || currentUserHasPermission('users_manage');
+    if (item.path === '/financeiro') {
+      return currentRole === 'admin' || currentRole === 'secretaria' || currentUserHasPermission('financial_manage');
     }
-    // Verificação específica para Férias e Feriados
-    if (item.path === '/gestao/ferias-feriados') {
-      return currentUserHasPermission('holidays_manage');
-    }
-    // Configurações da Escola: só admin com permissão config_escola
-    if (item.path === '/gestao/documentos/config-escola') {
-      return currentUserHasPermission('config_escola');
-    }
+    if (item.path.startsWith('/gestao')) return canAccessGestaoPath(item.path);
     return true;
   });
 

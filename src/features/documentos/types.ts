@@ -29,6 +29,19 @@ export interface WhatsAppTemplate {
   message: string;
 }
 
+/** Modalidade da matrícula (Curso livre, Pós, extensão…). O `id` é gravado em `student_enrollments.enrollment_program_type`. */
+export interface EnrollmentProgramTypeConfig {
+  id: string;
+  name: string;
+  /** Cor do selo (hex #RRGGBB), ex.: listagem de alunos na turma. */
+  color: string;
+}
+
+export const DEFAULT_ENROLLMENT_PROGRAM_TYPES: EnrollmentProgramTypeConfig[] = [
+  { id: 'curso_livre', name: 'Curso livre', color: '#64748b' },
+  { id: 'pos_graduacao', name: 'Pós-graduação', color: '#7c3aed' },
+];
+
 // Configurações da escola
 export interface SchoolSettings {
   id: string;
@@ -94,6 +107,8 @@ export interface SchoolSettings {
   portal_aluno_menu_enabled?: string[];
   /** Templates de mensagem WhatsApp para cobrança, lembretes, etc. Placeholders: {{nome}}, {{valor}}, {{curso}}, etc. */
   whatsapp_templates?: WhatsAppTemplate[];
+  /** Modalidades de matrícula com nome e cor (JSON no Supabase). */
+  enrollment_program_types?: EnrollmentProgramTypeConfig[];
 }
 
 // Dados extras do aluno

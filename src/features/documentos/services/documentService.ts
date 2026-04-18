@@ -3,7 +3,11 @@
 // =============================================
 
 import { supabase } from '../../../lib/supabase';
-import { getStudent, getProvaGradeForStudentDisciplina } from '../../../lib/supabaseService';
+import {
+  getStudent,
+  getProvaGradeForStudentDisciplina,
+  normalizeEnrollmentProgramTypeId,
+} from '../../../lib/supabaseService';
 import type { GradeItem } from '../../../lib/supabaseService';
 import {
   calculateStudentGrade,
@@ -15,6 +19,7 @@ import type {
   DocumentType,
   SchoolSettings,
   EventTypeConfig,
+  EnrollmentProgramTypeConfig,
   StudentExtraData,
   GeneratedDocument,
   CarteirinhaData,
@@ -36,6 +41,7 @@ import type {
   GradeCursoData,
   DiarioClasseData,
 } from '../types';
+import { DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
 
 const CONTRACT_TEMPLATES_KEY = 'contract_templates';
 
@@ -126,6 +132,57 @@ function parseEventTypes(raw: unknown): EventTypeConfig[] {
   return DEFAULT_EVENT_TYPES;
 }
 
+const HEX6 = /^#[0-9A-Fa-f]{6}$/;
+
+function normalizeEnrollmentProgramTypeConfig(x: unknown): EnrollmentProgramTypeConfig | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  const id = typeof o.id === 'string' && o.id.trim() ? o.id.trim() : '';
+  const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim() : '';
+  let color = typeof o.color === 'string' && o.color.trim() ? o.color.trim() : '#64748b';
+  if (!HEX6.test(color)) color = '#64748b';
+  if (!id || !name) return null;
+  return { id, name, color };
+}
+
+/** Lê o campo bruto (array ou JSON string) da escola. */
+export function parseEnrollmentProgramTypesField(raw: unknown): EnrollmentProgramTypeConfig[] {
+  let arr: unknown[] | null = null;
+  if (Array.isArray(raw)) arr = raw;
+  else if (typeof raw === 'string') {
+    try {
+      const p = JSON.parse(raw);
+      arr = Array.isArray(p) ? p : null;
+    } catch {
+      arr = null;
+    }
+  }
+  if (!arr) return [];
+  const out: EnrollmentProgramTypeConfig[] = [];
+  for (const item of arr) {
+    const n = normalizeEnrollmentProgramTypeConfig(item);
+    if (n) out.push(n);
+  }
+  return out;
+}
+
+/** Lista efetiva para UI (nunca vazia: cai no padrão Curso livre / Pós). */
+export function resolveEnrollmentProgramTypes(settings: SchoolSettings | null | undefined): EnrollmentProgramTypeConfig[] {
+  const list = parseEnrollmentProgramTypesField(settings?.enrollment_program_types as unknown);
+  return list.length > 0 ? list : [...DEFAULT_ENROLLMENT_PROGRAM_TYPES];
+}
+
+/** Rótulo e cor para um ID de modalidade (ex.: selo na turma). */
+export function enrollmentProgramDisplayForId(
+  id: string | null | undefined,
+  types: EnrollmentProgramTypeConfig[]
+): { label: string; color: string } {
+  const nid = normalizeEnrollmentProgramTypeId(id);
+  const c = types.find((t) => t.id === nid);
+  if (c) return { label: c.name, color: c.color };
+  return { label: nid, color: '#94a3b8' };
+}
+
 export async function getSchoolSettings(): Promise<SchoolSettings | null> {
   const { data, error } = await supabase
     .from('school_settings')
@@ -201,6 +258,11 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
   } else {
     normalized.portal_aluno_menu_enabled = undefined;
   }
+  const programTypes = parseEnrollmentProgramTypesField(
+    (data as { enrollment_program_types?: unknown }).enrollment_program_types
+  );
+  normalized.enrollment_program_types =
+    programTypes.length > 0 ? programTypes : [...DEFAULT_ENROLLMENT_PROGRAM_TYPES];
   return normalized;
 }
 

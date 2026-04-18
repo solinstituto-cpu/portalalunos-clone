@@ -16,6 +16,7 @@ import Financeiro from './pages/Financeiro';
 import Materiais from './pages/Materiais';
 import Provas from './pages/Provas';
 import StaffLayout from './staff/StaffLayout';
+import GestaoPathGuard from './staff/GestaoPathGuard';
 import Usuarios from './staff/Usuarios';
 import Alunos from './staff/Alunos';
 import ImportarAlunos from './staff/ImportarAlunos';
@@ -134,6 +135,17 @@ function UsersManageRoute({ children }: { children: ReactNode }) {
   return <Navigate to="/gestao" replace />;
 }
 
+/** Módulo Secretaria: perfil secretaria precisa de secretaria_manage (admin entra sempre). */
+function SecretariaManageRoute({ children }: { children: ReactNode }) {
+  const role = localStorage.getItem('role');
+  const canonical = role ? toCanonicalUserRole(role) : '';
+  if (canonical === 'admin') return <>{children}</>;
+  if (canonical === 'secretaria' && !currentUserHasPermission('secretaria_manage')) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <>{children}</>;
+}
+
 function LayoutInner({ children }: { children: ReactNode }) {
   const ctx = useContext(ThemeContext);
   const isDark = ctx?.theme === 'dark';
@@ -236,36 +248,36 @@ function App() {
           <Route path="/materiais" element={<PrivateRoute allowed={['admin','professor','aluno']}><Materiais /></PrivateRoute>} />
           <Route path="/provas" element={<PrivateRoute allowed={['admin','professor','aluno']}><Provas /></PrivateRoute>} />
           <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador', 'secretaria']}><StaffLayout /></PrivateRoute>}>
-            <Route index element={<StaffHome />} />
-            <Route path="usuarios" element={<UsersManageRoute><Usuarios /></UsersManageRoute>} />
-            <Route path="alunos" element={<Alunos />} />
-            <Route path="importar-alunos" element={<ImportarAlunos />} />
-            <Route path="riscos-cancelamento" element={<RiscosCancelamento />} />
-            <Route path="indicadores" element={<Indicadores />} />
-            <Route path="cursos" element={<Cursos />} />
-            <Route path="disciplinas" element={<Disciplinas />} />
-            <Route path="professores" element={<Professores />} />
-            <Route path="turmas" element={<Turmas />} />
-            <Route path="salas" element={<Salas />} />
-            <Route path="agenda" element={<Agenda />} />
-            <Route path="frequencia" element={<FrequenciaGestao />} />
-            <Route path="planejamento" element={<PlanejamentoPage />} />
-            <Route path="planejamento/:id" element={<LessonDetailsPage />} />
-            <Route path="planejamento-financeiro" element={<PlanejamentoFinanceiroPage />} />
-            <Route path="ferias-feriados" element={<FeriasFeriados />} />
-            <Route path="materiais" element={<MateriaisGestao />} />
-            <Route path="provas" element={<ProvasGestao />} />
-            <Route path="exercicios" element={<ExerciciosGestao />} />
-            <Route path="vitrine-videos" element={<VitrineVideos />} />
-            <Route path="notas-praticas" element={<NotasPraticas />} />
-            <Route path="relatorios" element={<Relatorios />} />
-            <Route path="notificadores" element={<Notificadores />} />
-            <Route path="recados" element={<Recados />} />
-            <Route path="ajuda" element={<Ajuda />} />
-            <Route path="documentos" element={<DocumentosPage />} />
-            <Route path="documentos/contrato-modelos" element={<ContratoModelosPage />} />
-            <Route path="documentos/config-escola" element={<ConfigEscolaRoute><ConfigEscolaPage /></ConfigEscolaRoute>} />
-            <Route path="documentos/dados-alunos" element={<DadosAlunoPage />} />
+            <Route index element={<GestaoPathGuard path="/gestao"><StaffHome /></GestaoPathGuard>} />
+            <Route path="usuarios" element={<GestaoPathGuard path="/gestao/usuarios"><UsersManageRoute><Usuarios /></UsersManageRoute></GestaoPathGuard>} />
+            <Route path="alunos" element={<GestaoPathGuard path="/gestao/alunos"><Alunos /></GestaoPathGuard>} />
+            <Route path="importar-alunos" element={<GestaoPathGuard path="/gestao/importar-alunos"><ImportarAlunos /></GestaoPathGuard>} />
+            <Route path="riscos-cancelamento" element={<GestaoPathGuard path="/gestao/riscos-cancelamento"><RiscosCancelamento /></GestaoPathGuard>} />
+            <Route path="indicadores" element={<GestaoPathGuard path="/gestao/indicadores"><Indicadores /></GestaoPathGuard>} />
+            <Route path="cursos" element={<GestaoPathGuard path="/gestao/cursos"><Cursos /></GestaoPathGuard>} />
+            <Route path="disciplinas" element={<GestaoPathGuard path="/gestao/disciplinas"><Disciplinas /></GestaoPathGuard>} />
+            <Route path="professores" element={<GestaoPathGuard path="/gestao/professores"><Professores /></GestaoPathGuard>} />
+            <Route path="turmas" element={<GestaoPathGuard path="/gestao/turmas"><Turmas /></GestaoPathGuard>} />
+            <Route path="salas" element={<GestaoPathGuard path="/gestao/salas"><Salas /></GestaoPathGuard>} />
+            <Route path="agenda" element={<GestaoPathGuard path="/gestao/agenda"><Agenda /></GestaoPathGuard>} />
+            <Route path="frequencia" element={<GestaoPathGuard path="/gestao/frequencia"><FrequenciaGestao /></GestaoPathGuard>} />
+            <Route path="planejamento" element={<GestaoPathGuard path="/gestao/planejamento"><PlanejamentoPage /></GestaoPathGuard>} />
+            <Route path="planejamento/:id" element={<GestaoPathGuard path="/gestao/planejamento"><LessonDetailsPage /></GestaoPathGuard>} />
+            <Route path="planejamento-financeiro" element={<GestaoPathGuard path="/gestao/planejamento-financeiro"><PlanejamentoFinanceiroPage /></GestaoPathGuard>} />
+            <Route path="ferias-feriados" element={<GestaoPathGuard path="/gestao/ferias-feriados"><FeriasFeriados /></GestaoPathGuard>} />
+            <Route path="materiais" element={<GestaoPathGuard path="/gestao/materiais"><MateriaisGestao /></GestaoPathGuard>} />
+            <Route path="provas" element={<GestaoPathGuard path="/gestao/provas"><ProvasGestao /></GestaoPathGuard>} />
+            <Route path="exercicios" element={<GestaoPathGuard path="/gestao/exercicios"><ExerciciosGestao /></GestaoPathGuard>} />
+            <Route path="vitrine-videos" element={<GestaoPathGuard path="/gestao/vitrine-videos"><VitrineVideos /></GestaoPathGuard>} />
+            <Route path="notas-praticas" element={<GestaoPathGuard path="/gestao/notas-praticas"><NotasPraticas /></GestaoPathGuard>} />
+            <Route path="relatorios" element={<GestaoPathGuard path="/gestao/relatorios"><Relatorios /></GestaoPathGuard>} />
+            <Route path="notificadores" element={<GestaoPathGuard path="/gestao/notificadores"><Notificadores /></GestaoPathGuard>} />
+            <Route path="recados" element={<GestaoPathGuard path="/gestao/recados"><Recados /></GestaoPathGuard>} />
+            <Route path="ajuda" element={<GestaoPathGuard path="/gestao/ajuda"><Ajuda /></GestaoPathGuard>} />
+            <Route path="documentos" element={<GestaoPathGuard path="/gestao/documentos"><DocumentosPage /></GestaoPathGuard>} />
+            <Route path="documentos/contrato-modelos" element={<GestaoPathGuard path="/gestao/documentos/contrato-modelos"><ContratoModelosPage /></GestaoPathGuard>} />
+            <Route path="documentos/config-escola" element={<GestaoPathGuard path="/gestao/documentos/config-escola"><ConfigEscolaRoute><ConfigEscolaPage /></ConfigEscolaRoute></GestaoPathGuard>} />
+            <Route path="documentos/dados-alunos" element={<GestaoPathGuard path="/gestao/documentos/dados-alunos"><DadosAlunoPage /></GestaoPathGuard>} />
           </Route>
           <Route path="/prof" element={<PrivateRoute allowed={['professor']}><TeacherLayout /></PrivateRoute>}>
             <Route index element={<TeacherHome />} />
@@ -277,7 +289,7 @@ function App() {
             <Route path="recados" element={<TeacherRecados />} />
             <Route path="perfil" element={<TeacherPerfil />} />
           </Route>
-          <Route path="/secretaria" element={<PrivateRoute allowed={['admin', 'secretaria']}><ErrorBoundary><SecretariaLayout /></ErrorBoundary></PrivateRoute>}>
+          <Route path="/secretaria" element={<PrivateRoute allowed={['admin', 'secretaria']}><SecretariaManageRoute><ErrorBoundary><SecretariaLayout /></ErrorBoundary></SecretariaManageRoute></PrivateRoute>}>
             <Route index element={<SecretariaDashboard />} />
             <Route path="caixa" element={<CashboxPage />} />
             <Route path="caixa-cofre" element={<CaixaCofrePage />} />

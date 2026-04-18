@@ -23,7 +23,8 @@ import {
   type CourseItem
 } from '../lib/supabaseService';
 import { supabase } from '../lib/supabase';
-import type { StudentItem } from '../lib/storage';
+import { currentUserHasPermission, type StudentItem } from '../lib/storage';
+import { toCanonicalUserRole } from '../lib/roleNormalization';
 import { planningService } from '../features/planejamento/services/planningService';
 import type { PlanningLesson } from '../features/planejamento/types';
 
@@ -641,6 +642,22 @@ export default function Relatorios() {
     return (
       <div className="flex items-center justify-center py-20">
         <div className="animate-spin rounded-full h-12 w-12 border-2 border-orange-500 border-t-transparent" />
+      </div>
+    );
+  }
+
+  const appRole = typeof window !== 'undefined' ? toCanonicalUserRole(localStorage.getItem('role') || '') : '';
+  const canViewReports = appRole === 'admin' || currentUserHasPermission('reports_view');
+  if (!canViewReports) {
+    return (
+      <div className="max-w-lg mx-auto mt-12 p-6 rounded-xl border border-amber-200 bg-amber-50 text-center">
+        <h1 className="text-lg font-semibold text-gray-900">Relatórios</h1>
+        <p className="text-sm text-gray-600 mt-2">
+          Você não tem a permissão <strong>Ver Relatórios</strong>. Peça a um administrador para liberar em Usuários → permissões.
+        </p>
+        <Link to="/gestao" className="mt-4 inline-block text-orange-700 font-medium hover:underline">
+          Voltar à gestão
+        </Link>
       </div>
     );
   }

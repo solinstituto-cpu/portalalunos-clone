@@ -24,6 +24,8 @@ import {
   type ParcelasSummary,
 } from './financeService';
 import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
+import { gerarCobrancaPix } from './pixService';
+import { gerarCobrancaBoleto } from './boletoService';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
@@ -50,6 +52,12 @@ function formatCurrency(value: number): string {
 function formatDate(s: string): string {
   if (!s) return '—';
   return new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
+}
+
+function resolveStudentUserIdForCharges(student: StudentItem): string {
+  const u = student.user_id?.trim();
+  if (u) return u;
+  return student.id;
 }
 
 /** Informações calculadas de financeiro por aluno */
@@ -91,7 +99,27 @@ export default function FinanceiroAlunosPage() {
   const [importResult, setImportResult] = useState<{ ok: number; errors: string[] } | null>(null);
   const [reportAtraso, setReportAtraso] = useState<StudentItem[]>([]);
   const [pixByParcela, setPixByParcela] = useState<Record<number, PixChargeLite | undefined>>({});
-  
+  const [pixReloadKey, setPixReloadKey] = useState(0);
+  const [pixStaffOpen, setPixStaffOpen] = useState(false);
+  const [pixStaffLoading, setPixStaffLoading] = useState(false);
+  const [pixStaffError, setPixStaffError] = useState<string | null>(null);
+  const [pixStaffData, setPixStaffData] = useState<{
+    qrCode: string;
+    qrCodeText: string;
+    expiresAt: string | null;
+    valor: number;
+    parcelaNumero: number;
+  } | null>(null);
+  const [boletoStaffOpen, setBoletoStaffOpen] = useState(false);
+  const [boletoStaffLoading, setBoletoStaffLoading] = useState(false);
+  const [boletoStaffError, setBoletoStaffError] = useState<string | null>(null);
+  const [boletoStaffData, setBoletoStaffData] = useState<{
+    digitableLine: string;
+    pdfUrl: string | null;
+    valor: number;
+    parcelaNumero: number;
+  } | null>(null);
+
   // Filtros
   const [filterName, setFilterName] = useState('');
   const [filterCourse, setFilterCourse] = useState('');
@@ -315,7 +343,7 @@ export default function FinanceiroAlunosPage() {
       }
     }
     void loadPix();
-  }, [selectedEnrollment?.id, selectedStudent?.id, summary?.parcelas.length]);
+  }, [selectedEnrollment?.id, selectedStudent?.id, summary?.parcelas.length, pixReloadKey]);
 
   const handleChangeEnrollment = (enrollmentId: string) => {
     setSelectedEnrollmentId(enrollmentId);
@@ -646,7 +674,7 @@ export default function FinanceiroAlunosPage() {
               <div>
                 <h2 className={`text-xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Parcelas — {selectedStudent.name}</h2>
                 <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                  Clique em <strong>Ajustar valor</strong> para alterar o valor ou data de uma parcela. Use <strong>Editar desconto</strong> para aplicar desconto em todas as parcelas da matrícula.
+                  Clique em <strong>Ajustar valor</strong> para alterar o valor ou data de uma parcela. Use <strong>Editar desconto</strong> para aplicar desconto em todas as parcelas da matrícula. Em parcelas pendentes ou em atraso, use <strong>Gerar PIX</strong> ou <strong>Gerar boleto</strong> para enviar a cobrança ao aluno (conforme o contrato).
                 </p>
                 {enrollmentsWithFinance.length > 1 && (
                   <div className="mt-2 flex items-center gap-2">
@@ -818,6 +846,21 @@ export default function FinanceiroAlunosPage() {
                     )}
                     {(p.status === 'pendente' || p.status === 'em_atraso') && (
                       <>
+                        <button
+                          type="button"
+                          onClick={() => void handleStaffGerarPix(p)}
+                          className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700 text-sm"
+                        >
+                          Gerar PIX
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleStaffGerarBoleto(p)}
+                          className="px-4 py-2 rounded-lg bg-amber-600 text-white font-medium hover:bg-amber-700 text-sm"
+                          title={p.status === 'em_atraso' ? 'Nova cobrança se o boleto anterior expirou (2ª via)' : undefined}
+                        >
+                          {p.status === 'em_atraso' ? 'Gerar boleto / 2ª via' : 'Gerar boleto'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => setBaixaModal({ parcela: p })}
@@ -1093,6 +1136,128 @@ export default function FinanceiroAlunosPage() {
                   className="py-2 px-4 rounded-lg border border-gray-300 text-gray-600 font-medium hover:bg-gray-50"
                 >
                   Remover ajuste
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Modal PIX (secretaria / financeiro) */}
+        {pixStaffOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+            onClick={() => !pixStaffLoading && setPixStaffOpen(false)}
+          >
+            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6" onClick={(e) => e.stopPropagation()}>
+              <h3 className="text-xl font-bold text-gray-800 mb-4">PIX — enviar ao aluno</h3>
+              {pixStaffLoading && <p className="text-gray-600">Gerando cobrança PIX…</p>}
+              {pixStaffError && <p className="text-red-600 mb-4">{pixStaffError}</p>}
+              {pixStaffData && !pixStaffLoading && (
+                <>
+                  <p className="text-gray-700 mb-2">
+                    <strong>Parcela {pixStaffData.parcelaNumero}</strong> — {formatCurrency(pixStaffData.valor)}
+                  </p>
+                  {pixStaffData.qrCode && (
+                    <div className="flex justify-center mb-4">
+                      <img
+                        src={`data:image/png;base64,${pixStaffData.qrCode}`}
+                        alt="QR Code PIX"
+                        className="w-48 h-48 rounded-lg border border-gray-200"
+                      />
+                    </div>
+                  )}
+                  {pixStaffData.qrCodeText && (
+                    <div className="mb-4">
+                      <label className="block text-sm font-medium text-gray-600 mb-1">Código PIX (copia e cola)</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={pixStaffData.qrCodeText}
+                          className="flex-1 rounded border border-gray-300 px-3 py-2 text-sm text-gray-700 bg-gray-50"
+                        />
+                        <button
+                          type="button"
+                          onClick={copyPixStaffCode}
+                          className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium"
+                        >
+                          Copiar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {pixStaffData.expiresAt && (
+                    <p className="text-sm text-gray-500">
+                      Válido até: {new Date(pixStaffData.expiresAt).toLocaleString('pt-BR')}
+                    </p>
+                  )}
+                </>
+              )}
+              <div className="mt-6 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPixStaffOpen(false)}
+                  className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg font-medium"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Modal boleto (secretaria / financeiro) */}
+        {boletoStaffOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+            onClick={() => !boletoStaffLoading && setBoletoStaffOpen(false)}
+          >
+            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6" onClick={(e) => e.stopPropagation()}>
+              <h3 className="text-xl font-bold text-gray-800 mb-4">Boleto — enviar ao aluno</h3>
+              {boletoStaffLoading && <p className="text-gray-600">Gerando boleto…</p>}
+              {boletoStaffError && <p className="text-red-600 mb-4">{boletoStaffError}</p>}
+              {boletoStaffData && !boletoStaffLoading && (
+                <>
+                  <p className="text-gray-700 mb-2">
+                    <strong>Parcela {boletoStaffData.parcelaNumero}</strong> — {formatCurrency(boletoStaffData.valor)}
+                  </p>
+                  {boletoStaffData.digitableLine && (
+                    <div className="mb-4">
+                      <label className="block text-sm font-medium text-gray-600 mb-1">Linha digitável</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={boletoStaffData.digitableLine}
+                          className="flex-1 rounded border border-gray-300 px-3 py-2 text-sm text-gray-700 bg-gray-50 font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={copyBoletoStaffLine}
+                          className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-medium"
+                        >
+                          Copiar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {boletoStaffData.pdfUrl && (
+                    <a
+                      href={boletoStaffData.pdfUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+                    >
+                      Abrir PDF do boleto
+                    </a>
+                  )}
+                </>
+              )}
+              <div className="mt-6 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setBoletoStaffOpen(false)}
+                  className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg font-medium"
+                >
+                  Fechar
                 </button>
               </div>
             </div>
