@@ -183,11 +183,12 @@ export default function UltimosAcessosPage() {
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div>
             <h2 className="text-lg font-bold text-teal-900">Alunos online no portal</h2>
-            <p className="text-xs text-teal-800/90 mt-1 max-w-xl">
-              Lista atualizada automaticamente. Quem aparece aqui enviou sinal do portal nos últimos{' '}
-              <strong>{STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN} minutos</strong> (cobre o intervalo de heartbeat e
-              pequenas falhas de rede). O horário ao lado é o <strong>último sinal</strong> recebido — não some da lista
-              enquanto o aluno mantiver o portal aberto dentro dessa janela.
+            <p className="text-xs text-teal-800/90 mt-1 max-w-2xl">
+              Lista atualizada automaticamente. Usamos <strong>heartbeat</strong> no Supabase quando disponível e, em
+              paralelo, <strong>visualizações do portal</strong> gravadas em <code className="text-[11px]">access_logs</code>{' '}
+              (mesma janela de <strong>{STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN} min</strong>), para não ficar em zero
+              quando a tabela de presença ainda não foi criada ou o SELECT dela falha por RLS. O horário é o último
+              sinal ou último acesso registrado nessa janela.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -198,9 +199,10 @@ export default function UltimosAcessosPage() {
         </div>
         {onlineList.length === 0 ? (
           <div className="rounded-lg border border-dashed border-teal-300 bg-white/60 px-4 py-6 text-center text-sm text-teal-900">
-            Nenhum aluno com sinal recente. Se o portal estiver aberto e ainda assim não aparecer, rode no Supabase o SQL{' '}
-            <code className="bg-teal-100/80 px-1 rounded text-xs">supabase-student-portal-presence.sql</code> e confira
-            RLS (INSERT/UPDATE pelo app, SELECT para a gestão).
+            Nenhum aluno com atividade recente nos últimos {STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN} min (presença +
+            logs). Se alunos usam o portal e nada aparece, confira no Supabase a tabela{' '}
+            <code className="bg-teal-100/80 px-1 rounded text-xs">access_logs</code> (INSERT/SELECT) e, se quiser
+            heartbeat dedicado, <code className="bg-teal-100/80 px-1 rounded text-xs">supabase-student-portal-presence.sql</code>.
           </div>
         ) : (
           <ul className="space-y-2 max-h-[min(40vh,320px)] overflow-y-auto pr-1">

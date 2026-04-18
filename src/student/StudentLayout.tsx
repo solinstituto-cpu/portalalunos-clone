@@ -140,6 +140,7 @@ export default function StudentLayout() {
   }, [isPreviewActive, currentStudent?.id]);
 
   const lastAccessLogAtRef = useRef(0);
+  const lastLoggedPortalPathRef = useRef<string | null>(null);
 
   /** Presença no portal + log esporádico para a gestão (não roda em “visualizar como aluno”). */
   const presenceTick = useCallback(() => {
@@ -154,6 +155,17 @@ export default function StudentLayout() {
       logAccess(user.id, user.name, user.role, 'Visualização', studentPortalResourceLabel(location.pathname));
     }
   }, [student?.id, location.pathname, isPreviewActive]);
+
+  /** access_logs ao mudar de rota — “Tela:” em Últimos acessos / online reflete o menu atual. */
+  useEffect(() => {
+    if (!student?.id || isPreviewActive) return;
+    const user = getCurrentUser();
+    if (!user || !isStudentRole(user.role)) return;
+    const p = location.pathname;
+    if (lastLoggedPortalPathRef.current === p) return;
+    lastLoggedPortalPathRef.current = p;
+    logAccess(user.id, user.name, user.role, 'Visualização', studentPortalResourceLabel(p));
+  }, [location.pathname, student?.id, isPreviewActive]);
 
   useEffect(() => {
     if (!student?.id || isPreviewActive) return;

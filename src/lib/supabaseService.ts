@@ -3129,9 +3129,49 @@ export type StudentPortalOnlineRow = {
   student_name: string;
 };
 
-/** Lista quem está com heartbeat recente + nome (para painel “alunos online”). */
-export async function getStudentPortalOnlineWithNames(
-  windowMinutes: number = STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN
+/** Mesmo texto que o portal grava em `access_logs.resource` (rotas /aluno/*). */
+const PORTAL_ACCESS_RESOURCE_TO_PATH: Record<string, string> = {
+  'Portal aluno — Início': '/aluno',
+  'Portal aluno — Manual': '/aluno/manual',
+  'Portal aluno — Materiais': '/aluno/materiais',
+  'Portal aluno — Explorar cursos': '/aluno/explorar-cursos',
+  'Portal aluno — Agenda': '/aluno/agenda',
+  'Portal aluno — Frequência': '/aluno/frequencia',
+  'Portal aluno — Parcelas': '/aluno/parcelas',
+  'Portal aluno — Provas': '/aluno/provas',
+  'Portal aluno — Exercícios': '/aluno/exercicios',
+  'Portal aluno — Notas': '/aluno/notas',
+  'Portal aluno — Recados': '/aluno/recados',
+  'Portal aluno — Documentos': '/aluno/documentos',
+  'Portal aluno — Contato': '/aluno/contato',
+  'Portal aluno — Perfil': '/aluno/perfil',
+};
+
+function accessLogResourceToPortalPath(resource: string): string {
+  const r = (resource || '').trim();
+  if (PORTAL_ACCESS_RESOURCE_TO_PATH[r]) return PORTAL_ACCESS_RESOURCE_TO_PATH[r];
+  const prefix = 'Portal aluno — ';
+  if (r.startsWith(prefix)) {
+    const rest = r.slice(prefix.length).trim();
+    if (!rest) return '/aluno';
+    const slug = rest
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return slug ? `/aluno/${slug}` : '/aluno';
+  }
+  return '/aluno';
+}
+
+function isStudentPortalAccessLogRole(role: string | null | undefined): boolean {
+  const x = (role || '').toLowerCase();
+  return x === 'aluno' || x === 'student';
+}
+
+async function getStudentPortalOnlineFromPresenceTable(
+  windowMinutes: number
 ): Promise<StudentPortalOnlineRow[]> {
   try {
     const since = new Date(Date.now() - windowMinutes * 60 * 1000).toISOString();
@@ -3168,34 +3208,169 @@ export async function getStudentPortalOnlineWithNames(
   }
 }
 
-/** Quantidade de alunos com heartbeat recente (últimos `windowMinutes` minutos). */
-export async function getStudentPortalOnlineCount(windowMinutes: number): Promise<number> {
+/**
+ * Atividade recente no portal a partir de `access_logs` (fallback quando a tabela de presença
+ * está vazia ou bloqueada por RLS). Usa o mesmo intervalo de “online” que o painel.
+ */
+async function getStudentPortalOnlineFromAccessLogs(
+  windowMinutes: number
+): Promise<StudentPortalOnlineRow[]> {
   try {
     const since = new Date(Date.now() - windowMinutes * 60 * 1000).toISOString();
-    const { count, error } = await supabase
-      .from('student_portal_presence')
-      .select('student_id', { count: 'exact', head: true })
-      .gte('last_seen_at', since);
+    const { data, error } = await supabase
+      .from('access_logs')
+      .select('user_id, user_name, user_role, resource, created_at')
+      .gte('created_at', since)
+      .ilike('resource', '%Portal aluno%')
+      .order('created_at', { ascending: false })
+      .limit(600);
     if (error) {
-      console.warn('[student_portal_presence] count online:', error.message);
-      return 0;
+      console.warn('[access_logs] online from logs:', error.message);
+      return [];
     }
-    return count ?? 0;
-  } catch {
-    return 0;
+    const seen = new Set<string>();
+    const out: StudentPortalOnlineRow[] = [];
+    for (const row of data || []) {
+      if (!isStudentPortalAccessLogRole(row.user_role as string)) continue;
+      const uid = (row.user_id as string) || '';
+      if (!uid || seen.has(uid)) continue;
+      seen.add(uid);
+      out.push({
+        student_id: uid,
+        user_id: uid,
+        last_path: accessLogResourceToPortalPath(String(row.resource)),
+        last_seen_at: row.created_at as string,
+        student_name: ((row.user_name as string) || '').trim() || 'Aluno',
+      });
+    }
+    return out;
+  } catch (e) {
+    console.warn('[access_logs] online from logs', e);
+    return [];
   }
 }
 
-/** Alunos distintos que tocaram o portal nas últimas 24h (uma linha por aluno na tabela). */
+function normalizePortalPathLast(lastPath: string | null | undefined): string {
+  const x = ((lastPath || '') as string).trim() || '/aluno';
+  if (x.length > 1 && x.endsWith('/')) return x.replace(/\/+$/, '');
+  return x;
+}
+
+/** 0 = só início (/aluno); maior = rota mais específica (ex.: /aluno/materiais). */
+function portalPathSpecificityScore(lastPath: string | null | undefined): number {
+  const p = normalizePortalPathLast(lastPath);
+  if (p === '/aluno') return 0;
+  return p.split('/').filter(Boolean).length;
+}
+
+/**
+ * Une presença + access_log do mesmo aluno: o heartbeat atualiza `last_seen_at` com frequência,
+ * mas `last_path` na tabela de presença pode ficar desatualizado; o log costuma trazer a tela certa.
+ * Preferimos a rota mais específica quando os horários estão próximos.
+ */
+function mergeTwoOnlineRows(a: StudentPortalOnlineRow, b: StudentPortalOnlineRow): StudentPortalOnlineRow {
+  const ta = new Date(a.last_seen_at).getTime();
+  const tb = new Date(b.last_seen_at).getTime();
+  const maxSeenIso = new Date(Math.max(ta, tb)).toISOString();
+  const name = (a.student_name || '').trim() || (b.student_name || '').trim();
+  const studentId = (a.student_id || b.student_id) as string;
+  const userId = (a.user_id ?? b.user_id ?? null) as string | null;
+
+  const syncMs = 8 * 60 * 1000;
+  const withinSync = Math.abs(ta - tb) <= syncMs;
+  const sa = portalPathSpecificityScore(a.last_path);
+  const sb = portalPathSpecificityScore(b.last_path);
+
+  let pathFrom: StudentPortalOnlineRow;
+  if (withinSync && sa !== sb) {
+    pathFrom = sa > sb ? a : b;
+  } else {
+    pathFrom = ta >= tb ? a : b;
+  }
+
+  return {
+    student_id: studentId,
+    user_id: userId,
+    last_seen_at: maxSeenIso,
+    last_path: pathFrom.last_path,
+    student_name: name || pathFrom.student_name,
+  };
+}
+
+function mergeOnlineRowsByUser(rows: StudentPortalOnlineRow[]): StudentPortalOnlineRow[] {
+  const buckets = new Map<string, StudentPortalOnlineRow[]>();
+  for (const row of rows) {
+    const key = (row.user_id || row.student_id || '').trim();
+    if (!key) continue;
+    const arr = buckets.get(key);
+    if (arr) arr.push(row);
+    else buckets.set(key, [row]);
+  }
+  const merged: StudentPortalOnlineRow[] = [];
+  for (const [, arr] of buckets) {
+    let acc = arr[0];
+    for (let i = 1; i < arr.length; i++) {
+      acc = mergeTwoOnlineRows(acc, arr[i]!);
+    }
+    merged.push(acc);
+  }
+  return merged.sort(
+    (a, b) => new Date(b.last_seen_at).getTime() - new Date(a.last_seen_at).getTime()
+  );
+}
+
+/**
+ * Heartbeat (`student_portal_presence`) + fallback por `access_logs` (visualização no portal),
+ * para o painel não ficar em 0 quando só os logs estão populando.
+ */
+export async function getStudentPortalOnlineWithNames(
+  windowMinutes: number = STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN
+): Promise<StudentPortalOnlineRow[]> {
+  const [fromPresence, fromLogs] = await Promise.all([
+    getStudentPortalOnlineFromPresenceTable(windowMinutes),
+    getStudentPortalOnlineFromAccessLogs(windowMinutes),
+  ]);
+  return mergeOnlineRowsByUser([...fromPresence, ...fromLogs]);
+}
+
+/** Quantidade de alunos “online” (presença + logs, mesma janela). */
+export async function getStudentPortalOnlineCount(windowMinutes: number): Promise<number> {
+  const rows = await getStudentPortalOnlineWithNames(windowMinutes);
+  return rows.length;
+}
+
+/** Visitantes distintos em 24h: união de presença e access_logs do portal do aluno. */
 export async function getStudentPortalUniqueVisitors24h(): Promise<number> {
   try {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const { data, error } = await supabase
+    const ids = new Set<string>();
+
+    const { data: pres, error: e1 } = await supabase
       .from('student_portal_presence')
-      .select('student_id')
+      .select('student_id, user_id')
       .gte('last_seen_at', since);
-    if (error) return 0;
-    return (data || []).length;
+    if (!e1) {
+      for (const r of pres || []) {
+        if (r.student_id) ids.add(String(r.student_id));
+        if (r.user_id) ids.add(String(r.user_id));
+      }
+    }
+
+    const { data: logs, error: e2 } = await supabase
+      .from('access_logs')
+      .select('user_id, user_role, resource, created_at')
+      .gte('created_at', since)
+      .ilike('resource', '%Portal aluno%')
+      .limit(4000);
+    if (!e2) {
+      for (const row of logs || []) {
+        if (!isStudentPortalAccessLogRole(row.user_role as string)) continue;
+        const uid = row.user_id as string;
+        if (uid) ids.add(uid);
+      }
+    }
+
+    return ids.size;
   } catch {
     return 0;
   }

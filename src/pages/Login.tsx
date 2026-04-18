@@ -353,6 +353,10 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
                     required
                   />
                 </div>
+                <p className="mt-2 text-xs text-stone-500 leading-relaxed">
+                  <span className="font-medium text-stone-600">Alunos:</span> na primeira vez, a senha costuma ser o{' '}
+                  <span className="font-medium text-stone-700">CPF só com números</span>, sem pontos nem traços.
+                </p>
               </div>
 
               {error && (
