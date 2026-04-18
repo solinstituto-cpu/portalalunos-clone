@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { getStudents, getEvents, getPublishedMaterialsCount, getRecentAccessLogsFromSupabase, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, type StudentItem, type EventItem } from '../lib/supabaseService';
-import { getRecentAccessLogs, type AccessLogItem } from '../lib/storage';
+import { getStudents, getEvents, getPublishedMaterialsCount, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, getStudentPortalOnlineCount, getStudentPortalUniqueVisitors24h, type StudentItem, type EventItem } from '../lib/supabaseService';
+import type { AccessLogItem } from '../lib/storage';
+import { fetchMergedRecentAccessLogs } from '../lib/accessLogsMerge';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -78,10 +79,20 @@ export default function StaffHome() {
 
   const [recentAccess, setRecentAccess] = useState<AccessLogItem[]>([]);
   const [financeLoaded, setFinanceLoaded] = useState(false);
+  const [portalOnline5m, setPortalOnline5m] = useState<number | null>(null);
+  const [portalUnique24h, setPortalUnique24h] = useState<number | null>(null);
 
   useEffect(() => {
     loadStats();
-    loadRecentAccess();
+    void loadRecentAccess();
+    void (async () => {
+      const [on, u24] = await Promise.all([
+        getStudentPortalOnlineCount(5),
+        getStudentPortalUniqueVisitors24h(),
+      ]);
+      setPortalOnline5m(on);
+      setPortalUnique24h(u24);
+    })();
   }, []);
 
   // Indicadores financeiros (carregamento em background, não bloqueia a tela)
@@ -170,7 +181,7 @@ export default function StaffHome() {
       const turmasComAulaVigente = collectTurmaIdsWithActiveOrFutureAgenda(events as EventItem[], nowMs);
       const studentsWithAgendaClasses = countActiveStudentsInTurmas(students as StudentItem[], turmasComAulaVigente);
 
-      // Acessos hoje: preferir Supabase (persistente), senão localStorage
+      // Acessos hoje: preferir Supabase (persistente), senão localStorage (via lista mesclada)
       let todayAccess = 0;
       try {
         todayAccess = await getTodayAccessCountFromSupabase();
@@ -180,7 +191,8 @@ export default function StaffHome() {
       if (todayAccess === 0) {
         const todayStart = new Date();
         todayStart.setHours(0, 0, 0, 0);
-        todayAccess = getRecentAccessLogs(50).filter((log) => new Date(log.timestamp) >= todayStart).length;
+        const merged = await fetchMergedRecentAccessLogs(80);
+        todayAccess = merged.filter((log) => log.timestamp >= todayStart.getTime()).length;
       }
 
       setStats((prev) => ({
@@ -199,26 +211,8 @@ export default function StaffHome() {
   };
 
   const loadRecentAccess = async () => {
-    try {
-      const rows = await getRecentAccessLogsFromSupabase(20);
-      if (rows.length > 0) {
-        const logs: AccessLogItem[] = rows.map((r) => ({
-          id: r.id,
-          userId: r.user_id,
-          userName: r.user_name,
-          userRole: r.user_role,
-          action: r.action,
-          resource: r.resource,
-          timestamp: new Date(r.created_at).getTime(),
-        }));
-        setRecentAccess(logs);
-        return;
-      }
-    } catch {
-      // fallback para localStorage
-    }
-    const logs = getRecentAccessLogs(20);
-    setRecentAccess(logs);
+    const merged = await fetchMergedRecentAccessLogs(12);
+    setRecentAccess(merged);
   };
 
   const formatTimeAgo = (timestamp: number) => {
@@ -246,15 +240,28 @@ export default function StaffHome() {
     }
   };
 
+  const refreshPortalPresence = async () => {
+    const [on, u24] = await Promise.all([
+      getStudentPortalOnlineCount(5),
+      getStudentPortalUniqueVisitors24h(),
+    ]);
+    setPortalOnline5m(on);
+    setPortalUnique24h(u24);
+  };
+
   return (
-    <div className="h-full max-h-[calc(100vh-120px)] flex flex-col">
+    <div className="min-h-full flex flex-col pb-8">
       <div className="flex-shrink-0">
         <div className="text-center mb-8 flex flex-col items-center gap-2">
           <h1 className="text-4xl font-bold bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent mb-2">Bem-vindo(a)!</h1>
           <p className="text-orange-700">Painel de controle do sistema escolar</p>
           <button
             type="button"
-            onClick={() => loadStats()}
+            onClick={() => {
+              void loadStats();
+              void loadRecentAccess();
+              void refreshPortalPresence();
+            }}
             disabled={loading}
             className="text-sm text-orange-600 hover:text-orange-700 font-medium disabled:opacity-50"
           >
@@ -307,6 +314,20 @@ export default function StaffHome() {
             <div className="text-sm font-medium text-orange-700">Acessos Hoje</div>
           </div>
 
+          <Link
+            to="/gestao/ultimos-acessos"
+            className="bg-white rounded-xl border border-teal-100 shadow-lg p-6 hover:shadow-xl transition-all duration-200 hover:scale-105 hover:border-teal-200 block"
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-2xl">🟢</div>
+              <div className="text-3xl font-extrabold text-teal-600">{portalOnline5m === null ? '—' : portalOnline5m}</div>
+            </div>
+            <div className="text-sm font-medium text-teal-800">Alunos no portal (~5 min)</div>
+            <div className="text-xs text-teal-700 mt-1">
+              Únicos em 24h: {portalUnique24h === null ? '—' : portalUnique24h} · Ver log completo →
+            </div>
+          </Link>
+
           <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6 hover:shadow-xl transition-all duration-200 hover:scale-105">
             <div className="flex items-center justify-between mb-3">
               <div className="text-2xl">📚</div>
@@ -339,60 +360,82 @@ export default function StaffHome() {
           </Link>
         </div>
 
-        <div className="flex justify-end mb-4">
+        <div className="flex flex-wrap justify-end gap-4 mb-4">
+          <Link to="/gestao/ultimos-acessos" className="text-sm text-teal-700 hover:text-teal-800 font-medium">
+            📋 Últimos acessos e presença no portal →
+          </Link>
           <Link to="/gestao/indicadores" className="text-sm text-orange-600 hover:text-orange-700 font-medium">
             📊 Ver indicadores completos →
           </Link>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto pr-2">
-        <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-6">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="text-xl">📈</span>
-            <div className="font-bold text-xl bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent">Últimos Acessos</div>
+      <div className="mt-2">
+        <div className="bg-white rounded-xl border border-orange-100 shadow-lg p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xl">📈</span>
+              <div className="font-bold text-lg bg-gradient-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent">
+                Últimos acessos (prévia)
+              </div>
+            </div>
+            <Link
+              to="/gestao/ultimos-acessos"
+              className="text-sm font-medium text-orange-600 hover:text-orange-700"
+            >
+              Abrir página completa →
+            </Link>
           </div>
-          <p className="text-sm text-gray-500 mb-4">Quem acessou o sistema, o que foi acessado e quando</p>
-          
+          <p className="text-sm text-gray-500 mb-3">
+            Lista mesclada (Supabase + este navegador). Alunos aparecem ao usar o portal do aluno; a gestão ao navegar nos menus.
+          </p>
+
           {recentAccess.length > 0 ? (
             <div className="space-y-2">
-              {recentAccess.map((log) => (
-                <div key={log.id} className="flex items-center justify-between p-3 bg-orange-50 rounded-lg hover:bg-orange-100 transition-colors">
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 bg-gradient-to-r from-orange-500 to-amber-500 rounded-full flex items-center justify-center text-white text-sm font-bold">
-                      {log.userName.charAt(0).toUpperCase()}
+              {recentAccess.slice(0, 6).map((log) => (
+                <div
+                  key={`${log.id}-${log.timestamp}`}
+                  className="flex items-center justify-between p-3 bg-orange-50 rounded-lg hover:bg-orange-100 transition-colors gap-2"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 shrink-0 bg-gradient-to-r from-orange-500 to-amber-500 rounded-full flex items-center justify-center text-white text-sm font-bold">
+                      {(log.userName || '?').charAt(0).toUpperCase()}
                     </div>
-                    <div>
-                      <div className="font-medium text-gray-900">{log.userName}</div>
-                      <div className="text-sm text-gray-600">Perfil: {getRoleLabel(log.userRole)} — {log.action} • {log.resource}</div>
+                    <div className="min-w-0">
+                      <div className="font-medium text-gray-900 truncate">{log.userName}</div>
+                      <div className="text-sm text-gray-600 truncate">
+                        {getRoleLabel(log.userRole)} — {log.action} • {log.resource}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className={`px-2 py-1 rounded-full text-xs font-medium ${getActionColor(log.action)}`}>
                       {log.action}
                     </span>
-                    <span className="text-xs text-gray-500">{formatTimeAgo(log.timestamp)}</span>
+                    <span className="text-xs text-gray-500 whitespace-nowrap">{formatTimeAgo(log.timestamp)}</span>
                   </div>
                 </div>
               ))}
             </div>
           ) : (
             <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
-              <div className="text-orange-700 font-medium">Nenhum acesso registrado ainda</div>
-              <div className="text-sm text-orange-600 mt-1">Os acessos ao sistema aparecerão aqui conforme os usuários navegarem.</div>
+              <div className="text-orange-700 font-medium">Nenhum acesso na prévia</div>
+              <div className="text-sm text-orange-600 mt-1">
+                Abra a página de últimos acessos ou navegue pela gestão. Se o Supabase bloquear <code>access_logs</code>, os
+                registros locais do seu navegador ainda aparecem na página completa.
+              </div>
             </div>
           )}
-          
-          {recentAccess.length > 0 && (
-            <div className="mt-4 text-center">
-              <button 
-                onClick={loadRecentAccess}
-                className="text-sm text-orange-600 hover:text-orange-700 font-medium"
-              >
-                🔄 Atualizar lista
-              </button>
-            </div>
-          )}
+
+          <div className="mt-3 flex flex-wrap gap-3 justify-end">
+            <button
+              type="button"
+              onClick={() => void loadRecentAccess()}
+              className="text-sm text-orange-600 hover:text-orange-700 font-medium"
+            >
+              🔄 Atualizar prévia
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -15,6 +15,7 @@ import { getCachedMenuPrimary, hexToRgba, darkenHex } from '../lib/menuColor';
 
 const menu = [
   { label: 'INÍCIO', path: '/gestao', roles: ['admin', 'funcionario', 'coordenador', 'secretaria'] },
+  { label: 'ÚLTIMOS ACESSOS', path: '/gestao/ultimos-acessos', roles: ['admin', 'funcionario', 'coordenador', 'secretaria'] },
   { label: 'USUÁRIOS', path: '/gestao/usuarios', roles: ['admin', 'funcionario', 'coordenador', 'secretaria'] },
   { label: 'ALUNOS', path: '/gestao/alunos', roles: ['admin', 'funcionario', 'coordenador'] },
   { label: 'IMPORTAR ALUNOS', path: '/gestao/importar-alunos', roles: ['admin', 'funcionario', 'coordenador'] },
@@ -47,6 +48,7 @@ const menu = [
 // Nome do recurso para log de acesso (subrotas usam o segmento principal)
 const PATH_TO_RESOURCE: Record<string, string> = {
   '/gestao': 'Dashboard Principal',
+  '/gestao/ultimos-acessos': 'Últimos Acessos',
   '/gestao/usuarios': 'Usuários',
   '/gestao/alunos': 'Alunos',
   '/gestao/importar-alunos': 'Importar Alunos',
@@ -75,12 +77,18 @@ const PATH_TO_RESOURCE: Record<string, string> = {
   '/gestao/ajuda': 'Ajuda',
 };
 
+function normalizeGestaoPathname(pathname: string): string {
+  if (pathname.length > 1 && pathname.endsWith('/')) return pathname.replace(/\/+$/, '');
+  return pathname;
+}
+
 function getResourceNameForPath(pathname: string): string | null {
   if (!pathname.startsWith('/gestao')) return null;
+  const p = normalizeGestaoPathname(pathname);
   // Match exato
-  if (PATH_TO_RESOURCE[pathname]) return PATH_TO_RESOURCE[pathname];
+  if (PATH_TO_RESOURCE[p]) return PATH_TO_RESOURCE[p];
   // Subrotas: ex. /gestao/planejamento/abc -> Planejamento
-  const base = pathname.split('/').slice(0, 3).join('/');
+  const base = p.split('/').slice(0, 3).join('/');
   return PATH_TO_RESOURCE[base] ?? null;
 }
 

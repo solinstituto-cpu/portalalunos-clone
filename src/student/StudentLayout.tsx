@@ -1,9 +1,9 @@
 import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { getLoginPath } from '../lib/basePath';
 import { getCourses, getTurmas, getDisciplinas, getPortalStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem, type StudentEnrollment } from '../lib/supabaseService';
 import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
-import { getCurrentUser } from '../lib/storage';
+import { getCurrentUser, logAccess } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
 import { useStudentPreviewStore } from '../stores/studentPreviewStore';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
@@ -13,6 +13,7 @@ import GlobalSearch from '../components/GlobalSearch';
 import { searchGlobalStudent } from '../features/globalSearch/globalSearchService';
 import { isVercelPortal } from '../lib/vercelFinance';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
+import { touchStudentPortalPresence } from '../lib/supabaseService';
 
 /** Menu base do portal do aluno - ordem e itens. A visibilidade é controlada em Configurações da Escola. */
 export const STUDENT_MENU_ITEMS = [
@@ -35,6 +36,33 @@ export const STUDENT_MENU_ITEMS = [
 // Verifica se é role de aluno (aceita variações)
 function isStudentRole(role: string): boolean {
   return ['aluno', 'student', 'Student'].includes(role);
+}
+
+function normalizeStudentPath(pathname: string): string {
+  if (pathname.length > 1 && pathname.endsWith('/')) return pathname.replace(/\/+$/, '');
+  return pathname;
+}
+
+/** Rótulo para access_logs (últimos acessos na gestão). */
+function studentPortalResourceLabel(pathname: string): string {
+  const p = normalizeStudentPath(pathname);
+  const map: Record<string, string> = {
+    '/aluno': 'Portal aluno — Início',
+    '/aluno/manual': 'Portal aluno — Manual',
+    '/aluno/materiais': 'Portal aluno — Materiais',
+    '/aluno/explorar-cursos': 'Portal aluno — Explorar cursos',
+    '/aluno/agenda': 'Portal aluno — Agenda',
+    '/aluno/frequencia': 'Portal aluno — Frequência',
+    '/aluno/parcelas': 'Portal aluno — Parcelas',
+    '/aluno/provas': 'Portal aluno — Provas',
+    '/aluno/exercicios': 'Portal aluno — Exercícios',
+    '/aluno/notas': 'Portal aluno — Notas',
+    '/aluno/recados': 'Portal aluno — Recados',
+    '/aluno/documentos': 'Portal aluno — Documentos',
+    '/aluno/contato': 'Portal aluno — Contato',
+    '/aluno/perfil': 'Portal aluno — Perfil',
+  };
+  return map[p] || `Portal aluno — ${p}`;
 }
 
 export default function StudentLayout() {
@@ -110,6 +138,29 @@ export default function StudentLayout() {
   useEffect(() => {
     loadData();
   }, [isPreviewActive, currentStudent?.id]);
+
+  const lastAccessLogAtRef = useRef(0);
+
+  /** Presença no portal + log esporádico para a gestão (não roda em “visualizar como aluno”). */
+  useEffect(() => {
+    if (!student?.id || isPreviewActive) return;
+    const user = getCurrentUser();
+    if (!user || !isStudentRole(user.role)) return;
+    const uid = (student as { user_id?: string }).user_id ?? user.id;
+
+    const tick = () => {
+      void touchStudentPortalPresence(student.id, uid, location.pathname);
+      const now = Date.now();
+      if (now - lastAccessLogAtRef.current >= 90000) {
+        lastAccessLogAtRef.current = now;
+        logAccess(user.id, user.name, user.role, 'Visualização', studentPortalResourceLabel(location.pathname));
+      }
+    };
+
+    tick();
+    const id = setInterval(tick, 120000);
+    return () => clearInterval(id);
+  }, [student?.id, location.pathname, isPreviewActive]);
 
   const loadMenuSettings = () => {
     getSchoolSettings()

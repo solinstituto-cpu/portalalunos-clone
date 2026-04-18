@@ -22,6 +22,7 @@ import Alunos from './staff/Alunos';
 import ImportarAlunos from './staff/ImportarAlunos';
 import RiscosCancelamento from './staff/RiscosCancelamento';
 import StaffHome from './staff/StaffHome';
+import UltimosAcessosPage from './staff/UltimosAcessosPage';
 import Indicadores from './staff/Indicadores';
 import Cursos from './staff/Cursos';
 import Disciplinas from './staff/Disciplinas';
@@ -249,6 +250,7 @@ function App() {
           <Route path="/provas" element={<PrivateRoute allowed={['admin','professor','aluno']}><Provas /></PrivateRoute>} />
           <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador', 'secretaria']}><StaffLayout /></PrivateRoute>}>
             <Route index element={<GestaoPathGuard path="/gestao"><StaffHome /></GestaoPathGuard>} />
+            <Route path="ultimos-acessos" element={<GestaoPathGuard path="/gestao/ultimos-acessos"><UltimosAcessosPage /></GestaoPathGuard>} />
             <Route path="usuarios" element={<GestaoPathGuard path="/gestao/usuarios"><UsersManageRoute><Usuarios /></UsersManageRoute></GestaoPathGuard>} />
             <Route path="alunos" element={<GestaoPathGuard path="/gestao/alunos"><Alunos /></GestaoPathGuard>} />
             <Route path="importar-alunos" element={<GestaoPathGuard path="/gestao/importar-alunos"><ImportarAlunos /></GestaoPathGuard>} />

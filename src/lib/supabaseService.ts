@@ -3091,6 +3091,62 @@ export async function getTodayAccessCountFromSupabase(): Promise<number> {
   return count ?? 0;
 }
 
+/** Heartbeat do aluno no portal (/aluno). Tabela: student_portal_presence (ver supabase-student-portal-presence.sql). */
+export async function touchStudentPortalPresence(
+  studentId: string,
+  userId: string,
+  lastPath: string
+): Promise<void> {
+  try {
+    const path = lastPath.slice(0, 500);
+    const { error } = await supabase.from('student_portal_presence').upsert(
+      {
+        student_id: studentId,
+        user_id: userId,
+        last_path: path,
+        last_seen_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id' }
+    );
+    if (error) console.warn('[student_portal_presence]', error.message);
+  } catch (e) {
+    console.warn('[student_portal_presence]', e);
+  }
+}
+
+/** Quantidade de alunos com heartbeat recente (últimos `windowMinutes` minutos). */
+export async function getStudentPortalOnlineCount(windowMinutes: number): Promise<number> {
+  try {
+    const since = new Date(Date.now() - windowMinutes * 60 * 1000).toISOString();
+    const { count, error } = await supabase
+      .from('student_portal_presence')
+      .select('student_id', { count: 'exact', head: true })
+      .gte('last_seen_at', since);
+    if (error) {
+      console.warn('[student_portal_presence] count online:', error.message);
+      return 0;
+    }
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Alunos distintos que tocaram o portal nas últimas 24h (uma linha por aluno na tabela). */
+export async function getStudentPortalUniqueVisitors24h(): Promise<number> {
+  try {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data, error } = await supabase
+      .from('student_portal_presence')
+      .select('student_id')
+      .gte('last_seen_at', since);
+    if (error) return 0;
+    return (data || []).length;
+  } catch {
+    return 0;
+  }
+}
+
 // =============================================================================
 // NOTIFICADORES (avisos por e-mail)
 // =============================================================================
