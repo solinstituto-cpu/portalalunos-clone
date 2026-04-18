@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS student_portal_presence (
 CREATE INDEX IF NOT EXISTS idx_student_portal_presence_last_seen
   ON student_portal_presence (last_seen_at DESC);
 
-COMMENT ON TABLE student_portal_presence IS 'Último heartbeat do aluno no portal (/aluno/*). Atualizado pelo front a cada navegação e periodicamente.';
+COMMENT ON TABLE student_portal_presence IS 'Último heartbeat do aluno no portal (/aluno/*). Atualizado ao mudar de rota e a cada ~1 min. No painel, “online” usa janela STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN no app (ex.: 12 min).';
 
 -- Ajuste RLS conforme seu projeto (ex.: leitura só para autenticados staff).
 -- Exemplo permissivo (somente se já usa políticas abertas para outras tabelas de gestão):

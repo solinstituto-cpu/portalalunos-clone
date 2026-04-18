@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { getStudents, getEvents, getPublishedMaterialsCount, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, getStudentPortalOnlineCount, getStudentPortalUniqueVisitors24h, type StudentItem, type EventItem } from '../lib/supabaseService';
+import { getStudents, getEvents, getPublishedMaterialsCount, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, getStudentPortalOnlineCount, getStudentPortalUniqueVisitors24h, STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN, type StudentItem, type EventItem } from '../lib/supabaseService';
 import type { AccessLogItem } from '../lib/storage';
 import { fetchMergedRecentAccessLogs } from '../lib/accessLogsMerge';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
@@ -87,7 +87,7 @@ export default function StaffHome() {
     void loadRecentAccess();
     void (async () => {
       const [on, u24] = await Promise.all([
-        getStudentPortalOnlineCount(5),
+        getStudentPortalOnlineCount(STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN),
         getStudentPortalUniqueVisitors24h(),
       ]);
       setPortalOnline5m(on);
@@ -242,7 +242,7 @@ export default function StaffHome() {
 
   const refreshPortalPresence = async () => {
     const [on, u24] = await Promise.all([
-      getStudentPortalOnlineCount(5),
+      getStudentPortalOnlineCount(STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN),
       getStudentPortalUniqueVisitors24h(),
     ]);
     setPortalOnline5m(on);
@@ -322,7 +322,9 @@ export default function StaffHome() {
               <div className="text-2xl">🟢</div>
               <div className="text-3xl font-extrabold text-teal-600">{portalOnline5m === null ? '—' : portalOnline5m}</div>
             </div>
-            <div className="text-sm font-medium text-teal-800">Alunos no portal (~5 min)</div>
+            <div className="text-sm font-medium text-teal-800">
+              Alunos no portal (online · últimos {STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN} min)
+            </div>
             <div className="text-xs text-teal-700 mt-1">
               Únicos em 24h: {portalUnique24h === null ? '—' : portalUnique24h} · Ver log completo →
             </div>

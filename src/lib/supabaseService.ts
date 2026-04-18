@@ -3114,6 +3114,60 @@ export async function touchStudentPortalPresence(
   }
 }
 
+/**
+ * Janela (minutos) para considerar o aluno “online” no painel.
+ * O portal envia heartbeat a cada ~1 min; a margem cobre rede, aba em segundo plano e atrasos.
+ */
+export const STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN = 12;
+
+export type StudentPortalOnlineRow = {
+  student_id: string;
+  user_id: string | null;
+  last_path: string | null;
+  last_seen_at: string;
+  /** Nome em `students`; fallback se não achar cadastro */
+  student_name: string;
+};
+
+/** Lista quem está com heartbeat recente + nome (para painel “alunos online”). */
+export async function getStudentPortalOnlineWithNames(
+  windowMinutes: number = STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN
+): Promise<StudentPortalOnlineRow[]> {
+  try {
+    const since = new Date(Date.now() - windowMinutes * 60 * 1000).toISOString();
+    const { data, error } = await supabase
+      .from('student_portal_presence')
+      .select('student_id, user_id, last_path, last_seen_at')
+      .gte('last_seen_at', since)
+      .order('last_seen_at', { ascending: false });
+    if (error) {
+      console.warn('[student_portal_presence] online list:', error.message);
+      return [];
+    }
+    const rows = (data || []) as Array<{
+      student_id: string;
+      user_id: string | null;
+      last_path: string | null;
+      last_seen_at: string;
+    }>;
+    if (rows.length === 0) return [];
+    const ids = [...new Set(rows.map((r) => r.student_id).filter(Boolean))];
+    const { data: studs, error: e2 } = await supabase.from('students').select('id, name').in('id', ids);
+    if (e2) console.warn('[student_portal_presence] student names:', e2.message);
+    const nameById = new Map((studs || []).map((s: { id: string; name: string }) => [s.id, s.name as string]));
+    return rows.map((r) => ({
+      student_id: r.student_id,
+      user_id: r.user_id,
+      last_path: r.last_path,
+      last_seen_at: r.last_seen_at,
+      student_name: (nameById.get(r.student_id) || '').trim() || `Aluno (${r.student_id.slice(0, 8)}…)`,
+    }));
+  } catch (e) {
+    console.warn('[student_portal_presence] online list', e);
+    return [];
+  }
+}
+
 /** Quantidade de alunos com heartbeat recente (últimos `windowMinutes` minutos). */
 export async function getStudentPortalOnlineCount(windowMinutes: number): Promise<number> {
   try {

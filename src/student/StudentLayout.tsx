@@ -1,5 +1,5 @@
 import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { getLoginPath } from '../lib/basePath';
 import { getCourses, getTurmas, getDisciplinas, getPortalStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem, type StudentEnrollment } from '../lib/supabaseService';
 import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
@@ -142,25 +142,35 @@ export default function StudentLayout() {
   const lastAccessLogAtRef = useRef(0);
 
   /** Presença no portal + log esporádico para a gestão (não roda em “visualizar como aluno”). */
-  useEffect(() => {
+  const presenceTick = useCallback(() => {
     if (!student?.id || isPreviewActive) return;
     const user = getCurrentUser();
     if (!user || !isStudentRole(user.role)) return;
     const uid = (student as { user_id?: string }).user_id ?? user.id;
-
-    const tick = () => {
-      void touchStudentPortalPresence(student.id, uid, location.pathname);
-      const now = Date.now();
-      if (now - lastAccessLogAtRef.current >= 90000) {
-        lastAccessLogAtRef.current = now;
-        logAccess(user.id, user.name, user.role, 'Visualização', studentPortalResourceLabel(location.pathname));
-      }
-    };
-
-    tick();
-    const id = setInterval(tick, 120000);
-    return () => clearInterval(id);
+    void touchStudentPortalPresence(student.id, uid, location.pathname);
+    const now = Date.now();
+    if (now - lastAccessLogAtRef.current >= 90000) {
+      lastAccessLogAtRef.current = now;
+      logAccess(user.id, user.name, user.role, 'Visualização', studentPortalResourceLabel(location.pathname));
+    }
   }, [student?.id, location.pathname, isPreviewActive]);
+
+  useEffect(() => {
+    if (!student?.id || isPreviewActive) return;
+    const user = getCurrentUser();
+    if (!user || !isStudentRole(user.role)) return;
+
+    presenceTick();
+    const id = setInterval(presenceTick, 60000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') presenceTick();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [student?.id, isPreviewActive, presenceTick]);
 
   const loadMenuSettings = () => {
     getSchoolSettings()

@@ -111,9 +111,14 @@ export async function getRecadosCount(audience: RecadoAudience): Promise<number>
   return count ?? 0;
 }
 
-/** Conta recados não lidos pelo usuário (para badge). Só recados ainda válidos. */
+/**
+ * Conta recados não lidos pelo usuário (badge do menu / sino).
+ * Usa a mesma regra de visibilidade que a lista do portal (`getRecadosForUser`): só conta recados
+ * destinados a esse aluno/professor (turma, curso, disciplina, usuário específico ou “todos”).
+ */
 export async function getRecadosUnreadCount(audience: RecadoAudience, userId: string): Promise<number> {
-  const recados = await getRecados(audience);
+  const role = audience === 'teacher' ? 'teacher' : 'student';
+  const recados = await getRecadosForUser(userId, role);
   if (recados.length === 0) return 0;
   const readIds = await getRecadosReadIds(userId, recados.map((r) => r.id));
   return recados.filter((r) => !readIds.has(r.id)).length;
@@ -308,10 +313,12 @@ export async function getRecadoReadStatus(recadoId: string): Promise<RecadoReadS
 
 /** Buscar recados destinados a um usuário específico (inclui critérios de turma, curso, etc). */
 export async function getRecadosForUser(userId: string, userRole: 'student' | 'teacher'): Promise<SchoolRecado[]> {
-  // Buscar todos os recados válidos
+  const audience: RecadoAudience = userRole === 'teacher' ? 'teacher' : 'student';
+  // Só recados do público correto (evita misturar e reduz volume)
   const { data: allRecados, error } = await supabase
     .from('school_recados')
     .select(RECADOS_LIST_COLUMNS)
+    .eq('audience', audience)
     .order('created_at', { ascending: false });
   
   if (error || !allRecados) {
