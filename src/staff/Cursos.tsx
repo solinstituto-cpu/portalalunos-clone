@@ -5,7 +5,7 @@ import {
   getCourses, getDisciplinas, upsertCourse, deleteCourse, upsertDisciplina, updateDisciplinaCourseId,
   type CourseItem, type DisciplinaItem 
 } from '../lib/supabaseService';
-import { currentUserHasPermission } from '../lib/storage';
+import { currentUserHasPermission, logGestaoAuditoria } from '../lib/storage';
 import { buildGradeCursoData } from '../features/documentos/services/documentService';
 import { GradeCursoTemplate } from '../features/documentos/templates';
 
@@ -70,6 +70,11 @@ export default function Cursos() {
     const result = await upsertCourse(course);
     
     if (result) {
+      logGestaoAuditoria(
+        editingCourse ? 'Edição' : 'Criação',
+        'Cursos',
+        `${editingCourse ? 'Alterou' : 'Criou'} curso "${formData.name.trim()}" (${formData.status === 'active' ? 'ativo' : 'inativo'})`
+      );
       // Vincular ao curso as disciplinas selecionadas
       for (const discId of formData.selectedDisciplinas) {
         const disciplina = disciplinas.find(d => d.id === discId);
@@ -131,7 +136,9 @@ export default function Cursos() {
     }
     
     if (confirm('Tem certeza que deseja excluir este curso?')) {
+      const name = courses.find((c) => c.id === id)?.name || id;
       await deleteCourse(id);
+      logGestaoAuditoria('Exclusão', 'Cursos', `Excluiu curso "${name}"`);
       await loadData();
     }
   };

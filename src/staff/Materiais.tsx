@@ -3,7 +3,7 @@ import {
   getMaterials, upsertMaterial, deleteMaterial, deleteDisciplina, getCourses, getDisciplinas, uploadMaterialFile,
   type MaterialItem, type CourseItem, type DisciplinaItem 
 } from '../lib/supabaseService';
-import { uid, currentUserHasPermission } from '../lib/storage';
+import { uid, currentUserHasPermission, logGestaoAuditoria } from '../lib/storage';
 import Modal from '../components/Modal';
 
 /** Remove scripts e atributos perigosos do HTML; permite iframe para incorporação (Google Slides, etc.) */
@@ -259,7 +259,12 @@ export default function MateriaisGestao() {
         alert('Erro ao salvar material. Verifique o console para mais detalhes.');
         return;
       }
-      
+
+      logGestaoAuditoria(
+        editing ? 'Edição' : 'Criação',
+        'Materiais',
+        `${editing ? 'Alterou' : 'Publicou'} material "${form.title.trim()}" (tipo: ${form.type})`
+      );
       await loadData();
       resetForm();
       setOpen(false);
@@ -310,6 +315,7 @@ export default function MateriaisGestao() {
           alert('Não foi possível excluir o material. Tente novamente ou verifique as permissões no Supabase.');
           return;
         }
+        logGestaoAuditoria('Exclusão', 'Materiais', `Excluiu material "${deleteConfirm.title}"`);
         setDeleteConfirm(null);
         await loadData();
         return;
@@ -334,6 +340,11 @@ export default function MateriaisGestao() {
           await loadData();
           return;
         }
+        logGestaoAuditoria(
+          'Exclusão',
+          'Materiais',
+          `Excluiu disciplina "${deleteConfirm.name}" e ${deleteConfirm.materialCount} material(is)`
+        );
         setDeleteConfirm(null);
         if (selectedDisciplina === disciplinaId) setSelectedDisciplina(null);
         await loadData();
@@ -352,6 +363,11 @@ export default function MateriaisGestao() {
             return;
           }
         }
+        logGestaoAuditoria(
+          'Exclusão',
+          'Materiais',
+          `Excluiu curso "${deleteConfirm.name}" e ${deleteConfirm.totalMaterials} material(is) vinculado(s)`
+        );
         setDeleteConfirm(null);
         if (selectedCourse === courseId) setSelectedCourse(null);
         setSelectedDisciplina(null);
@@ -438,6 +454,13 @@ export default function MateriaisGestao() {
       setDuplicateTargetCourseId('');
       setDuplicateTargetDisciplinaId('');
       setDuplicateMode('append');
+      const targetDiscName =
+        allDisciplinas.find((d) => d.id === duplicateTargetDisciplinaId)?.name || duplicateTargetDisciplinaId;
+      logGestaoAuditoria(
+        'Criação',
+        'Materiais',
+        `Duplicou ${sourceMaterials.length} material(is) de "${duplicateSource.sourceDisciplinaName}" → "${targetDiscName}" (${duplicateMode === 'replace' ? 'substituiu destino' : 'anexou'})`
+      );
       alert(`Materiais duplicados com sucesso: ${sourceMaterials.length}.`);
     } catch (error) {
       console.error('Erro ao duplicar materiais da disciplina:', error);

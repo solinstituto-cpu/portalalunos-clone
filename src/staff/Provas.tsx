@@ -3,7 +3,7 @@ import type { ExamItem, QuestionItem, DisciplinaItem, CourseItem, TurmaItem, Stu
 import { 
   getExams, getStudents,
   upsertExam, deleteExam,
-  uid, currentUserHasPermission
+  uid, currentUserHasPermission, logGestaoAuditoria
 } from '../lib/storage';
 import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment } from '../lib/supabaseService';
 import Modal from '../components/Modal';
@@ -382,6 +382,11 @@ Algumas questões podem se repetir entre tentativas.`);
     };
 
     upsertExam(exam);
+    logGestaoAuditoria(
+      editingExam ? 'Edição' : 'Criação',
+      'Provas',
+      `${editingExam ? 'Alterou' : 'Criou'} prova (modelo) "${exam.title}" · disciplina: ${getDisciplinaNameById(exam.disciplinaId)}`
+    );
     loadData();
     resetExamForm();
   };
@@ -438,6 +443,11 @@ Algumas questões podem se repetir entre tentativas.`);
 
     const saved = await upsertExamQuestion(question as import('../lib/supabaseService').QuestionItemForExam);
     if (saved) {
+      logGestaoAuditoria(
+        editingQuestion ? 'Edição' : 'Criação',
+        'Provas — questões',
+        `${editingQuestion ? 'Alterou' : 'Cadastrou'} questão (${getTypeLabel(question.type)}) · ${getDisciplinaNameById(question.disciplinaId)}`
+      );
       loadData();
       resetQuestionForm();
     } else {
@@ -522,32 +532,42 @@ Algumas questões podem se repetir entre tentativas.`);
       is_active: true
     });
 
-    if (saved) {
-      const rows = await getAllTurmaExams();
-      setTurmaExams(rows.map((r) => ({
-        id: r.id,
-        turmaId: r.turma_id,
-        examTitle: r.title,
-        disciplinaId: r.disciplina_id,
-        questionCount: r.total_questions,
-        totalPoints: r.total_questions * 10,
-        duration: r.duration_minutes,
-        startDate: new Date(r.available_from).getTime(),
-        endDate: new Date(r.available_until).getTime(),
-        status: (() => {
-          const now = Date.now();
-          const s = new Date(r.available_from).getTime();
-          const e = new Date(r.available_until).getTime();
-          if (now < s) return 'agendada';
-          if (now > e) return 'finalizada';
-          return 'em-andamento';
-        })() as 'agendada' | 'em-andamento' | 'finalizada',
-        createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
-      })));
+    if (!saved) {
+      alert('Erro ao salvar prova da turma. Tente novamente.');
+      return;
     }
 
+    const rows = await getAllTurmaExams();
+    setTurmaExams(rows.map((r) => ({
+      id: r.id,
+      turmaId: r.turma_id,
+      examTitle: r.title,
+      disciplinaId: r.disciplina_id,
+      questionCount: r.total_questions,
+      totalPoints: r.total_questions * 10,
+      duration: r.duration_minutes,
+      startDate: new Date(r.available_from).getTime(),
+      endDate: new Date(r.available_until).getTime(),
+      status: (() => {
+        const now = Date.now();
+        const s = new Date(r.available_from).getTime();
+        const e = new Date(r.available_until).getTime();
+        if (now < s) return 'agendada';
+        if (now > e) return 'finalizada';
+        return 'em-andamento';
+      })() as 'agendada' | 'em-andamento' | 'finalizada',
+      createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
+    })));
+
+    const turmaNome = getTurmaNameById(turmaExamFormData.turmaId);
+    const wasEditingTurmaExam = Boolean(editingTurmaExam);
+    logGestaoAuditoria(
+      wasEditingTurmaExam ? 'Edição' : 'Criação',
+      'Provas — prova da turma',
+      `${wasEditingTurmaExam ? 'Atualizou' : 'Agendou'} "${turmaExamFormData.examTitle.trim()}" · turma ${turmaNome} · ${questionCount} questões`
+    );
+    alert(`Prova da turma ${wasEditingTurmaExam ? 'atualizada' : 'criada'} com sucesso! ${questionCount} questões selecionadas automaticamente.`);
     resetTurmaExamForm();
-    alert(`Prova da turma ${editingTurmaExam ? 'atualizada' : 'criada'} com sucesso! ${questionCount} questões selecionadas automaticamente.`);
   };
 
   const resetTurmaExamForm = () => {
@@ -901,9 +921,12 @@ Algumas questões podem se repetir entre tentativas.`);
 
   const deleteTurmaExam = async (id: string) => {
     if (!confirm('Excluir esta prova da turma?')) return;
+    const te = turmaExams.find((t) => t.id === id);
     const ok = await deleteTurmaExamSupabase(id);
-    if (ok) loadData();
-    else alert('Erro ao excluir prova.');
+    if (ok) {
+      logGestaoAuditoria('Exclusão', 'Provas — prova da turma', `Excluiu "${te?.examTitle ?? id}"`);
+      loadData();
+    } else alert('Erro ao excluir prova.');
   };
 
   const viewTurmaExamGrades = (turmaExam: TurmaExamItem) => {
@@ -1321,6 +1344,7 @@ Algumas questões podem se repetir entre tentativas.`);
                               onClick={() => {
                                 if (confirm('Tem certeza que deseja excluir esta prova?')) {
                                   deleteExam(exam.id);
+                                  logGestaoAuditoria('Exclusão', 'Provas', `Excluiu prova (modelo) "${exam.title}"`);
                                   loadData();
                                 }
                               }}
@@ -1459,8 +1483,14 @@ Algumas questões podem se repetir entre tentativas.`);
                               onClick={async () => {
                                 if (confirm('Tem certeza que deseja excluir esta questão?')) {
                                   const ok = await deleteExamQuestion(question.id);
-                                  if (ok) loadData();
-                                  else alert('Erro ao excluir questão.');
+                                  if (ok) {
+                                    logGestaoAuditoria(
+                                      'Exclusão',
+                                      'Provas — questões',
+                                      `Excluiu questão (${getTypeLabel(question.type)}) · ${question.question.slice(0, 80)}${question.question.length > 80 ? '…' : ''}`
+                                    );
+                                    loadData();
+                                  } else alert('Erro ao excluir questão.');
                                 }
                               }}
                               className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200 transition-all"
@@ -2181,6 +2211,11 @@ Algumas questões podem se repetir entre tentativas.`);
                           const allGrades = await getGrades();
                           setSavedGrades((allGrades || []).filter((g: GradeItem) => g.disciplina_id === manualGradeDisciplinaId));
                           setSupabaseGrades(allGrades || []);
+                          logGestaoAuditoria(
+                            'Edição',
+                            'Provas — notas manuais',
+                            `Salvou notas manuais · turma ${getTurmaNameById(manualGradeTurmaId)} · ${getDisciplinaNameById(manualGradeDisciplinaId)}`
+                          );
                           alert('Notas salvas. No boletim do aluno, se houver prova da disciplina no portal, a nota da prova é usada; caso contrário, a nota manual.');
                         } catch (e) {
                           console.error(e);

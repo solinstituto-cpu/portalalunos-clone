@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { getCurrentUser } from '../lib/storage';
+import { getCurrentUser, logGestaoAuditoria } from '../lib/storage';
 import {
   getAllRecados,
   createRecado,
@@ -161,6 +161,11 @@ export default function Recados() {
         target_ids: targetConfig.targetIds,
       });
       if (created) {
+        logGestaoAuditoria(
+          'Criação',
+          'Recados',
+          `Enviou recado "${title.trim()}" · público: ${AUDIENCE_LABEL[isTeacherTarget ? 'teacher' : 'student']} · destino: ${getTargetTypeLabel(targetConfig.targetType)}${targetConfig.targetIds.length ? ` (${targetConfig.targetIds.length} selecionado(s))` : ''}`
+        );
         setTitle('');
         setBody('');
         setValidUntil('');
@@ -184,8 +189,12 @@ export default function Recados() {
 
   async function handleDelete(id: string) {
     if (!confirm('Excluir este recado?')) return;
+    const rec = recados.find((r) => r.id === id);
     const ok = await deleteRecado(id);
-    if (ok) setRecados((prev) => prev.filter((r) => r.id !== id));
+    if (ok) {
+      logGestaoAuditoria('Exclusão', 'Recados', `Excluiu recado "${rec?.title ?? id}"`);
+      setRecados((prev) => prev.filter((r) => r.id !== id));
+    }
   }
 
   async function handleOpenAttachment(recadoId: string) {

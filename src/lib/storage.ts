@@ -1766,6 +1766,28 @@ export function getAccessLogs(): AccessLogItem[] {
   }
 }
 
+export type GestaoAuditAction = 'Criação' | 'Edição' | 'Exclusão' | 'Visualização';
+
+/**
+ * Auditoria da gestão: grava em access_logs (e localStorage) com ação + módulo + detalhe legível.
+ * Use após salvar/excluir com sucesso para aparecer em "Últimos Acessos".
+ */
+export function logGestaoAuditoria(action: GestaoAuditAction, modulo: string, detalhe: string): void {
+  const user = getCurrentUser();
+  if (!user?.id) return;
+  const name = (user.name || (user as { username?: string }).username || 'Usuário').trim() || 'Usuário';
+  const role = toCanonicalUserRole(user.role) || user.role || 'funcionario';
+  const mod = modulo.replace(/\s+/g, ' ').trim();
+  let det = detalhe.replace(/\s+/g, ' ').trim();
+  const maxTotal = 480;
+  const sep = ' — ';
+  if (mod.length + sep.length + det.length > maxTotal) {
+    det = `${det.slice(0, Math.max(0, maxTotal - mod.length - sep.length - 1))}…`;
+  }
+  const resource = `${mod}${sep}${det}`;
+  logAccess(user.id, name, role, action, resource);
+}
+
 export function logAccess(userId: string, userName: string, userRole: string, action: string, resource: string) {
   const logs = getAccessLogs();
   const newLog: AccessLogItem = {

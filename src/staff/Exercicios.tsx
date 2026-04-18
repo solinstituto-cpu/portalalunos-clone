@@ -39,6 +39,7 @@ import {
   type ExerciseStats,
   type StudentExerciseStats
 } from '../features/exercicios';
+import { logGestaoAuditoria } from '../lib/storage';
 
 type Tab = 'questions' | 'sets' | 'exercises' | 'relatorios';
 
@@ -293,6 +294,11 @@ export default function ExerciciosGestao() {
     }
 
     if (result) {
+      logGestaoAuditoria(
+        editingQuestion ? 'Edição' : 'Criação',
+        'Exercícios — questões',
+        `${editingQuestion ? 'Alterou' : 'Cadastrou'} questão (${questionForm.question_type}) · ${getDisciplinaName(questionForm.disciplina_id)}`
+      );
       await loadData();
       setShowQuestionForm(false);
       resetQuestionForm();
@@ -303,8 +309,14 @@ export default function ExerciciosGestao() {
 
   const handleDeleteQuestion = async (id: string) => {
     if (!confirm('Excluir esta questão?')) return;
+    const q = questions.find((x) => x.id === id);
     const success = await deleteExerciseQuestion(id);
     if (success) {
+      logGestaoAuditoria(
+        'Exclusão',
+        'Exercícios — questões',
+        `Excluiu questão (${q?.question_type ?? '?'}) · ${(q?.question_text ?? id).slice(0, 80)}${(q?.question_text?.length ?? 0) > 80 ? '…' : ''}`
+      );
       await loadData();
     } else {
       alert('Erro ao excluir questão');
@@ -411,6 +423,11 @@ export default function ExerciciosGestao() {
     }
 
     if (result) {
+      logGestaoAuditoria(
+        editingSet ? 'Edição' : 'Criação',
+        'Exercícios — conjuntos',
+        `${editingSet ? 'Alterou' : 'Criou'} conjunto "${setForm.title.trim()}" · ${getDisciplinaName(setForm.disciplina_id)}`
+      );
       await loadData();
       setShowSetForm(false);
       resetSetForm();
@@ -421,8 +438,10 @@ export default function ExerciciosGestao() {
 
   const handleDeleteSet = async (id: string) => {
     if (!confirm('Excluir este conjunto? Os exercícios ficarão sem conjunto.')) return;
+    const s = sets.find((x) => x.id === id);
     const success = await deleteExerciseSet(id);
     if (success) {
+      logGestaoAuditoria('Exclusão', 'Exercícios — conjuntos', `Excluiu conjunto "${s?.title ?? id}"`);
       await loadData();
     } else {
       alert('Erro ao excluir conjunto');
@@ -565,6 +584,11 @@ export default function ExerciciosGestao() {
     if (result) {
       // Atualizar questões vinculadas
       await updateExerciseQuestions(result.id, exerciseForm.selected_questions);
+      logGestaoAuditoria(
+        editingExercise ? 'Edição' : 'Criação',
+        'Exercícios',
+        `${editingExercise ? 'Alterou' : 'Criou'} exercício "${exerciseForm.title.trim()}" · ${getDisciplinaName(exerciseForm.disciplina_id)} · ${exerciseForm.selected_questions.length} questão(ões)`
+      );
       await loadData();
       setShowExerciseForm(false);
       resetExerciseForm();
@@ -575,8 +599,10 @@ export default function ExerciciosGestao() {
 
   const handleDeleteExercise = async (id: string) => {
     if (!confirm('Excluir este exercício?')) return;
+    const ex = exercises.find((x) => x.id === id);
     const success = await deleteExercise(id);
     if (success) {
+      logGestaoAuditoria('Exclusão', 'Exercícios', `Excluiu exercício "${ex?.title ?? id}"`);
       await loadData();
     } else {
       alert('Erro ao excluir exercício');

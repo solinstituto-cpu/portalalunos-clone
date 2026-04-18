@@ -10,6 +10,7 @@ import {
   IdentificationIcon
 } from '@heroicons/react/24/outline';
 import { supabase } from '../../../lib/supabase';
+import { logGestaoAuditoria } from '../../../lib/storage';
 import type { StudentExtraData } from '../types';
 
 interface Student {
@@ -78,6 +79,11 @@ export default function DadosAlunoPage() {
     setSaving(false);
     
     if (!error) {
+      logGestaoAuditoria(
+        'Edição',
+        'Documentos — dados complementares',
+        `Salvou dados extras do aluno ${selectedStudent.name}`
+      );
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     }

@@ -22,6 +22,7 @@ import {
   removeContractTemplate,
   DEFAULT_MODALIDADES
 } from '../services/documentService';
+import { logGestaoAuditoria } from '../../../lib/storage';
 
 const CONTRACT_PLACEHOLDERS: Array<{ key: string; description: string }> = [
   { key: 'NOME_ALUNO', description: 'Nome completo do aluno' },
@@ -145,6 +146,11 @@ export default function ContratoModelosPage() {
     await saveContractTemplate(selectedModalidade, template);
     const all = await getContractTemplates();
     setAllTemplates(all);
+    logGestaoAuditoria(
+      'Edição',
+      'Documentos — modelos de contrato',
+      `Salvou modelo da modalidade "${selectedModalidade}" (${template.clauses?.length ?? 0} cláusula(s))`
+    );
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };
@@ -170,6 +176,7 @@ export default function ContratoModelosPage() {
     await removeContractTemplate(m);
     const all = await getContractTemplates();
     setAllTemplates(all);
+    logGestaoAuditoria('Exclusão', 'Documentos — modelos de contrato', `Removeu modalidade/modelo "${m}"`);
     setModalidades(prev => prev.filter(x => x !== m));
     if (selectedModalidade === m) {
       const rest = modalidades.filter(x => x !== m);

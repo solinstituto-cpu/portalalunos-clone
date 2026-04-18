@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getRooms, upsertRoom, deleteRoom, getEvents, type RoomItem, type EventItem } from '../lib/supabaseService';
-import { currentUserHasPermission } from '../lib/storage';
+import { currentUserHasPermission, logGestaoAuditoria } from '../lib/storage';
 
 const Salas: React.FC = () => {
   const [rooms, setRooms] = useState<RoomItem[]>([]);
@@ -59,6 +59,11 @@ const Salas: React.FC = () => {
 
     try {
       await upsertRoom(room);
+      logGestaoAuditoria(
+        editingRoom ? 'Edição' : 'Criação',
+        'Salas',
+        `${editingRoom ? 'Alterou' : 'Cadastrou'} sala "${room.name}" · tipo ${room.type} · capacidade ${room.capacity}`
+      );
       await loadData();
       setShowModal(false);
       setEditingRoom(null);
@@ -76,7 +81,9 @@ const Salas: React.FC = () => {
   const canDeleteRooms = currentUserHasPermission('delete_rooms');
 
   const handleDelete = async (id: string) => {
+    const name = roomToDelete?.name || rooms.find((r) => r.id === id)?.name || id;
     await deleteRoom(id);
+    logGestaoAuditoria('Exclusão', 'Salas', `Excluiu sala "${name}"`);
     await loadData();
     setRoomToDelete(null);
   };

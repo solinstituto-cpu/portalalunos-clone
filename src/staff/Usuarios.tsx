@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   getDefaultPermissions, type SystemUserItem, type UserRole, type UserPermission,
-  sanitizeUserForStorage, safeSetItem, currentUserHasPermission
+  sanitizeUserForStorage, safeSetItem, currentUserHasPermission, logGestaoAuditoria
 } from '../lib/storage';
 import { supabase } from '../lib/supabase';
 import { getAuthToken } from '../lib/authToken';
@@ -650,6 +650,11 @@ export default function Usuarios() {
         }
         
         console.log('✅ Usuário atualizado no Supabase');
+        logGestaoAuditoria(
+          'Edição',
+          'Usuários',
+          `Alterou cadastro "${formData.name.trim()}" (${ROLE_LABELS[formData.role]})`
+        );
         alert('✅ Usuário atualizado com sucesso!');
         setShowForm(false);
         setEditingUser(null);
@@ -818,6 +823,11 @@ export default function Usuarios() {
         }
         
         console.log('✅ Novo usuário criado no Supabase');
+        logGestaoAuditoria(
+          'Criação',
+          'Usuários',
+          `Criou usuário "${formData.name.trim()}" (${ROLE_LABELS[formData.role]})`
+        );
         alert(`✅ Usuário "${formData.name.trim()}" criado com sucesso!`);
       }
       
@@ -967,6 +977,7 @@ export default function Usuarios() {
         alert('❌ Erro ao excluir usuário');
         return;
       }
+      logGestaoAuditoria('Exclusão', 'Usuários', `Excluiu "${user.name}" (${ROLE_LABELS[user.role]})`);
       loadData();
     }
   };
@@ -989,7 +1000,12 @@ export default function Usuarios() {
         alert('Erro ao atualizar status do usuário');
         return;
       }
-      
+
+      logGestaoAuditoria(
+        'Edição',
+        'Usuários',
+        `${user.isActive ? 'Desativou' : 'Ativou'} o usuário "${user.name}" (${ROLE_LABELS[user.role]})`
+      );
       loadData();
     } catch (err) {
       console.error('Erro ao atualizar status:', err);

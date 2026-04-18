@@ -25,6 +25,7 @@ import { DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
 import { DEFAULT_WHATSAPP_TEMPLATES } from '../../../lib/whatsappUtils';
 import { STUDENT_MENU_ITEMS } from '../../../student/StudentLayout';
 import { AccentButton } from '../../../components/AccentButton';
+import { logGestaoAuditoria } from '../../../lib/storage';
 import { useMenuPrimaryColor } from '../../../hooks/useMenuPrimaryColor';
 import { hexToRgba } from '../../../lib/menuColor';
 
@@ -367,6 +368,11 @@ export default function ConfigEscolaPage() {
         }
       } catch (_) { /* ignore */ }
       window.dispatchEvent(new Event('schoolSettingsSaved'));
+      logGestaoAuditoria(
+        'Edição',
+        'Configurações da escola',
+        `Salvou configurações gerais${settings.name?.trim() ? ` · "${settings.name.trim()}"` : ''}`
+      );
       setTimeout(() => setSaved(false), 3000);
     } catch (err: unknown) {
       const msg = err && typeof (err as { message?: string }).message === 'string' ? (err as { message: string }).message : 'Erro ao salvar.';

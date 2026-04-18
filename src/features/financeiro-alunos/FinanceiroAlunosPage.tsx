@@ -27,7 +27,7 @@ import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import { gerarCobrancaPix } from './pixService';
 import { gerarCobrancaBoleto } from './boletoService';
 import { getAuthToken } from '../../lib/authToken';
-import { getCurrentUser } from '../../lib/storage';
+import { getCurrentUser, logGestaoAuditoria } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
 import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForEnrollments, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 
@@ -375,6 +375,11 @@ export default function FinanceiroAlunosPage() {
           baixaModal.parcela.valor_parcela
         );
     if (ok) {
+      logGestaoAuditoria(
+        'Edição',
+        'Financeiro alunos',
+        `Deu baixa: ${selectedStudent.name} · parcela ${baixaModal.parcela.numero} · ${formatCurrency(valor)} · pag. ${dataPagamento}`
+      );
       setBaixaModal(null);
       setValorPago('');
       const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
@@ -386,6 +391,11 @@ export default function FinanceiroAlunosPage() {
     if (!selectedStudent || !cancelarModal) return;
     const ok = await removerBaixa(selectedStudent.id, cancelarModal.parcela.numero);
     if (ok) {
+      logGestaoAuditoria(
+        'Edição',
+        'Financeiro alunos',
+        `Cancelou baixa: ${selectedStudent.name} · parcela ${cancelarModal.parcela.numero}`
+      );
       setCancelarModal(null);
       if (selectedEnrollment) {
         const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
@@ -420,11 +430,113 @@ export default function FinanceiroAlunosPage() {
     const result = await importBaixas(rows);
     setImportResult(result);
     if (result.ok > 0) {
+      logGestaoAuditoria(
+        'Edição',
+        'Financeiro alunos',
+        `Importou baixas via CSV: ${result.ok} lançamento(s)${result.errors.length ? ` · ${result.errors.length} erro(s)` : ''}`
+      );
       setStudents(await getStudents());
       if (selectedStudent && selectedEnrollment) {
         const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
         setSummary(s);
       }
+    }
+  };
+
+  const handleStaffGerarPix = async (p: ParcelaItem) => {
+    if (!getAuthToken()) {
+      alert('Faça login novamente pelo portal (com token) para gerar cobrança PIX.');
+      return;
+    }
+    if (!selectedStudent || !selectedEnrollment) return;
+    const email = selectedStudent.email?.trim();
+    if (!email) {
+      alert('Cadastre o e-mail do aluno no cadastro antes de gerar PIX.');
+      return;
+    }
+    const userId = resolveStudentUserIdForCharges(selectedStudent);
+    setPixStaffLoading(true);
+    setPixStaffError(null);
+    setPixStaffData(null);
+    setPixStaffOpen(true);
+    try {
+      const result = await gerarCobrancaPix({
+        userId,
+        enrollmentId: selectedEnrollment.id,
+        studentId: selectedStudent.id,
+        parcelaNumero: p.numero,
+        valor: p.valor_parcela,
+        studentName: selectedStudent.name ?? '',
+        studentEmail: email,
+        dataVencimento: p.data_vencimento,
+      });
+      setPixStaffData({
+        qrCode: result.qrCode,
+        qrCodeText: result.qrCodeText,
+        expiresAt: result.expiresAt,
+        valor: p.valor_parcela,
+        parcelaNumero: p.numero,
+      });
+      setPixReloadKey((k) => k + 1);
+      logGestaoAuditoria(
+        'Criação',
+        'Financeiro alunos',
+        `Gerou cobrança PIX: ${selectedStudent.name} · parcela ${p.numero} · ${formatCurrency(p.valor_parcela)}`
+      );
+    } catch (e) {
+      setPixStaffError(e instanceof Error ? e.message : 'Erro ao gerar PIX');
+    } finally {
+      setPixStaffLoading(false);
+    }
+  };
+
+  const handleStaffGerarBoleto = async (p: ParcelaItem) => {
+    if (!getAuthToken()) {
+      alert('Faça login novamente pelo portal (com token) para gerar boleto.');
+      return;
+    }
+    if (!selectedStudent || !selectedEnrollment) return;
+    const email = selectedStudent.email?.trim();
+    if (!email) {
+      alert('Cadastre o e-mail do aluno no cadastro antes de gerar boleto.');
+      return;
+    }
+    const userId = resolveStudentUserIdForCharges(selectedStudent);
+    setBoletoStaffLoading(true);
+    setBoletoStaffError(null);
+    setBoletoStaffData(null);
+    setBoletoStaffOpen(true);
+    try {
+      const result = await gerarCobrancaBoleto({
+        userId,
+        enrollmentId: selectedEnrollment.id,
+        studentId: selectedStudent.id,
+        parcelaNumero: p.numero,
+        valor: p.valor_parcela,
+        studentName: selectedStudent.name ?? '',
+        studentEmail: email,
+        studentCpf: selectedStudent.cpf ?? undefined,
+        dataVencimento: p.data_vencimento,
+        zipCode: selectedStudent.zip_code ?? undefined,
+        streetName: selectedStudent.address ?? undefined,
+        city: selectedStudent.city ?? undefined,
+        state: selectedStudent.state ?? undefined,
+      });
+      setBoletoStaffData({
+        digitableLine: result.digitableLine,
+        pdfUrl: result.pdfUrl,
+        valor: p.valor_parcela,
+        parcelaNumero: p.numero,
+      });
+      logGestaoAuditoria(
+        'Criação',
+        'Financeiro alunos',
+        `Gerou boleto: ${selectedStudent.name} · parcela ${p.numero} · ${formatCurrency(p.valor_parcela)}`
+      );
+    } catch (e) {
+      setBoletoStaffError(e instanceof Error ? e.message : 'Erro ao gerar boleto');
+    } finally {
+      setBoletoStaffLoading(false);
     }
   };
 
@@ -1020,6 +1132,11 @@ export default function FinanceiroAlunosPage() {
                       valor_com_desconto: valorComDesc,
                     });
                     if (updated) {
+                      logGestaoAuditoria(
+                        'Edição',
+                        'Financeiro alunos',
+                        `Alterou valores da matrícula (desconto): ${selectedStudent.name} · curso ${selectedCourse?.name ?? selectedEnrollment.course_id}`
+                      );
                       setDescontoModal(false);
                       setStudentEnrollments((prev) =>
                         prev.map((e) =>
@@ -1109,6 +1226,11 @@ export default function FinanceiroAlunosPage() {
                       renegociarMotivo.trim() || undefined
                     );
                     if (r.ok) {
+                      logGestaoAuditoria(
+                        'Edição',
+                        'Financeiro alunos',
+                        `Ajustou parcela ${renegociarModal.parcela.numero}: ${selectedStudent.name} · venc. ${renegociarData} · valor ${renegociarValor}${renegociarMotivo.trim() ? ` · motivo: ${renegociarMotivo.trim()}` : ''}`
+                      );
                       setRenegociarModal(null);
                       const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
                       setSummary(s);
@@ -1126,6 +1248,11 @@ export default function FinanceiroAlunosPage() {
                     if (!window.confirm('Remover o ajuste e voltar aos valores originais?')) return;
                     const r = await removeParcelaOverride(selectedEnrollment.id, renegociarModal.parcela.numero);
                     if (r.ok) {
+                      logGestaoAuditoria(
+                        'Edição',
+                        'Financeiro alunos',
+                        `Removeu ajuste da parcela ${renegociarModal.parcela.numero}: ${selectedStudent.name}`
+                      );
                       setRenegociarModal(null);
                       const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
                       setSummary(s);

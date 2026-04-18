@@ -20,6 +20,7 @@ import {
 } from '@heroicons/react/24/outline';
 import html2pdf from 'html2pdf.js';
 import { uploadStudentContract } from '../services/studentDocumentService';
+import { logGestaoAuditoria } from '../../../lib/storage';
 
 import {
   getStudentsForDocuments,
@@ -328,7 +329,11 @@ export default function DocumentosPage() {
         document_data: previewData.data as unknown as Record<string, unknown>,
         generated_by: currentUser.id
       });
-      
+      logGestaoAuditoria(
+        'Criação',
+        'Documentos',
+        `Gerou PDF (${previewData.type}) para ${selectedStudent.name}`
+      );
     } catch (error) {
       console.error('Erro ao gerar PDF:', error);
       alert('Erro ao gerar PDF');
@@ -379,6 +384,11 @@ export default function DocumentosPage() {
       });
 
       if (result.success) {
+        logGestaoAuditoria(
+          'Edição',
+          'Documentos',
+          `Disponibilizou contrato no portal para ${selectedStudent.name} (${contratoModalidade})`
+        );
         alert('Contrato disponibilizado com sucesso para o aluno! Ele poderá acessar pelo portal.');
       } else {
         alert(`Erro ao disponibilizar contrato: ${result.error}`);

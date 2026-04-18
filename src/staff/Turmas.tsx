@@ -15,7 +15,7 @@ import {
 } from '../features/documentos/services/documentService';
 import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import { DiarioClasseTemplate } from '../features/documentos/templates';
-import { currentUserHasPermission } from '../lib/storage';
+import { currentUserHasPermission, logGestaoAuditoria } from '../lib/storage';
 import ConfirmActionModal from '../components/ConfirmActionModal';
 import EnrollmentStatusBadge from '../components/EnrollmentStatusBadge';
 import ChangeEnrollmentStatusModal from '../components/ChangeEnrollmentStatusModal';
@@ -180,6 +180,20 @@ export default function Turmas() {
     };
 
     await upsertTurma(turma);
+    const courseName = courses.find((c) => c.id === formData.courseId)?.name || formData.courseId;
+    if (editingTurma) {
+      logGestaoAuditoria(
+        'Edição',
+        'Turmas',
+        `Salvou turma "${formData.name.trim()}" · curso: ${courseName} · turno: ${formData.shift} · status: ${formData.status}`
+      );
+    } else {
+      logGestaoAuditoria(
+        'Criação',
+        'Turmas',
+        `Criou turma "${formData.name.trim()}" · curso: ${courseName} · turno: ${formData.shift}`
+      );
+    }
     await loadData();
     resetForm();
   };
@@ -233,6 +247,7 @@ export default function Turmas() {
     try {
       const ok = await deleteTurma(deleteConfirm.turmaId);
       if (ok) {
+        logGestaoAuditoria('Exclusão', 'Turmas', `Excluiu turma "${deleteConfirm.turmaName}"`);
         await loadData();
         setDeleteConfirm(null);
       } else {
@@ -401,6 +416,11 @@ export default function Turmas() {
           return;
         }
       }
+      logGestaoAuditoria(
+        'Edição',
+        'Turmas',
+        `Ajustou disciplinas da matrícula na turma "${turma.name}" (${enrolled.length} aluno(s))`
+      );
       alert('Matrículas em disciplinas atualizadas. Os dados foram sincronizados com Usuários e com o portal do aluno.');
       setDisciplinasModalTurma(null);
       await loadData();

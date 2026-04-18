@@ -17,7 +17,7 @@ import {
 } from '../lib/enrollmentLaunchFilter';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import type { EventTypeConfig } from '../features/documentos/types';
-import { uid, randomUUID } from '../lib/storage';
+import { uid, randomUUID, logGestaoAuditoria } from '../lib/storage';
 import Modal from '../components/Modal';
 import ConfirmActionModal, { DEFAULT_CONFIRM_MESSAGE } from '../components/ConfirmActionModal';
 import WeekCalendar from '../components/WeekCalendar';
@@ -489,6 +489,11 @@ export default function Agenda() {
       await loadData();
       setOpen(false);
       resetForm();
+      logGestaoAuditoria(
+        'Edição',
+        'Agenda',
+        `Atualizou aula "${form.title.trim()}" em ${form.startDate} (${form.startTime}–${form.endTime})`
+      );
       alert('Evento atualizado com sucesso!');
       return;
     }
@@ -537,6 +542,12 @@ export default function Agenda() {
         return;
       }
     }
+
+    logGestaoAuditoria(
+      'Criação',
+      'Agenda',
+      `Criou ${eventsToCreate.length} evento(s) na agenda · "${form.title.trim()}"${form.hasRecurrence ? ' (recorrente)' : ''}`
+    );
     
     await loadData();
     setOpen(false);
@@ -603,6 +614,12 @@ export default function Agenda() {
         ...(target.recurrence_series_id && { recurrence_series_id: target.recurrence_series_id })
       });
     }
+    const scopeLabel = scope === 'only' ? 'apenas este' : scope === 'all' ? 'toda a série' : 'deste em diante';
+    logGestaoAuditoria(
+      'Edição',
+      'Agenda',
+      `Atualizou ${targets.length} evento(s) "${form.title.trim()}" (${scopeLabel})`
+    );
   }
 
   function edit(ev: EventItem) {
@@ -636,7 +653,9 @@ export default function Agenda() {
 
   async function remove(id: string) {
     if (!confirm('Deseja realmente excluir este evento? Esta ação não pode ser desfeita.')) return;
+    const ev = events.find((e) => e.id === id);
     await deleteEvent(id);
+    logGestaoAuditoria('Exclusão', 'Agenda', `Excluiu evento "${ev?.title ?? id}"`);
     await loadData();
   }
 
@@ -660,6 +679,11 @@ export default function Agenda() {
     resetForm();
     setShowDeleteScopeModal(false);
     setDeleteScopeEventId(null);
+    logGestaoAuditoria(
+      'Exclusão',
+      'Agenda',
+      `Excluiu ${toDelete.length} evento(s) "${ev.title}" (escopo: ${scope === 'only' ? 'apenas este' : scope === 'all' ? 'todos' : 'deste em diante'})`
+    );
     alert(toDelete.length === 1 ? 'Evento excluído com sucesso!' : `${toDelete.length} evento(s) excluído(s) com sucesso!`);
   }
 
@@ -770,6 +794,11 @@ export default function Agenda() {
         const updated = await getAttendance();
         setAttendance(updated);
         setEventForFrequencia(null);
+        logGestaoAuditoria(
+          'Edição',
+          'Agenda',
+          `Salvou frequência da aula "${eventForFrequencia.title}" em ${eventDate} (${records.length} aluno(s))`
+        );
         alert('Frequência salva com sucesso!');
       } else {
         alert('Erro ao salvar frequência.');
@@ -831,6 +860,11 @@ export default function Agenda() {
         status: ev.status ?? 'agendado'
       });
       await loadData();
+      logGestaoAuditoria(
+        'Edição',
+        'Agenda',
+        `Moveu aula "${ev.title}" para ${newStart.toLocaleDateString('pt-BR')}`
+      );
       alert('Evento movido para ' + newStart.toLocaleDateString('pt-BR') + '.');
       return;
     }
@@ -878,6 +912,7 @@ export default function Agenda() {
     setDropTargetDay(null);
     setDropSiblings([]);
     setDropSaving(false);
+    logGestaoAuditoria('Edição', 'Agenda', `Moveu um evento da recorrência "${ev.title}" para ${newStart.toLocaleDateString('pt-BR')}`);
     alert('Evento movido para ' + newStart.toLocaleDateString('pt-BR') + '.');
   }
 
@@ -913,6 +948,11 @@ export default function Agenda() {
     setDropTargetDay(null);
     setDropSiblings([]);
     setDropSaving(false);
+    logGestaoAuditoria(
+      'Edição',
+      'Agenda',
+      `Moveu ${dropSiblings.length} evento(s) da recorrência "${ev?.title ?? ''}"`
+    );
     alert(dropSiblings.length + ' evento(s) da recorrência movidos.');
   }
 
