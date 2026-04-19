@@ -5,6 +5,8 @@
  */
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { BanknotesIcon } from '@heroicons/react/24/outline';
+import { useTheme } from '../../contexts/ThemeContext';
 import { isVercelPortal } from '../../lib/vercelFinance';
 import { getCurrentUser } from '../../lib/storage';
 import { useStudentPreviewStore } from '../../stores/studentPreviewStore';
@@ -36,6 +38,8 @@ function formatDate(s: string): string {
 
 export default function MinhasParcelasPage() {
   const navigate = useNavigate();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const [student, setStudent] = useState<StudentItem | null>(null);
   const [enrollments, setEnrollments] = useState<StudentEnrollment[]>([]);
   const [selectedEnrollmentId, setSelectedEnrollmentId] = useState<string | null>(null);
@@ -221,13 +225,17 @@ export default function MinhasParcelasPage() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-green-50 via-white to-blue-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-8 max-w-md text-center">
-          <p className="text-gray-700 mb-4">{error}</p>
+      <div className="max-w-7xl mx-auto px-4 py-2">
+        <div
+          className={`rounded-xl border p-8 max-w-md mx-auto text-center ${
+            isDark ? 'bg-white/10 border-white/20' : 'bg-white border-gray-200 shadow-sm'
+          }`}
+        >
+          <p className={`mb-4 ${isDark ? 'text-orange-100' : 'text-gray-700'}`}>{error}</p>
           <button
             type="button"
             onClick={() => navigate('/aluno')}
-            className="text-green-600 font-medium hover:underline"
+            className={`font-medium hover:underline ${isDark ? 'text-orange-300' : 'text-orange-600'}`}
           >
             Voltar ao início
           </button>
@@ -237,28 +245,18 @@ export default function MinhasParcelasPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-50 via-white to-blue-50">
-      <div className="bg-gradient-to-r from-green-500 to-blue-600 text-white shadow-xl">
-        <div className="max-w-7xl mx-auto px-4 py-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-3xl font-bold mb-2">Minhas parcelas</h1>
-              <p className="text-green-100 text-sm">Acompanhe seus pagamentos e vencimentos.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/aluno')}
-              className="bg-white/20 hover:bg-white/30 backdrop-blur-sm px-4 py-2 rounded-lg font-semibold transition-all duration-200"
-            >
-              ← Voltar
-            </button>
-          </div>
-        </div>
-      </div>
+    <div className="max-w-7xl mx-auto px-4 py-2">
+      <h1 className={`text-2xl font-bold flex items-center gap-2 ${isDark ? 'text-white' : 'text-gray-800'}`}>
+        <BanknotesIcon className="w-8 h-8 text-orange-500 shrink-0" aria-hidden />
+        Minhas parcelas
+      </h1>
+      <p className={`mt-1 mb-6 ${isDark ? 'text-blue-200/90' : 'text-gray-600'}`}>
+        Acompanhe seus pagamentos e vencimentos.
+      </p>
 
-      <div className="max-w-7xl mx-auto px-4 py-8">
+      <div>
         {loading ? (
-          <p className="text-gray-500">Carregando…</p>
+          <p className={isDark ? 'text-blue-200/80' : 'text-gray-500'}>Carregando…</p>
         ) : student && summary && selectedEnrollment ? (
           <>
             <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-6 mb-8">
@@ -447,7 +445,9 @@ export default function MinhasParcelasPage() {
             </div>
           </>
         ) : (
-          <p className="text-gray-500">Nenhum dado de contrato (parcelas) cadastrado. Entre em contato com a secretaria.</p>
+          <p className={isDark ? 'text-blue-200/80' : 'text-gray-500'}>
+            Nenhum dado de contrato (parcelas) cadastrado. Entre em contato com a secretaria.
+          </p>
         )}
       </div>
 
