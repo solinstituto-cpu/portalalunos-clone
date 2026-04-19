@@ -14,7 +14,6 @@ import {
   SunIcon,
 } from '@heroicons/react/24/outline';
 import { useTheme } from '../contexts/ThemeContext';
-import { getLoginPath } from '../lib/basePath';
 import { STUDENT_MENU_ITEMS } from './StudentLayout';
 import { isVercelPortal } from '../lib/vercelFinance';
 
@@ -257,8 +256,6 @@ export default function StudentManual() {
     })
     .filter((x): x is MenuDoc => x != null);
 
-  const loginPath = getLoginPath();
-
   return (
     <div className="student-manual-print-root space-y-10 pb-16 max-w-4xl mx-auto print:max-w-none print:space-y-5 print:pb-6 print:bg-white">
       <div className="hidden print:block border-b border-gray-300 pb-4 mb-4">
@@ -396,9 +393,9 @@ export default function StudentManual() {
               <div>
                 <h3 className={`font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>1. Página de login</h3>
                 <p className={`mt-1 text-sm leading-relaxed ${isDark ? 'text-blue-200/90' : 'text-gray-600'}`}>
-                  Acesse o endereço do portal da sua escola (o mesmo link em que você já faz login). O caminho técnico
-                  costuma ser <code className="text-xs px-1 rounded bg-black/10">{loginPath || '/login'}</code> a partir
-                  da raiz do site.
+                  Use o endereço do portal que a escola informou (site, QR Code, e-mail ou grupo). É o mesmo lugar em que
+                  você já entra para ver notas, materiais e agenda — guarde o link nos favoritos do celular ou do
+                  computador para achar rápido.
                 </p>
               </div>
             </div>
