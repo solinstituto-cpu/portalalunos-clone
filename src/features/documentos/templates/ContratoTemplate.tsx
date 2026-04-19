@@ -22,7 +22,7 @@ function replacePlaceholders(text: string, data: ContratoData): string {
     CPF_ALUNO: data.student_cpf || '',
     RG_ALUNO: data.student_rg || '',
     CODIGO_MATRICULA_ALUNO: data.matricula || '',
-    DATA_INICIO_ALUNO_TURMA: data.start_date || data.contract_date || '',
+    DATA_INICIO_ALUNO_TURMA: formatDate(data.start_date || data.contract_date || ''),
     CURSO_MATRICULADO: data.course_name || '',
     MODALIDADE: data.modalidade || '',
     VALOR_PARCELA_SEM_DESCONTO: data.valor_sem_desconto != null ? formatMoney(data.valor_sem_desconto) : '',
@@ -30,7 +30,7 @@ function replacePlaceholders(text: string, data: ContratoData): string {
     VALOR_MATRICULA: data.valor_matricula != null ? formatMoney(data.valor_matricula) : '',
     VALOR_PARCELA: data.valor_com_desconto != null ? formatMoney(data.valor_com_desconto) : '',
     NUM_PARCELAS: data.num_parcelas != null ? String(data.num_parcelas) : '',
-    DATA_VENCIMENTO: data.data_vencimento || '',
+    DATA_VENCIMENTO: formatDate(data.data_vencimento || ''),
     VALOR_COM_DESCONTO: data.valor_com_desconto != null ? formatMoney(data.valor_com_desconto) : '',
     VALOR_SEM_DESCONTO: data.valor_sem_desconto != null ? formatMoney(data.valor_sem_desconto) : '',
     CARGA_HORARIA: data.carga_horaria || '',
@@ -44,7 +44,7 @@ function replacePlaceholders(text: string, data: ContratoData): string {
     TELEFONE_ESCOLA: data.school_phone || '',
     CNPJ_ESCOLA: data.school_cnpj || '',
     ENDERECO_ESCOLA: data.school_address || '',
-    DATA_CONTRATO: data.contract_date || '',
+    DATA_CONTRATO: formatDate(data.contract_date || ''),
   };
   let out = text;
   Object.entries(map).forEach(([key, value]) => {
@@ -58,14 +58,16 @@ function formatMoney(n: number | null | undefined): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
 }
 
+/** Exibe datas no contrato em DD/MM/AAAA (aceita ISO YYYY-MM-DD ou com hora). */
 function formatDate(dateStr: string | undefined | null): string {
   if (!dateStr) return '';
-  if (/^\d{2}\/\d{2}\/\d{4}$/.test(dateStr)) return dateStr;
-  const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const s = String(dateStr).trim();
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s;
+  const match = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (match) {
     return `${match[3]}/${match[2]}/${match[1]}`;
   }
-  return dateStr;
+  return s;
 }
 
 /** Separa lista de disciplinas para exibição em lista (evita parágrafo corrido). */
@@ -176,14 +178,14 @@ export default function ContratoTemplate({ data, clauses }: Props) {
         </thead>
         <tbody>
           <Row label="Matrícula" value={data.matricula || '—'} />
-          <Row label="Data prevista de início" value={data.start_date || data.contract_date || '—'} />
+          <Row label="Data prevista de início" value={formatDate(data.start_date || data.contract_date) || '—'} />
           <Row label="Curso matriculado" value={data.course_name || '—'} />
           <Row label="Modalidade" value={data.modalidade || '—'} />
           <Row label="Valor da parcela (sem desconto)" value={formatMoney(data.valor_sem_desconto ?? undefined) || '—'} />
           <Row label="Valor da parcela (com desconto)" value={formatMoney(data.valor_com_desconto ?? undefined) || '—'} />
           <Row label="Valor da matrícula" value={formatMoney(data.valor_matricula ?? undefined) || '—'} />
           <Row label="Nº de parcelas" value={data.num_parcelas != null ? String(data.num_parcelas) : '—'} />
-          <Row label="Data de vencimento da 1ª parcela" value={data.data_vencimento || '—'} />
+          <Row label="Data de vencimento da 1ª parcela" value={formatDate(data.data_vencimento) || '—'} />
           <Row
             label="Valor total do curso (sem desconto)"
             value={formatMoney(data.valor_total_curso_sem_desconto ?? undefined) || '—'}
