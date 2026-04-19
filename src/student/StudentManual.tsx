@@ -92,98 +92,137 @@ function IllustrationPanel({ variant }: { variant: 'sidebar' | 'list' | 'calenda
 const DOCS_BY_PATH: Record<string, Omit<MenuDoc, 'path'>> = {
   '/aluno': {
     title: 'Início',
-    subtitle: 'Resumo do seu dia a dia na escola.',
+    subtitle: 'Sua página inicial no portal: visão geral do que importa para você.',
     bullets: [
-      'Boas-vindas com curso, turma e disciplinas.',
-      'Próximas aulas na agenda e atalhos úteis.',
-      'Em alguns ambientes, alertas de parcelas (quando o financeiro estiver ativo).',
+      'Veja em destaque seu curso, turma e as disciplinas em que está matriculado(a).',
+      'Confira próximas aulas ou eventos e atalhos para materiais e agenda.',
+      'Se a escola usar financeiro no portal, podem aparecer lembretes de parcelas (vencidas ou a vencer).',
     ],
     accent: 'orange',
   },
   '/aluno/materiais': {
     title: 'Materiais',
-    subtitle: 'Arquivos e conteúdos disponibilizados pela coordenação e professores.',
+    subtitle: 'Tudo o que os professores e a coordenação publicaram para a sua turma ou disciplina.',
     bullets: [
-      'Baixe PDFs, apostilas e anexos por disciplina ou turma.',
-      'Use a busca quando existir no topo (depende da configuração do portal).',
+      'Baixe arquivos (PDF, imagens, etc.) organizados por turma ou disciplina.',
+      'Se houver busca no topo da área do estudante, use para achar conteúdo mais rápido.',
+      'Materiais novos podem substituir versões antigas: se algo “sumiu”, atualize a página (F5).',
     ],
-    tip: 'Se um material sumir da lista, pode ter sido atualizado — atualize a página.',
+    tip: 'Em dúvida sobre qual arquivo usar, confira a disciplina e a data de publicação na lista.',
     accent: 'blue',
+  },
+  '/aluno/inscricoes': {
+    title: 'Inscrições',
+    subtitle: 'Pedir matrícula em outra turma quando a escola abrir essa possibilidade para o seu perfil.',
+    bullets: [
+      'Só aparecem turmas que a instituição liberou e para as quais você se enquadra (por exemplo, por estar em uma turma de origem indicada pela escola).',
+      'Ao confirmar, sua solicitação fica registrada no sistema. Na própria tela, uma confirmação fica visível por cerca de uma semana (no seu aparelho) para você ter certeza de que enviou.',
+      'Esse fluxo não gera cobrança automática no financeiro; em dúvidas, procure a secretaria.',
+    ],
+    accent: 'emerald',
   },
   '/aluno/explorar-cursos': {
     title: 'Vitrine de cursos',
-    subtitle: 'Conheça outros cursos e conteúdos divulgados pela instituição.',
-    bullets: ['Navegue pelos cursos em destaque.', 'Abra detalhes e vídeos quando disponíveis.'],
+    subtitle: 'Divulgação de outros cursos e vídeos da instituição — para você conhecer o que mais a escola oferece.',
+    bullets: [
+      'Navegue pelos cursos em destaque e abra detalhes ou vídeos quando disponíveis.',
+      'Conteúdos aqui são informativos; sua matrícula oficial continua sendo a que aparece no início e no perfil.',
+    ],
     accent: 'violet',
   },
   '/aluno/agenda': {
     title: 'Agenda',
-    subtitle: 'Aulas, eventos e compromissos acadêmicos.',
+    subtitle: 'Onde e quando você tem aula ou evento acadêmico.',
     bullets: [
-      'Veja datas, horários e modalidade (presencial/online).',
-      'Quando houver link de aula ao vivo no horário da aula, use o atalho exibido na agenda ou no início.',
+      'Veja data, horário de início e fim, local ou link, e se a atividade é presencial ou online.',
+      'Perto do horário, podem aparecer atalhos para entrar em aula ao vivo (quando a escola configurar).',
+      'Use a agenda para se organizar; se algo estiver errado (horário ou disciplina), avise a secretaria com calma.',
     ],
     accent: 'cyan',
   },
   '/aluno/frequencia': {
     title: 'Frequência',
-    subtitle: 'Suas presenças e faltas registradas nas aulas.',
-    bullets: ['Acompanhe percentual e detalhes por disciplina/evento.', 'Em caso de divergência, use Fale conosco.'],
+    subtitle: 'Seu registro de presenças e faltas nas aulas.',
+    bullets: [
+      'Acompanhe o que já foi lançado e, se a escola exibir, percentuais ou totais por disciplina.',
+      'Se notar falta indevida ou atraso na atualização, anote a data da aula e fale com a secretaria pelo Fale conosco.',
+    ],
     accent: 'emerald',
   },
   '/aluno/parcelas': {
     title: 'Minhas parcelas',
-    subtitle: 'Parcelas do contrato e pagamentos (quando o portal financeiro está ativo).',
+    subtitle: 'Suas parcelas e situação de pagamento (quando o portal financeiro está ativo na sua escola).',
     bullets: [
-      'Visualize vencimentos, valores e situação (pago / em aberto).',
-      'Indicadores no menu podem mostrar parcelas em atraso.',
+      'Consulte vencimentos, valores e se a parcela está paga ou em aberto.',
+      'O menu pode mostrar um número quando há parcelas em atraso — é um lembrete para você organizar ou falar com a secretaria.',
     ],
-    tip: 'Este item só aparece em alguns ambientes (ex.: hospedagem com financeiro habilitado).',
+    tip: 'Este menu só aparece em ambientes em que o financeiro está integrado ao portal.',
     accent: 'amber',
   },
   '/aluno/provas': {
     title: 'Provas',
-    subtitle: 'Provas por turma e tentativas realizadas.',
-    bullets: ['Inicie ou continue uma prova quando liberada.', 'Veja nota após correção, conforme regra da escola.'],
+    subtitle: 'Provas online ou agendadas que valem para a sua turma.',
+    bullets: [
+      'Abra a prova só quando estiver com tempo e conexão estáveis; leia as instruções antes de começar.',
+      'Algumas provas permitem uma ou mais tentativas; outras só uma — siga o que a tela indicar.',
+      'Depois da correção, você pode ver nota ou feedback conforme a regra da disciplina.',
+    ],
     accent: 'rose',
   },
   '/aluno/exercicios': {
     title: 'Exercícios',
-    subtitle: 'Listas interativas e possíveis bônus de nota.',
-    bullets: ['Responda questões por conjunto.', 'Bônus (quando existirem) entram na composição da disciplina.'],
+    subtitle: 'Listas e atividades que podem contar como prática ou bônus.',
+    bullets: [
+      'Responda por conjunto ou lista, salvando quando o sistema pedir.',
+      'Pontos extras (bônus), se existirem, entram na composição da nota conforme combinado na disciplina.',
+    ],
     accent: 'orange',
   },
   '/aluno/notas': {
     title: 'Notas e desempenho',
-    subtitle: 'Médias, composição (prova + prática + bônus) e boletim em PDF.',
+    subtitle: 'Suas notas, médias e situação em cada disciplina.',
     bullets: [
-      'Veja nota por disciplina, frequência e situação (aprovado/reprovado/em andamento).',
-      'Use “Baixar boletim” quando disponível.',
+      'Veja notas parciais, médias, frequência (se exibida) e situação (aprovado, em andamento, etc.).',
+      'Quando disponível, use “Baixar boletim” ou exportar PDF para guardar um comprovante.',
+      'Cada disciplina pode ter regras diferentes (prova, trabalho, bônus): em dúvida, pergunte ao professor ou coordenação.',
     ],
     accent: 'blue',
   },
   '/aluno/recados': {
     title: 'Recados',
-    subtitle: 'Comunicados da escola para você.',
-    bullets: ['Leia e marque como lidos.', 'Um número vermelho no menu indica recados não lidos.'],
+    subtitle: 'Avisos importantes da escola diretamente para você.',
+    bullets: [
+      'Leia os recados novos e marque como lidos quando terminar.',
+      'Um número vermelho no menu indica que ainda há recados não lidos.',
+    ],
     accent: 'slate',
   },
   '/aluno/documentos': {
     title: 'Documentos',
-    subtitle: 'Declarações, histórico e outros PDFs gerados pelo sistema.',
-    bullets: ['Gere ou baixe documentos liberados para o seu perfil.', 'Alguns documentos dependem de dados completos no cadastro.'],
+    subtitle: 'Declarações, históricos e outros PDFs liberados para o seu cadastro.',
+    bullets: [
+      'Gere ou baixe documentos que a escola disponibilizar para o seu perfil.',
+      'Se algum documento não aparecer, pode faltar dado no cadastro — atualize o perfil ou peça ajuda na secretaria.',
+    ],
     accent: 'violet',
   },
   '/aluno/contato': {
     title: 'Fale conosco',
-    subtitle: 'Canal de mensagens ou formulário para a secretaria/coordenação.',
-    bullets: ['Envie dúvidas sobre matrícula, notas ou acesso.', 'Informe turma e disciplina para agilizar o atendimento.'],
+    subtitle: 'Falar com a secretaria ou coordenação sem precisar ir pessoalmente.',
+    bullets: [
+      'Use para dúvidas sobre matrícula, notas, frequência, acesso ao portal ou documentos.',
+      'Sempre que possível, diga seu nome completo, turma e disciplina envolvida para o atendimento ser mais rápido.',
+    ],
     accent: 'emerald',
   },
   '/aluno/perfil': {
     title: 'Meu perfil',
-    subtitle: 'Seus dados e foto.',
-    bullets: ['Atualize telefone, endereço ou foto quando permitido.', 'Alteração de senha costuma usar o fluxo “esqueci minha senha” no login, conforme política da escola.'],
+    subtitle: 'Seus dados pessoais e foto no portal.',
+    bullets: [
+      'Mantenha telefone, e-mail e endereço atualizados para a escola conseguir falar com você.',
+      'Se puder alterar foto, use uma imagem nítida e adequada ao ambiente escolar.',
+      'Para trocar senha, use em geral o link “Esqueci minha senha” na tela de login, salvo orientação diferente da instituição.',
+    ],
     accent: 'orange',
   },
 };
@@ -221,11 +260,15 @@ export default function StudentManual() {
   const loginPath = getLoginPath();
 
   return (
-    <div className="space-y-10 pb-16 max-w-4xl mx-auto print:max-w-none print:space-y-6 print:pb-0">
-      <div className="hidden print:block">
-        <h1 className="text-2xl font-bold text-black">Manual do Aluno</h1>
-        <p className="text-sm text-black/80 mt-1">
-          Guia de acesso e uso do Portal do Aluno.
+    <div className="student-manual-print-root space-y-10 pb-16 max-w-4xl mx-auto print:max-w-none print:space-y-5 print:pb-6 print:bg-white">
+      <div className="hidden print:block border-b border-gray-300 pb-4 mb-4">
+        <h1 className="text-2xl font-bold text-gray-900">Manual do aluno</h1>
+        <p className="text-sm text-gray-700 mt-1">Guia para uso do Portal do Aluno (você, estudante).</p>
+        <p className="text-xs text-gray-600 mt-2">
+          Impresso em {new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })}
+        </p>
+        <p className="text-xs text-gray-600 mt-1">
+          Dica: no diálogo de impressão do navegador, escolha “Salvar como PDF” para gerar um arquivo.
         </p>
       </div>
 
@@ -240,7 +283,7 @@ export default function StudentManual() {
           }`}
         >
           <ArrowDownTrayIcon className="w-5 h-5" />
-          Baixar manual em PDF
+          Imprimir ou salvar em PDF
         </button>
       </div>
 
@@ -262,10 +305,16 @@ export default function StudentManual() {
             <div>
               <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Manual do aluno</h1>
               <p className="mt-2 text-white/90 text-sm md:text-base max-w-2xl leading-relaxed">
-                Guia ilustrado do Portal do Aluno: como entrar, como navegar e o que você encontra em cada seção. Use o
-                sumário abaixo para ir direto ao assunto.
+                Este texto é para <strong className="font-semibold text-white">você</strong>, estudante: como entrar no
+                portal, usar o menu e o que esperar em cada área. Use o sumário abaixo para ir direto ao assunto.
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
+                <a
+                  href="#para-voce"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-sm font-medium border border-white/30"
+                >
+                  Antes de começar
+                </a>
                 <a
                   href="#acesso"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-sm font-medium border border-white/30"
@@ -289,6 +338,40 @@ export default function StudentManual() {
           </div>
         </div>
       </div>
+
+      {/* Público-alvo + dicas rápidas */}
+      <section id="para-voce" className="scroll-mt-24 print:scroll-mt-0">
+        <h2 className={`text-xl font-bold flex items-center gap-2 ${isDark ? 'text-white' : 'text-gray-900'}`}>
+          <LightBulbIcon className="w-7 h-7 text-amber-400 shrink-0" />
+          Antes de começar
+        </h2>
+        <div
+          className={`mt-4 rounded-2xl p-6 border ${
+            isDark ? 'bg-white/5 border-white/15' : 'bg-amber-50/80 border-amber-100'
+          }`}
+        >
+          <div className={`space-y-3 text-sm leading-relaxed ${isDark ? 'text-blue-100/90' : 'text-gray-700'}`}>
+            <p>
+              <strong className={isDark ? 'text-white' : 'text-gray-900'}>Para quem é este manual:</strong> somente para
+              alunos que já têm acesso ao <strong>Portal do Aluno</strong>. Se você é funcionário ou professor, use o
+              painel da sua função — não é o foco deste guia.
+            </p>
+            <ul className="list-disc pl-5 space-y-2">
+              <li>
+                Use de preferência um <strong>navegador atualizado</strong> (Chrome, Edge, Firefox ou Safari) e conexão
+                estável para provas e vídeos.
+              </li>
+              <li>
+                Mantenha seu <strong>e-mail e telefone</strong> corretos no perfil; a escola usa esses dados para falar
+                com você.
+              </li>
+              <li>
+                O que cada escola exibe pode variar: itens de menu podem ser ocultados pelas configurações da instituição.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
 
       {/* Acesso */}
       <section id="acesso" className="scroll-mt-24 print:scroll-mt-0">
@@ -351,8 +434,9 @@ export default function StudentManual() {
         >
           <LightBulbIcon className="w-6 h-6 shrink-0 opacity-90" />
           <p className="text-sm leading-relaxed">
-            Depois do login, o sistema abre a <strong>área do estudante</strong>. Se você for professor ou equipe em
-            outro perfil, use o botão adequado na tela de login ou o menu “Voltar ao início” dentro do portal do aluno.
+            Depois do login, você entra na <strong>área do estudante</strong>. Se no mesmo computador outra pessoa usa
+            outro tipo de acesso (por exemplo, equipe), peça para sair do sistema ou use o perfil correto para não
+            misturar dados.
           </p>
         </div>
       </section>
@@ -441,7 +525,7 @@ export default function StudentManual() {
             return (
               <article
                 key={doc.path}
-                className={`rounded-2xl border overflow-hidden flex flex-col md:flex-row ${
+                className={`break-inside-avoid rounded-2xl border overflow-hidden flex flex-col md:flex-row ${
                   isDark ? 'bg-white/5 border-white/15' : 'bg-white border-orange-100 shadow-md'
                 }`}
               >

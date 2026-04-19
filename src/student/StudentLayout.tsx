@@ -353,9 +353,13 @@ export default function StudentLayout() {
   }
 
   return (
-    <div className={`min-h-screen ${isDark ? 'bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900' : 'bg-gradient-to-br from-orange-50 via-amber-50 to-yellow-50'}`}>
+    <div
+      className={`min-h-screen print:min-h-0 print:bg-white ${isDark ? 'bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900' : 'bg-gradient-to-br from-orange-50 via-amber-50 to-yellow-50'}`}
+    >
       {/* Sidebar: no mobile fica escondido e abre por overlay */}
-      <aside className={`fixed z-40 top-0 left-0 h-screen w-64 flex flex-col transition-transform duration-200 ease-in-out ${menuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isDark ? 'bg-white/10 backdrop-blur-xl border-r border-white/10' : 'bg-white border-r border-orange-200 shadow-lg'}`}>
+      <aside
+        className={`student-portal-sidebar fixed z-40 top-0 left-0 h-screen w-64 flex flex-col transition-transform duration-200 ease-in-out print:hidden ${menuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isDark ? 'bg-white/10 backdrop-blur-xl border-r border-white/10' : 'bg-white border-r border-orange-200 shadow-lg'}`}
+      >
         {/* Logo */}
         <div className={`h-16 flex items-center px-4 border-b ${isDark ? 'border-white/10' : 'border-orange-200'}`}>
           <div className="flex items-center gap-3">
@@ -476,9 +480,11 @@ export default function StudentLayout() {
         </div>
       </aside>
 
-      {/* Content: max-h-screen para rolagem ficar dentro do main no mobile */}
-      <div className="md:ml-64 min-h-screen max-h-screen flex flex-col">
-        <header className={`sticky top-0 z-20 h-16 flex items-center px-4 md:px-6 gap-3 ${isDark ? 'bg-white/5 backdrop-blur-xl border-b border-white/10' : 'bg-white/90 backdrop-blur border-b border-orange-200 shadow-sm'}`}>
+      {/* Content: max-h-screen para rolagem na tela; em @media print o CSS libera altura para imprimir tudo */}
+      <div className="student-portal-scroll-host md:ml-64 min-h-screen max-h-screen flex flex-col print:ml-0 print:min-h-0 print:max-h-none print:h-auto print:overflow-visible">
+        <header
+          className={`student-portal-header sticky top-0 z-20 h-16 flex items-center px-4 md:px-6 gap-3 print:hidden ${isDark ? 'bg-white/5 backdrop-blur-xl border-b border-white/10' : 'bg-white/90 backdrop-blur border-b border-orange-200 shadow-sm'}`}
+        >
           <button
             type="button"
             className={`md:hidden p-2 rounded-lg border shrink-0 ${isDark ? 'border-white/20 hover:bg-white/10 text-blue-300' : 'border-orange-200 hover:bg-orange-50 text-orange-600'}`}
@@ -509,14 +515,14 @@ export default function StudentLayout() {
             />
           )}
         </header>
-        <main className="p-4 md:p-6 pb-24 flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+        <main className="student-portal-main-scroll p-4 md:p-6 pb-24 flex-1 min-h-0 overflow-y-auto overflow-x-hidden print:overflow-visible print:max-h-none print:min-h-0 print:h-auto print:pb-6">
           <Outlet context={{ theme, isDark }} />
         </main>
       </div>
       {/* Overlay mobile: clicar fora fecha o menu */}
       {menuOpen && (
         <div
-          className="fixed inset-0 bg-black/50 z-30 md:hidden"
+          className="fixed inset-0 bg-black/50 z-30 md:hidden print:hidden"
           aria-hidden
           onClick={() => setMenuOpen(false)}
         />

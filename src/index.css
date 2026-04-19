@@ -478,4 +478,44 @@ html, body, #root {
     page-break-before: always;
     break-before: page;
   }
+
+  /*
+   * Portal do aluno: o main usa max-h-screen + overflow-y-auto na tela.
+   * Sem isto, o navegador imprime só o que cabe na viewport (≈1 página).
+   */
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .student-portal-scroll-host {
+    max-height: none !important;
+    min-height: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .student-portal-main-scroll {
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+  }
+
+  /* Manual do aluno: garantir texto legível ao imprimir com tema escuro na tela */
+  .student-manual-print-root {
+    color: #1f2937 !important;
+    background: #fff !important;
+  }
+  .student-manual-print-root h1,
+  .student-manual-print-root h2,
+  .student-manual-print-root h3 {
+    color: #111827 !important;
+  }
+  .student-manual-print-root p,
+  .student-manual-print-root li {
+    color: #374151 !important;
+  }
+  .student-manual-print-root a {
+    color: #c2410c !important;
+    text-decoration: underline;
+  }
 }
