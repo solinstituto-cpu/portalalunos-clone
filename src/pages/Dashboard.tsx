@@ -221,6 +221,8 @@ export default function Dashboard({ role }: { role?: string | null }) {
   const [userName, setUserName] = useState('');
   const [courseName, setCourseName] = useState('');
   const [turmaName, setTurmaName] = useState('');
+  /** Quantidade de matrículas além da primeira (texto “+ N outro(s)…”). */
+  const [moreEnrollmentsCount, setMoreEnrollmentsCount] = useState(0);
   const [schoolName, setSchoolName] = useState('');
   const [portalAlunoColor, setPortalAlunoColor] = useState<string | null>(() => {
     try {
@@ -310,6 +312,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
       setUserName(currentStudent.name || '');
       setCourseName(previewCourse?.name ?? '');
       setTurmaName(previewTurma?.name ?? '');
+      setMoreEnrollmentsCount(0);
       return;
     }
     const user = getCurrentUser();
@@ -320,17 +323,30 @@ export default function Dashboard({ role }: { role?: string | null }) {
       } else {
         setCourseName('');
         setTurmaName('');
+        setMoreEnrollmentsCount(0);
       }
     }
   }, [effectiveRole, isPreviewMode, currentStudent, previewCourse, previewTurma]);
 
   const loadStudentData = async (user: any) => {
     try {
-      const [courses, turmas] = await Promise.all([getCourses(), getTurmas()]);
+      const [courses, turmas, enrollments] = await Promise.all([
+        getCourses(),
+        getTurmas(),
+        getPortalStudentEnrollments(user.id),
+      ]);
+      if (enrollments.length > 0) {
+        const t0 = turmas.find((t: { id: string }) => t.id === enrollments[0].turma_id);
+        setTurmaName(t0?.name ?? '');
+        setCourseName(courses.find((c: { id: string }) => c.id === enrollments[0].course_id)?.name ?? '');
+        setMoreEnrollmentsCount(Math.max(0, enrollments.length - 1));
+        return;
+      }
       const course = courses.find((c: { id: string }) => c.id === user.courseId);
       const turma = turmas.find((t: { id: string }) => t.id === user.turmaId);
       if (course) setCourseName(course.name);
       if (turma) setTurmaName(turma.name);
+      setMoreEnrollmentsCount(0);
     } catch (e) {
       console.error('Erro ao carregar dados do aluno:', e);
     }
@@ -534,7 +550,14 @@ export default function Dashboard({ role }: { role?: string | null }) {
                 <div>
                   <h2 className="text-white font-semibold text-lg">{userName || 'Aluno'}</h2>
                   {turmaName ? (
-                    <p className="text-blue-200 text-sm truncate max-w-[min(100%,18rem)] sm:max-w-md">{turmaName}</p>
+                    <div className="text-left max-w-full sm:max-w-xl">
+                      <p className="text-blue-200 text-sm break-words leading-snug">{turmaName}</p>
+                      {moreEnrollmentsCount > 0 && (
+                        <p className="text-blue-300/90 text-xs mt-0.5">
+                          + {moreEnrollmentsCount} outro(s) curso(s)/turma(s)
+                        </p>
+                      )}
+                    </div>
                   ) : null}
                 </div>
               </div>

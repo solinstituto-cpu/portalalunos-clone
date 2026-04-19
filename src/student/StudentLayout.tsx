@@ -363,15 +363,22 @@ export default function StudentLayout() {
           </div>
         </div>
         
-        {/* Info do aluno — só turma para economizar espaço */}
+        {/* Info do aluno: turma completa + aviso se houver mais matrículas */}
         <div className={`shrink-0 p-4 border-b ${isDark ? 'border-white/10' : 'border-orange-200 bg-orange-50'}`}>
           <div className={`font-medium ${isDark ? 'text-white' : 'text-gray-900'}`}>
             {student.name}
           </div>
           {(enrollmentsList.length > 0 ? enrollmentsList[0].turma?.name : turma?.name) ? (
-            <div className={`text-sm mt-1 truncate ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
-              {enrollmentsList.length > 0 ? enrollmentsList[0].turma?.name : turma?.name}
-            </div>
+            <>
+              <div className={`text-sm mt-1 break-words leading-snug ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
+                {enrollmentsList.length > 0 ? enrollmentsList[0].turma?.name : turma?.name}
+              </div>
+              {enrollmentsList.length > 1 && (
+                <div className={`text-xs mt-1 ${isDark ? 'text-blue-400/90' : 'text-orange-600'}`}>
+                  + {enrollmentsList.length - 1} outro(s) curso(s)/turma(s)
+                </div>
+              )}
+            </>
           ) : null}
         </div>
 

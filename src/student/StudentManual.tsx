@@ -4,7 +4,6 @@ import {
   ArrowRightOnRectangleIcon,
   Bars3Icon,
   BookOpenIcon,
-  ArrowDownTrayIcon,
   SwatchIcon,
   EnvelopeIcon,
   KeyIcon,
@@ -242,7 +241,6 @@ function illustrationFor(path: string): 'sidebar' | 'list' | 'calendar' | 'grade
 export default function StudentManual() {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
-  const handlePrintManual = () => window.print();
 
   const menuForDoc = STUDENT_MENU_ITEMS.filter(
     (item) => item.path !== '/aluno/manual' && (isVercelPortal() || item.path !== '/aluno/parcelas')
@@ -267,21 +265,6 @@ export default function StudentManual() {
         <p className="text-xs text-gray-600 mt-1">
           Dica: no diálogo de impressão do navegador, escolha “Salvar como PDF” para gerar um arquivo.
         </p>
-      </div>
-
-      <div className="print:hidden flex justify-end">
-        <button
-          type="button"
-          onClick={handlePrintManual}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
-            isDark
-              ? 'bg-white/15 text-white hover:bg-white/25 border border-white/20'
-              : 'bg-orange-500 text-white hover:bg-orange-600 shadow'
-          }`}
-        >
-          <ArrowDownTrayIcon className="w-5 h-5" />
-          Imprimir ou salvar em PDF
-        </button>
       </div>
 
       {/* Cabeçalho */}
