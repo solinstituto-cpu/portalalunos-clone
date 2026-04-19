@@ -220,7 +220,7 @@ const DOCS_BY_PATH: Record<string, Omit<MenuDoc, 'path'>> = {
     bullets: [
       'Mantenha telefone, e-mail e endereço atualizados para a escola conseguir falar com você.',
       'Se puder alterar foto, use uma imagem nítida e adequada ao ambiente escolar.',
-      'Para trocar senha, use em geral o link “Esqueci minha senha” na tela de login, salvo orientação diferente da instituição.',
+      'A senha de acesso é seu CPF (só números). Se você tiver trocado a senha e não lembrar, use “Esqueci minha senha” na tela de login ou peça ajuda à secretaria.',
     ],
     accent: 'orange',
   },
@@ -416,9 +416,9 @@ export default function StudentManual() {
               <div>
                 <h3 className={`font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>2. Usuário e senha</h3>
                 <p className={`mt-1 text-sm leading-relaxed ${isDark ? 'text-blue-200/90' : 'text-gray-600'}`}>
-                  Em geral, use o <strong>e-mail cadastrado na matrícula</strong> como login. A senha é definida pela
-                  instituição (por exemplo, orientação de primeiro acesso ou recuperação por e-mail). Se não lembrar,
-                  peça ajuda à secretaria.
+                  Use o <strong>e-mail cadastrado na matrícula</strong> como usuário (login). A senha é o seu{' '}
+                  <strong>CPF somente com números</strong>, sem pontos e sem traço (onze dígitos). Se não conseguir entrar
+                  ou tiver alterado a senha antes e não lembrar, procure a secretaria.
                 </p>
               </div>
             </div>

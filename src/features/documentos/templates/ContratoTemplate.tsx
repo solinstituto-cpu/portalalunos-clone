@@ -1,7 +1,9 @@
 // =============================================
 // TEMPLATE: CONTRATO DE MATRÍCULA (editável por modalidade)
+// Layout em tabelas + estilos inline: html2pdf/html2canvas renderizam melhor que só Tailwind/grid.
 // =============================================
 
+import type { ReactNode } from 'react';
 import type { ContratoData, ContractClause } from '../types';
 
 interface Props {
@@ -34,7 +36,8 @@ function replacePlaceholders(text: string, data: ContratoData): string {
     CARGA_HORARIA: data.carga_horaria || '',
     VALOR_TOTAL_CURSO: data.valor_total_curso != null ? formatMoney(data.valor_total_curso) : '',
     VALOR_TOTAL_CURSO_COM_DESCONTO: data.valor_total_curso != null ? formatMoney(data.valor_total_curso) : '',
-    VALOR_TOTAL_CURSO_SEM_DESCONTO: data.valor_total_curso_sem_desconto != null ? formatMoney(data.valor_total_curso_sem_desconto) : '',
+    VALOR_TOTAL_CURSO_SEM_DESCONTO:
+      data.valor_total_curso_sem_desconto != null ? formatMoney(data.valor_total_curso_sem_desconto) : '',
     DISCIPLINAS: data.disciplina_names || '',
     VENDIDO_POR: data.vendido_por || '',
     RAZAO_SOCIAL: data.school_name || '',
@@ -57,9 +60,7 @@ function formatMoney(n: number | null | undefined): string {
 
 function formatDate(dateStr: string | undefined | null): string {
   if (!dateStr) return '';
-  // Se já está no formato dd/mm/aaaa, retorna como está
   if (/^\d{2}\/\d{2}\/\d{4}$/.test(dateStr)) return dateStr;
-  // Se está no formato ISO (aaaa-mm-dd ou aaaa-mm-ddThh:mm:ss)
   const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (match) {
     return `${match[3]}/${match[2]}/${match[1]}`;
@@ -67,93 +68,234 @@ function formatDate(dateStr: string | undefined | null): string {
   return dateStr;
 }
 
-export default function ContratoTemplate({ data, clauses }: Props) {
+/** Separa lista de disciplinas para exibição em lista (evita parágrafo corrido). */
+function parseDisciplinasList(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  const s = raw.trim();
+  if (s.includes(';')) {
+    return s
+      .split(';')
+      .map((x) => x.trim())
+      .filter(Boolean);
+  }
+  return s
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+const pdf = {
+  outer: {
+    width: '210mm',
+    minHeight: '297mm',
+    backgroundColor: '#ffffff',
+    padding: '14mm 16mm',
+    fontFamily: '"Segoe UI", system-ui, -apple-system, sans-serif',
+    fontSize: '11px',
+    lineHeight: 1.45,
+    color: '#1f2937',
+  } as const,
+  sectionHeader: {
+    backgroundColor: '#166534',
+    color: '#ffffff',
+    fontWeight: 700,
+    fontSize: '12px',
+    padding: '10px 12px',
+    textTransform: 'uppercase' as const,
+    letterSpacing: '0.02em',
+  },
+  table: {
+    width: '100%',
+    borderCollapse: 'collapse' as const,
+    marginBottom: '14px',
+    border: '1px solid #bbf7d0',
+  },
+  tdLabel: {
+    fontWeight: 600,
+    color: '#374151',
+    verticalAlign: 'top' as const,
+    width: '36%',
+    padding: '8px 10px',
+    borderBottom: '1px solid #e5e7eb',
+    backgroundColor: '#f9fafb',
+  },
+  tdValue: {
+    verticalAlign: 'top' as const,
+    padding: '8px 10px',
+    borderBottom: '1px solid #e5e7eb',
+  },
+  tdFull: {
+    padding: '10px 12px',
+    borderBottom: '1px solid #e5e7eb',
+    verticalAlign: 'top' as const,
+  },
+};
+
+function Row({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="w-[210mm] min-h-[297mm] bg-white p-8 font-sans text-gray-800 text-sm" id="contrato-template">
-      {/* Logo da instituição (mesmo lugar que os outros documentos: Configurações da Escola) */}
-      <div className="text-center mb-6 pb-4 border-b border-gray-200">
+    <tr>
+      <td style={pdf.tdLabel}>{label}</td>
+      <td style={pdf.tdValue}>{value}</td>
+    </tr>
+  );
+}
+
+export default function ContratoTemplate({ data, clauses }: Props) {
+  const disciplinasItems = parseDisciplinasList(data.disciplina_names);
+
+  return (
+    <div id="contrato-template" style={pdf.outer}>
+      {/* Cabeçalho: logo + título do documento */}
+      <div style={{ textAlign: 'center', marginBottom: '18px', paddingBottom: '14px', borderBottom: '2px solid #e5e7eb' }}>
         {data.school_logo ? (
-          <img src={data.school_logo} alt="Logo" className="h-16 object-contain mx-auto" />
+          <img src={data.school_logo} alt="Logo" style={{ maxHeight: '64px', objectFit: 'contain', margin: '0 auto' }} />
         ) : (
-          <div className="h-16 flex items-center justify-center">
-            <span className="text-xl font-bold text-gray-500">{data.school_name}</span>
-          </div>
+          <div style={{ fontSize: '18px', fontWeight: 700, color: '#4b5563' }}>{data.school_name}</div>
         )}
+        <div
+          style={{
+            marginTop: '12px',
+            fontSize: '14px',
+            fontWeight: 700,
+            color: '#111827',
+            letterSpacing: '0.04em',
+          }}
+        >
+          CONTRATO DE MATRÍCULA
+        </div>
       </div>
 
       {/* Informações gerais */}
-      <div className="mb-6">
-        <div className="bg-green-800 text-white px-4 py-2 font-semibold mb-3">
-          Informações gerais
-        </div>
-        <div className="grid grid-cols-2 gap-x-6 gap-y-2 bg-green-50 p-4 rounded-b border border-green-200 border-t-0">
-          <div><span className="text-gray-600">Matrícula:</span> {data.matricula || '-'}</div>
-          <div><span className="text-gray-600">Data Prevista Início:</span> {data.start_date || data.contract_date || '-'}</div>
-          <div><span className="text-gray-600">Curso Matriculado:</span> {data.course_name}</div>
-          <div><span className="text-gray-600">Modalidade:</span> {data.modalidade}</div>
-          <div><span className="text-gray-600">Valor Parcela (sem desconto):</span> {formatMoney(data.valor_sem_desconto ?? undefined) || '-'}</div>
-          <div><span className="text-gray-600">Valor Parcela (com desconto):</span> {formatMoney(data.valor_com_desconto ?? undefined) || '-'}</div>
-          <div><span className="text-gray-600">Valor matrícula:</span> {formatMoney(data.valor_matricula ?? undefined) || '-'}</div>
-          <div><span className="text-gray-600">Nº Parcelas:</span> {data.num_parcelas ?? '-'}</div>
-          <div><span className="text-gray-600">Data de Vencimento 1ª parcela:</span> {data.data_vencimento || '-'}</div>
-          <div><span className="text-gray-600">Valor Total do Curso (sem desconto):</span> {formatMoney(data.valor_total_curso_sem_desconto ?? undefined) || '-'}</div>
-          <div><span className="text-gray-600">Valor Total do Curso (com desconto):</span> {formatMoney(data.valor_total_curso ?? undefined) || '-'}</div>
-          <div><span className="text-gray-600">Carga Horária:</span> {data.carga_horaria || '-'}</div>
-          <div><span className="text-gray-600">Vendido por:</span> {data.vendido_por || '-'}</div>
-          <div className="col-span-2"><span className="text-gray-600">Disciplinas:</span> {data.disciplina_names || '-'}</div>
-        </div>
-      </div>
+      <table style={pdf.table} aria-label="Informações gerais">
+        <thead>
+          <tr>
+            <th colSpan={2} style={{ ...pdf.sectionHeader, textAlign: 'left' }}>
+              Informações gerais
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <Row label="Matrícula" value={data.matricula || '—'} />
+          <Row label="Data prevista de início" value={data.start_date || data.contract_date || '—'} />
+          <Row label="Curso matriculado" value={data.course_name || '—'} />
+          <Row label="Modalidade" value={data.modalidade || '—'} />
+          <Row label="Valor da parcela (sem desconto)" value={formatMoney(data.valor_sem_desconto ?? undefined) || '—'} />
+          <Row label="Valor da parcela (com desconto)" value={formatMoney(data.valor_com_desconto ?? undefined) || '—'} />
+          <Row label="Valor da matrícula" value={formatMoney(data.valor_matricula ?? undefined) || '—'} />
+          <Row label="Nº de parcelas" value={data.num_parcelas != null ? String(data.num_parcelas) : '—'} />
+          <Row label="Data de vencimento da 1ª parcela" value={data.data_vencimento || '—'} />
+          <Row
+            label="Valor total do curso (sem desconto)"
+            value={formatMoney(data.valor_total_curso_sem_desconto ?? undefined) || '—'}
+          />
+          <Row label="Valor total do curso (com desconto)" value={formatMoney(data.valor_total_curso ?? undefined) || '—'} />
+          <Row label="Carga horária" value={data.carga_horaria || '—'} />
+          <Row label="Vendido por" value={data.vendido_por || '—'} />
+          <tr>
+            <td colSpan={2} style={{ ...pdf.tdFull, backgroundColor: '#f9fafb' }}>
+              <div style={{ fontWeight: 600, color: '#374151', marginBottom: '8px' }}>Disciplinas</div>
+              {disciplinasItems.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: '20px', listStyleType: 'disc' }}>
+                  {disciplinasItems.map((d, i) => (
+                    <li key={i} style={{ marginBottom: '4px' }}>
+                      {d}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <span>{data.disciplina_names?.trim() || '—'}</span>
+              )}
+            </td>
+          </tr>
+        </tbody>
+      </table>
 
-      {/* Contratado (Escola) */}
-      <div className="mb-6">
-        <div className="bg-green-800 text-white px-4 py-2 font-semibold mb-3">
-          Contratado
-        </div>
-        <div className="bg-green-50 p-4 rounded-b border border-green-200 border-t-0 space-y-1">
-          <div><span className="text-gray-600">Razão Social:</span> {data.school_name}</div>
-          <div><span className="text-gray-600">Telefone:</span> {data.school_phone || '-'}</div>
-          <div><span className="text-gray-600">CNPJ:</span> {data.school_cnpj || '-'}</div>
-          <div><span className="text-gray-600">Endereço:</span> {data.school_address || '-'}</div>
-        </div>
-      </div>
+      {/* Contratado */}
+      <table style={pdf.table} aria-label="Contratado">
+        <thead>
+          <tr>
+            <th colSpan={2} style={{ ...pdf.sectionHeader, textAlign: 'left' }}>
+              Contratado (instituição)
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <Row label="Razão social" value={data.school_name || '—'} />
+          <Row label="Telefone" value={data.school_phone || '—'} />
+          <Row label="CNPJ" value={data.school_cnpj || '—'} />
+          <Row label="Endereço" value={data.school_address || '—'} />
+        </tbody>
+      </table>
 
-      {/* Contratante (Aluno) */}
-      <div className="mb-6">
-        <div className="bg-green-800 text-white px-4 py-2 font-semibold mb-3">
-          Contratante
-        </div>
-        <div className="bg-green-50 p-4 rounded-b border border-green-200 border-t-0 grid grid-cols-2 gap-x-6 gap-y-1">
-          <div><span className="text-gray-600">Nome:</span> {data.student_name}</div>
-          <div><span className="text-gray-600">Endereço:</span> {data.student_address || '-'}</div>
-          <div><span className="text-gray-600">CEP:</span> {data.student_zip_code || '-'}</div>
-          <div><span className="text-gray-600">Celular:</span> {data.student_phone || '-'}</div>
-          <div><span className="text-gray-600">E-mail:</span> {data.student_email || '-'}</div>
-          <div><span className="text-gray-600">Data Nascimento:</span> {formatDate(data.student_birth_date) || '-'}</div>
-          <div><span className="text-gray-600">CPF:</span> {data.student_cpf || '-'}</div>
-          <div><span className="text-gray-600">RG:</span> {data.student_rg || '-'}</div>
-        </div>
-      </div>
+      {/* Contratante */}
+      <table style={pdf.table} aria-label="Contratante">
+        <thead>
+          <tr>
+            <th colSpan={2} style={{ ...pdf.sectionHeader, textAlign: 'left' }}>
+              Contratante (aluno)
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <Row label="Nome completo" value={data.student_name || '—'} />
+          <Row label="Endereço" value={data.student_address || '—'} />
+          <Row label="CEP" value={data.student_zip_code || '—'} />
+          <Row label="Celular" value={data.student_phone || '—'} />
+          <Row label="E-mail" value={data.student_email || '—'} />
+          <Row label="Data de nascimento" value={formatDate(data.student_birth_date) || '—'} />
+          <Row label="CPF" value={data.student_cpf || '—'} />
+          <Row label="RG" value={data.student_rg || '—'} />
+        </tbody>
+      </table>
 
-      {/* Cláusulas (editáveis por modalidade) */}
+      {/* Cláusulas */}
       {clauses.length > 0 && (
-        <div className="mb-6">
-          <div className="bg-green-800 text-white px-4 py-2 font-semibold mb-3">
-            Cláusulas do contrato
-          </div>
-          <div className="space-y-4 border border-green-200 border-t-0 rounded-b p-4 bg-white">
+        <div style={{ marginBottom: '16px' }}>
+          <div style={{ ...pdf.sectionHeader, marginBottom: 0 }}>Cláusulas do contrato</div>
+          <div
+            style={{
+              border: '1px solid #bbf7d0',
+              borderTop: 'none',
+              padding: '14px 16px',
+              backgroundColor: '#ffffff',
+            }}
+          >
             {clauses.map((clause, idx) => (
-              <div key={clause.id || idx}>
-                {clause.title && (
-                  <p className="font-semibold text-gray-800 mb-1">{replacePlaceholders(clause.title, data)}</p>
-                )}
-                <p className="text-justify whitespace-pre-wrap text-gray-700">{replacePlaceholders(clause.body, data)}</p>
+              <div
+                key={clause.id || idx}
+                style={{
+                  marginBottom: idx < clauses.length - 1 ? '16px' : 0,
+                  paddingBottom: idx < clauses.length - 1 ? '16px' : 0,
+                  borderBottom: idx < clauses.length - 1 ? '1px solid #e5e7eb' : 'none',
+                }}
+              >
+                <p style={{ fontWeight: 700, margin: '0 0 8px', color: '#111827', fontSize: '11px' }}>
+                  {clause.title ? (
+                    replacePlaceholders(clause.title, data)
+                  ) : (
+                    <span style={{ color: '#6b7280' }}>Cláusula {idx + 1}</span>
+                  )}
+                </p>
+                <p
+                  style={{
+                    margin: 0,
+                    textAlign: 'justify',
+                    whiteSpace: 'pre-wrap',
+                    color: '#374151',
+                    lineHeight: 1.55,
+                  }}
+                >
+                  {replacePlaceholders(clause.body, data)}
+                </p>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      <p className="text-xs text-gray-500 mt-6">Documento gerado em {data.issue_date}</p>
+      <p style={{ fontSize: '9px', color: '#6b7280', marginTop: '20px', borderTop: '1px solid #e5e7eb', paddingTop: '10px' }}>
+        Documento gerado em {data.issue_date}
+      </p>
     </div>
   );
 }
