@@ -105,7 +105,9 @@ export default function Turmas() {
     maxStudents: '40',
     status: 'ativa',
     startDate: '',
-    endDate: ''
+    endDate: '',
+    portalInscricaoAtiva: false,
+    portalInscricaoTurmaOrigemIds: [] as string[],
   });
 
   useEffect(() => {
@@ -162,6 +164,10 @@ export default function Turmas() {
       alert('Nome e curso são obrigatórios!');
       return;
     }
+    if (formData.portalInscricaoAtiva && formData.portalInscricaoTurmaOrigemIds.length === 0) {
+      alert('Para disponibilizar inscrição no portal, selecione ao menos uma turma de origem (ou desmarque a opção).');
+      return;
+    }
 
     const turma: Partial<TurmaItem> = {
       id: editingTurma?.id,
@@ -176,7 +182,11 @@ export default function Turmas() {
       student_ids: editingTurma?.student_ids || [],
       status: formData.status,
       start_date: formData.startDate || null,
-      end_date: formData.endDate || null
+      end_date: formData.endDate || null,
+      portal_inscricao_ativa: formData.portalInscricaoAtiva,
+      portal_inscricao_turma_origem_ids: formData.portalInscricaoAtiva
+        ? [...new Set(formData.portalInscricaoTurmaOrigemIds.filter(Boolean))]
+        : [],
     };
 
     await upsertTurma(turma);
@@ -209,7 +219,9 @@ export default function Turmas() {
       maxStudents: '40',
       status: 'ativa',
       startDate: '',
-      endDate: ''
+      endDate: '',
+      portalInscricaoAtiva: false,
+      portalInscricaoTurmaOrigemIds: [],
     });
     setEditingTurma(null);
     setShowForm(false);
@@ -228,7 +240,11 @@ export default function Turmas() {
       maxStudents: turma.max_students?.toString() || '40',
       status: turma.status,
       startDate: turma.start_date ? turma.start_date.slice(0, 10) : '',
-      endDate: turma.end_date ? turma.end_date.slice(0, 10) : ''
+      endDate: turma.end_date ? turma.end_date.slice(0, 10) : '',
+      portalInscricaoAtiva: Boolean(turma.portal_inscricao_ativa),
+      portalInscricaoTurmaOrigemIds: Array.isArray(turma.portal_inscricao_turma_origem_ids)
+        ? [...turma.portal_inscricao_turma_origem_ids]
+        : [],
     });
     setEditingTurma(turma);
     setShowForm(true);
@@ -787,6 +803,71 @@ export default function Turmas() {
                 />
               </div>
 
+              <div className="border border-teal-200 rounded-lg p-4 bg-teal-50/50 space-y-3">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formData.portalInscricaoAtiva}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      setFormData({
+                        ...formData,
+                        portalInscricaoAtiva: on,
+                        portalInscricaoTurmaOrigemIds: on ? formData.portalInscricaoTurmaOrigemIds : [],
+                      });
+                    }}
+                    className="mt-1 w-4 h-4 text-teal-600 border-gray-300 rounded focus:ring-teal-500"
+                  />
+                  <span>
+                    <span className="block text-sm font-medium text-gray-800">Disponibilizar para inscrição no portal do aluno</span>
+                    <span className="block text-xs text-gray-600 mt-0.5">
+                      Marque de quais turmas o aluno precisa estar para poder se inscrever nesta turma. A matrícula fica como modalidade portal, sem gerar cobrança automática no financeiro.
+                    </span>
+                  </span>
+                </label>
+                {formData.portalInscricaoAtiva && (
+                  <div>
+                    <p className="text-sm font-medium text-gray-700 mb-2">Turmas de origem (alunos matriculados nelas podem solicitar esta turma)</p>
+                    <div className="border border-gray-300 rounded-lg p-3 bg-white max-h-40 overflow-y-auto space-y-2">
+                      {turmas.filter((t) => t.id !== editingTurma?.id).length === 0 ? (
+                        <p className="text-sm text-gray-500">Cadastre outras turmas para poder selecionar origens.</p>
+                      ) : (
+                        turmas
+                          .filter((t) => t.id !== editingTurma?.id)
+                          .map((t) => (
+                            <label key={t.id} className="flex items-center gap-2 cursor-pointer hover:bg-gray-50 p-1 rounded">
+                              <input
+                                type="checkbox"
+                                checked={formData.portalInscricaoTurmaOrigemIds.includes(t.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setFormData({
+                                      ...formData,
+                                      portalInscricaoTurmaOrigemIds: [...formData.portalInscricaoTurmaOrigemIds, t.id],
+                                    });
+                                  } else {
+                                    setFormData({
+                                      ...formData,
+                                      portalInscricaoTurmaOrigemIds: formData.portalInscricaoTurmaOrigemIds.filter((id) => id !== t.id),
+                                    });
+                                  }
+                                }}
+                                className="w-4 h-4 text-teal-600 border-gray-300 rounded focus:ring-teal-500"
+                              />
+                              <span className="text-sm text-gray-800">
+                                {t.name}{' '}
+                                <span className="text-gray-500">
+                                  ({courses.find((c) => c.id === t.course_id)?.name || '—'})
+                                </span>
+                              </span>
+                            </label>
+                          ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
                 <select
@@ -893,6 +974,15 @@ export default function Turmas() {
                           {turma.start_date && <>Início: {new Date(turma.start_date + 'T12:00:00').toLocaleDateString('pt-BR')}</>}
                           {turma.start_date && turma.end_date && ' • '}
                           {turma.end_date && <>Término: {new Date(turma.end_date + 'T12:00:00').toLocaleDateString('pt-BR')}</>}
+                        </div>
+                      )}
+                      {turma.portal_inscricao_ativa && (
+                        <div className="text-xs text-teal-700 mt-1">
+                          Inscrição no portal:{' '}
+                          {(Array.isArray(turma.portal_inscricao_turma_origem_ids)
+                            ? turma.portal_inscricao_turma_origem_ids.length
+                            : 0)}{' '}
+                          turma(s) de origem
                         </div>
                       )}
                     </td>

@@ -50,6 +50,7 @@ function shortPortalScreen(path: string | null): string {
   const map: Record<string, string> = {
     '/aluno': 'Início',
     '/aluno/manual': 'Manual',
+    '/aluno/inscricoes': 'Inscrições',
     '/aluno/materiais': 'Materiais',
     '/aluno/explorar-cursos': 'Explorar cursos',
     '/aluno/agenda': 'Agenda',

@@ -19,6 +19,7 @@ import { touchStudentPortalPresence } from '../lib/supabaseService';
 export const STUDENT_MENU_ITEMS = [
   { label: 'INÍCIO', path: '/aluno', icon: '🏠' },
   { label: 'MANUAL DO ALUNO', path: '/aluno/manual', icon: '📖' },
+  { label: 'INSCRIÇÕES', path: '/aluno/inscricoes', icon: '📝' },
   { label: 'MATERIAIS', path: '/aluno/materiais', icon: '📚' },
   { label: 'Vitrine de Cursos', path: '/aluno/explorar-cursos', icon: '🎬' },
   { label: 'AGENDA', path: '/aluno/agenda', icon: '📅' },
@@ -49,6 +50,7 @@ function studentPortalResourceLabel(pathname: string): string {
   const map: Record<string, string> = {
     '/aluno': 'Portal aluno — Início',
     '/aluno/manual': 'Portal aluno — Manual',
+    '/aluno/inscricoes': 'Portal aluno — Inscrições',
     '/aluno/materiais': 'Portal aluno — Materiais',
     '/aluno/explorar-cursos': 'Portal aluno — Explorar cursos',
     '/aluno/agenda': 'Portal aluno — Agenda',

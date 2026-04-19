@@ -74,6 +74,10 @@ export interface TurmaItem {
   shift?: 'manha' | 'tarde' | 'noite';
   max_students?: number;
   student_ids?: string[];
+  /** Se true, alunos de turmas em `portal_inscricao_turma_origem_ids` podem se inscrever pelo portal. */
+  portal_inscricao_ativa?: boolean;
+  /** Turmas cujos alunos podem pedir inscrição nesta turma. */
+  portal_inscricao_turma_origem_ids?: string[];
   status: 'ativa' | 'inativa' | 'concluida';
   start_date?: string | null; // Data de início da turma (YYYY-MM-DD)
   end_date?: string | null;   // Data de término da turma (YYYY-MM-DD)
@@ -370,11 +374,15 @@ export async function getTurmas(): Promise<TurmaItem[]> {
     console.error('Erro ao carregar turmas:', error);
     return [];
   }
-  return (data || []).map((row: any) => ({
+  return (data || []).map((row: Record<string, unknown>) => ({
     ...row,
-    disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : 
-                     (row.disciplina_id ? [row.disciplina_id] : [])
-  }));
+    disciplina_ids: Array.isArray(row.disciplina_ids) ? (row.disciplina_ids as string[]) :
+                     (row.disciplina_id ? [String(row.disciplina_id)] : []),
+    portal_inscricao_ativa: Boolean(row.portal_inscricao_ativa),
+    portal_inscricao_turma_origem_ids: Array.isArray(row.portal_inscricao_turma_origem_ids)
+      ? (row.portal_inscricao_turma_origem_ids as string[])
+      : [],
+  })) as TurmaItem[];
 }
 
 /** Monta o objeto só com campos aceitos pela tabela turmas, sem undefined/NaN. */
@@ -403,6 +411,12 @@ function buildTurmaRow(turma: Partial<TurmaItem>): Record<string, unknown> {
   if (turma.end_date && String(turma.end_date).trim()) row.end_date = turma.end_date;
   // IDs dos alunos matriculados na turma (lista gravada na própria turma)
   if (turma.student_ids !== undefined && Array.isArray(turma.student_ids)) row.student_ids = turma.student_ids;
+  if (turma.portal_inscricao_ativa !== undefined) row.portal_inscricao_ativa = Boolean(turma.portal_inscricao_ativa);
+  if (turma.portal_inscricao_turma_origem_ids !== undefined && Array.isArray(turma.portal_inscricao_turma_origem_ids)) {
+    row.portal_inscricao_turma_origem_ids = turma.portal_inscricao_turma_origem_ids.length
+      ? turma.portal_inscricao_turma_origem_ids
+      : [];
+  }
   return row;
 }
 
@@ -2416,7 +2430,8 @@ export async function updateStudentDisciplinasForTurma(
   studentRowId: string,
   turmaId: string,
   courseId: string,
-  disciplinaIds: string[]
+  disciplinaIds: string[],
+  options?: { newEnrollmentProgramType?: string }
 ): Promise<{ ok: boolean; message?: string }> {
   try {
     let { data: student } = await supabase
@@ -2476,7 +2491,10 @@ export async function updateStudentDisciplinasForTurma(
     if (idx < 0) {
       cids = [...cids, courseId];
       tids = [...tids, turmaId];
-      ex.push({ disciplina_ids: [...disciplinaIds], enrollment_program_type: 'curso_livre' });
+      ex.push({
+        disciplina_ids: [...disciplinaIds],
+        enrollment_program_type: options?.newEnrollmentProgramType || 'curso_livre',
+      });
       idx = tids.length - 1;
     } else {
       ex[idx] = { ...ex[idx], disciplina_ids: [...disciplinaIds] };
@@ -2633,6 +2651,105 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
   }
   
   return out;
+}
+
+/** Quantidade de matrículas na turma (para limite de vagas no portal). */
+export async function countMatriculadosNaTurma(turmaId: string): Promise<number> {
+  const list = await getEnrollmentsByTurma(turmaId);
+  return list.length;
+}
+
+/** `students.id` ou `users.id` vinculado em `students.user_id`. */
+async function resolveStudentRowForPortal(idOrUserId: string): Promise<StudentItem | null> {
+  let st = await getStudent(idOrUserId);
+  if (st) return st;
+  const { data, error } = await supabase
+    .from('students')
+    .select('*')
+    .eq('user_id', idOrUserId)
+    .maybeSingle();
+  if (error) {
+    console.error('resolveStudentRowForPortal:', error);
+    return null;
+  }
+  return data as StudentItem | null;
+}
+
+/**
+ * Turmas com inscrição pelo portal ativa, elegíveis para o aluno (turma de origem na lista) e com vaga.
+ */
+export async function getTurmasDisponiveisPortalInscricao(
+  studentRowId: string,
+  userAuthId: string
+): Promise<TurmaItem[]> {
+  const all = await getTurmas();
+  const enrolled = await getPortalStudentEnrollments(userAuthId);
+  const myTurmas = new Set<string>();
+  for (const e of enrolled) {
+    if (e.turma_id) myTurmas.add(e.turma_id);
+  }
+  const st = await resolveStudentRowForPortal(studentRowId);
+  if (st?.turma_id) myTurmas.add(st.turma_id);
+  for (const id of st?.turma_ids || []) myTurmas.add(id);
+
+  const out: TurmaItem[] = [];
+  for (const t of all) {
+    if (!t.portal_inscricao_ativa || t.status !== 'ativa') continue;
+    const origem = Array.isArray(t.portal_inscricao_turma_origem_ids) ? t.portal_inscricao_turma_origem_ids : [];
+    if (origem.length === 0) continue;
+    if (!origem.some((oid) => myTurmas.has(oid))) continue;
+    if (myTurmas.has(t.id)) continue;
+    const n = await countMatriculadosNaTurma(t.id);
+    const max = t.max_students;
+    if (max != null && max > 0 && n >= max) continue;
+    if (!t.course_id) continue;
+    out.push(t);
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+}
+
+/**
+ * Matricula o aluno na turma destino via portal (modalidade `portal_inscricao`, sem fluxo financeiro automático).
+ */
+export async function enrollStudentViaPortalInscricao(
+  studentRowId: string,
+  userAuthId: string,
+  turmaDestinoId: string
+): Promise<{ ok: boolean; message?: string }> {
+  const disponiveis = await getTurmasDisponiveisPortalInscricao(studentRowId, userAuthId);
+  if (!disponiveis.some((t) => t.id === turmaDestinoId)) {
+    return {
+      ok: false,
+      message: 'Esta turma não está disponível para sua inscrição, você já está nela ou não há vagas.',
+    };
+  }
+  const turmas = await getTurmas();
+  const dest = turmas.find((t) => t.id === turmaDestinoId);
+  if (!dest?.course_id) return { ok: false, message: 'Turma sem curso vinculado.' };
+  const discIds =
+    Array.isArray(dest.disciplina_ids) && dest.disciplina_ids.length > 0
+      ? [...dest.disciplina_ids]
+      : dest.disciplina_id
+        ? [dest.disciplina_id]
+        : [];
+
+  const r = await updateStudentDisciplinasForTurma(studentRowId, turmaDestinoId, dest.course_id, discIds, {
+    newEnrollmentProgramType: 'portal_inscricao',
+  });
+  if (!r.ok) return r;
+
+  const stRow = await resolveStudentRowForPortal(studentRowId);
+  const studentPk = stRow?.id;
+  if (!studentPk) {
+    return { ok: false, message: 'Aluno não encontrado na base de alunos.' };
+  }
+
+  const sid = [...(dest.student_ids || [])];
+  if (!sid.includes(studentPk)) {
+    sid.push(studentPk);
+    await upsertTurma({ id: dest.id, student_ids: sid });
+  }
+  return { ok: true };
 }
 
 /** Busca matrículas da tabela student_enrollments (com campos financeiros). */
