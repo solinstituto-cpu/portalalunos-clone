@@ -1,7 +1,7 @@
 import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { getLoginPath } from '../lib/basePath';
-import { getCourses, getTurmas, getDisciplinas, getPortalStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem, type StudentEnrollment } from '../lib/supabaseService';
+import { getCourses, getTurmas, getPortalStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem, type StudentEnrollment } from '../lib/supabaseService';
 import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
 import { getCurrentUser, logAccess } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
@@ -84,22 +84,6 @@ export default function StudentLayout() {
   const isDark = theme === 'dark';
 
   const [menuEnabledPaths, setMenuEnabledPaths] = useState<string[] | null>(null);
-
-  const formatEnrollmentPrimaryLabel = (entry?: { course: CourseItem; turma: TurmaItem; enrollment: StudentEnrollment } | null): string => {
-    if (!entry) return course?.name || 'Curso não informado';
-    const discIds = Array.isArray(entry.enrollment.disciplina_ids) ? entry.enrollment.disciplina_ids : [];
-    if (discIds.length === 0) return entry.course.name || 'Curso não informado';
-    const names = discIds
-      .map((id) => getDisciplinaNameById(id))
-      .filter(Boolean);
-    if (names.length === 0) return 'Disciplina contratada';
-    return names.length === 1 ? `Disciplina contratada: ${names[0]}` : `Disciplinas contratadas: ${names.join(', ')}`;
-  };
-
-  const getDisciplinaNameById = (id: string): string => {
-    return disciplinasById[id] || '';
-  };
-  const [disciplinasById, setDisciplinasById] = useState<Record<string, string>>({});
 
   const studentMenu = useMemo(() => {
     let base = isVercelPortal()
@@ -288,13 +272,11 @@ export default function StudentLayout() {
       };
       setStudent(studentData);
 
-      const [courses, turmas, disciplinas, enrollments] = await Promise.all([
+      const [courses, turmas, enrollments] = await Promise.all([
         getCourses(),
         getTurmas(),
-        getDisciplinas(),
         getPortalStudentEnrollments(currentUser.id)
       ]);
-      setDisciplinasById(Object.fromEntries(disciplinas.map((d) => [d.id, d.name])));
 
       if (enrollments.length > 0) {
         const list: Array<{ course: CourseItem; turma: TurmaItem; enrollment: StudentEnrollment }> = [];
@@ -389,11 +371,11 @@ export default function StudentLayout() {
           {enrollmentsList.length > 0 ? (
             <>
               <div className={`text-sm mt-1 ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
-                {formatEnrollmentPrimaryLabel(enrollmentsList[0])}
+                {enrollmentsList[0].course.name || 'Curso não informado'}
               </div>
-              {turma && (
+              {enrollmentsList[0].turma?.name && (
                 <div className={`text-xs mt-0.5 ${isDark ? 'text-blue-400' : 'text-orange-500'}`}>
-                  {turma.name}
+                  {enrollmentsList[0].turma.name}
                 </div>
               )}
               {enrollmentsList.length > 1 && (

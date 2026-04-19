@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
 import { useTheme } from '../contexts/ThemeContext';
 import { useMenuPrimaryColor } from '../hooks/useMenuPrimaryColor';
@@ -97,7 +97,23 @@ const alunoCards = [
     color: 'from-blue-500 to-indigo-600',
     bgLight: 'from-blue-50 to-indigo-100',
     icon: '🏠',
-    description: 'Página inicial do aluno'
+    description: 'Página inicial do aluno',
+  },
+  {
+    label: 'Manual do Aluno',
+    path: '/aluno/manual',
+    color: 'from-amber-500 to-orange-600',
+    bgLight: 'from-amber-50 to-orange-100',
+    icon: '📖',
+    description: 'Acesso, menus e dicas do portal',
+  },
+  {
+    label: 'Inscrições',
+    path: '/aluno/inscricoes',
+    color: 'from-teal-500 to-emerald-600',
+    bgLight: 'from-teal-50 to-emerald-100',
+    icon: '📝',
+    description: 'Solicitar matrícula em turmas liberadas',
   },
   {
     label: 'Materiais',
@@ -105,7 +121,15 @@ const alunoCards = [
     color: 'from-violet-500 to-purple-600',
     bgLight: 'from-violet-50 to-purple-100',
     icon: '📚',
-    description: 'Vídeos, PDFs e arquivos'
+    description: 'Vídeos, PDFs e arquivos',
+  },
+  {
+    label: 'Vitrine de Cursos',
+    path: '/aluno/explorar-cursos',
+    color: 'from-fuchsia-500 to-pink-600',
+    bgLight: 'from-fuchsia-50 to-pink-100',
+    icon: '🎬',
+    description: 'Cursos e conteúdos da instituição',
   },
   {
     label: 'Agenda',
@@ -113,7 +137,7 @@ const alunoCards = [
     color: 'from-emerald-500 to-teal-600',
     bgLight: 'from-emerald-50 to-teal-100',
     icon: '📅',
-    description: 'Calendário de aulas'
+    description: 'Calendário de aulas',
   },
   {
     label: 'Frequência',
@@ -121,15 +145,32 @@ const alunoCards = [
     color: 'from-amber-500 to-orange-600',
     bgLight: 'from-amber-50 to-orange-100',
     icon: '✅',
-    description: 'Controle de presença'
+    description: 'Controle de presença',
+  },
+  {
+    label: 'Minhas Parcelas',
+    path: '/aluno/parcelas',
+    color: 'from-yellow-500 to-amber-600',
+    bgLight: 'from-yellow-50 to-amber-100',
+    icon: '💰',
+    description: 'Parcelas e pagamentos',
+    badgeKey: 'parcelasAtraso',
   },
   {
     label: 'Provas',
     path: '/aluno/provas',
     color: 'from-rose-500 to-red-600',
     bgLight: 'from-rose-50 to-red-100',
-    icon: '📝',
-    description: 'Avaliações online'
+    icon: '📋',
+    description: 'Avaliações online',
+  },
+  {
+    label: 'Exercícios',
+    path: '/aluno/exercicios',
+    color: 'from-lime-500 to-green-600',
+    bgLight: 'from-lime-50 to-green-100',
+    icon: '🎯',
+    description: 'Listas e atividades',
   },
   {
     label: 'Notas',
@@ -137,16 +178,7 @@ const alunoCards = [
     color: 'from-cyan-500 to-blue-600',
     bgLight: 'from-cyan-50 to-blue-100',
     icon: '🏆',
-    description: 'Boletim e resultados'
-  },
-  {
-    label: 'Minhas Parcelas',
-    path: '/aluno/parcelas',
-    color: 'from-amber-500 to-yellow-600',
-    bgLight: 'from-amber-50 to-yellow-100',
-    icon: '💰',
-    description: 'Parcelas e pagamentos',
-    badgeKey: 'parcelasAtraso',
+    description: 'Boletim e resultados',
   },
   {
     label: 'Recados',
@@ -163,7 +195,23 @@ const alunoCards = [
     color: 'from-sky-500 to-blue-600',
     bgLight: 'from-sky-50 to-blue-100',
     icon: '📄',
-    description: 'Boletim, declarações e mais',
+    description: 'Declarações e PDFs',
+  },
+  {
+    label: 'Fale Conosco',
+    path: '/aluno/contato',
+    color: 'from-orange-500 to-red-500',
+    bgLight: 'from-orange-50 to-red-100',
+    icon: '☎️',
+    description: 'Falar com a escola',
+  },
+  {
+    label: 'Meu Perfil',
+    path: '/aluno/perfil',
+    color: 'from-slate-500 to-gray-700',
+    bgLight: 'from-slate-50 to-gray-100',
+    icon: '👤',
+    description: 'Dados e foto',
   },
 ];
 
@@ -184,6 +232,17 @@ export default function Dashboard({ role }: { role?: string | null }) {
   });
   const [, setUserRefresh] = useState(0);
 
+  /** Mesma regra do StudentLayout: whitelist em portal_aluno_menu_enabled; null ou [] = todos. */
+  const [menuEnabledPaths, setMenuEnabledPaths] = useState<string[] | null>(null);
+
+  const studentPortalCards = useMemo(() => {
+    let base = isVercelPortal()
+      ? [...alunoCards]
+      : alunoCards.filter((c) => c.path !== '/aluno/parcelas');
+    if (menuEnabledPaths === null || menuEnabledPaths.length === 0) return base;
+    return base.filter((c) => menuEnabledPaths.includes(c.path));
+  }, [menuEnabledPaths]);
+
   // Quick Stats do dashboard do aluno (aulas esta semana, frequência, materiais novos)
   const [statsAulasSemana, setStatsAulasSemana] = useState<number | null>(null);
   const [statsFrequencia, setStatsFrequencia] = useState<{ presentes: number; total: number } | null>(null);
@@ -198,7 +257,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
     return () => window.removeEventListener('currentUserUpdated', handler);
   }, []);
 
-  // Carregar nome da instituição e cor do portal (Configurações da Escola) - carrega antes de exibir para evitar flash
+  // Carregar nome da instituição, cor do portal e menu do aluno (Configurações da Escola)
   useEffect(() => {
     import('../features/documentos/services/documentService').then(({ getSchoolSettings }) => {
       getSchoolSettings().then((settings) => {
@@ -213,11 +272,32 @@ export default function Dashboard({ role }: { role?: string | null }) {
           }
         } catch { /* ignore */ }
         setPortalAlunoColor(color);
+        const enabled = settings?.portal_aluno_menu_enabled;
+        setMenuEnabledPaths(Array.isArray(enabled) && enabled.length > 0 ? enabled : []);
       }).catch(() => {
         const fallback = '#1e3a8a';
         setPortalAlunoColor(fallback);
+        setMenuEnabledPaths([]);
       });
-    }).catch(() => setPortalAlunoColor('#1e3a8a'));
+    }).catch(() => {
+      setPortalAlunoColor('#1e3a8a');
+      setMenuEnabledPaths([]);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onSaved = () => {
+      import('../features/documentos/services/documentService').then(({ getSchoolSettings }) => {
+        getSchoolSettings()
+          .then((s) => {
+            const enabled = s?.portal_aluno_menu_enabled;
+            setMenuEnabledPaths(Array.isArray(enabled) && enabled.length > 0 ? enabled : []);
+          })
+          .catch(() => setMenuEnabledPaths([]));
+      });
+    };
+    window.addEventListener('schoolSettingsSaved', onSaved);
+    return () => window.removeEventListener('schoolSettingsSaved', onSaved);
   }, []);
 
   // Normaliza o role e aplica modo preview (evita crash se role for undefined)
@@ -410,9 +490,7 @@ export default function Dashboard({ role }: { role?: string | null }) {
   } else if (effectiveRole === 'funcionario' || effectiveRole === 'coordenador') {
     visibleCards = [adminCards[0], adminCards[1]];
   } else {
-    visibleCards = isVercelPortal()
-      ? alunoCards
-      : alunoCards.filter((c) => c.path !== '/aluno/parcelas');
+    visibleCards = studentPortalCards;
   }
 
   const handleLogout = async () => {
@@ -496,21 +574,27 @@ export default function Dashboard({ role }: { role?: string | null }) {
                 <button
                   key={card.label}
                   onClick={() => navigate(card.path)}
-                  className="group relative overflow-hidden rounded-2xl bg-white/10 backdrop-blur-sm border border-white/20 p-6 hover:bg-white/20 transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl"
+                  className="group relative overflow-hidden rounded-2xl bg-white/10 backdrop-blur-sm border border-white/20 p-4 md:p-5 hover:bg-white/20 transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl text-left"
                   style={{ animationDelay: `${index * 100}ms` }}
                 >
                   {badgeCount > 0 && (
-                    <span className="absolute top-4 right-4 min-w-[24px] h-6 px-2 flex items-center justify-center rounded-full bg-red-500 text-white text-xs font-bold shadow-lg">
+                    <span className="absolute top-2.5 right-9 z-10 min-w-[24px] h-6 px-2 flex items-center justify-center rounded-full bg-red-500 text-white text-xs font-bold shadow-lg">
                       {badgeCount > 99 ? '99+' : badgeCount}
                     </span>
                   )}
                   <div className={`absolute inset-0 bg-gradient-to-br ${card.color} opacity-0 group-hover:opacity-20 transition-opacity duration-300`} />
-                  <div className={`w-14 h-14 rounded-xl bg-gradient-to-br ${card.color} flex items-center justify-center text-2xl mb-4 shadow-lg group-hover:scale-110 transition-transform duration-300`}>
-                    {card.icon}
+                  <div className={`relative flex gap-3 items-center ${badgeCount > 0 ? 'pr-14' : 'pr-7'}`}>
+                    <div
+                      className={`w-12 h-12 shrink-0 rounded-xl bg-gradient-to-br ${card.color} flex items-center justify-center text-xl shadow-lg group-hover:scale-105 transition-transform duration-300`}
+                    >
+                      {card.icon}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-white font-semibold text-sm md:text-base leading-tight mb-0.5">{card.label}</h3>
+                      <p className="text-blue-200/90 text-xs leading-snug line-clamp-2">{card.description}</p>
+                    </div>
                   </div>
-                  <h3 className="text-white font-semibold text-lg mb-1 text-left">{card.label}</h3>
-                  <p className="text-blue-200 text-sm text-left">{card.description}</p>
-                  <div className="absolute top-6 right-6 text-white/40 group-hover:text-white/80 group-hover:translate-x-1 transition-all duration-300">
+                  <div className="absolute top-1/2 -translate-y-1/2 right-3 text-white/40 group-hover:text-white/80 group-hover:translate-x-0.5 transition-all duration-300">
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                     </svg>
