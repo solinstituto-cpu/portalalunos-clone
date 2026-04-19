@@ -533,10 +533,9 @@ export default function Dashboard({ role }: { role?: string | null }) {
                 </div>
                 <div>
                   <h2 className="text-white font-semibold text-lg">{userName || 'Aluno'}</h2>
-                  <p className="text-blue-200 text-sm">
-                    {courseName && <span>{courseName}</span>}
-                    {turmaName && <span className="ml-2">• {turmaName}</span>}
-                  </p>
+                  {turmaName ? (
+                    <p className="text-blue-200 text-sm truncate max-w-[min(100%,18rem)] sm:max-w-md">{turmaName}</p>
+                  ) : null}
                 </div>
               </div>
               <button 

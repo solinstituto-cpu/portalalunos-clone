@@ -453,7 +453,7 @@ export default function StudentManual() {
             <div className={`text-xs font-semibold px-4 py-2 border-b ${isDark ? 'border-white/10 text-slate-300' : 'border-slate-200 text-slate-600'}`}>
               Ilustração — layout típico no computador
             </div>
-            <div className="p-4 flex gap-3 min-h-[200px]">
+            <div className="p-4 flex gap-3 min-h-[200px] print:min-h-0">
               <div
                 className={`w-24 shrink-0 rounded-xl flex flex-col gap-2 p-2 ${
                   isDark ? 'bg-white/10' : 'bg-white shadow-sm border border-slate-100'
@@ -522,7 +522,7 @@ export default function StudentManual() {
             return (
               <article
                 key={doc.path}
-                className={`break-inside-avoid rounded-2xl border overflow-hidden flex flex-col md:flex-row ${
+                className={`break-inside-avoid print:break-inside-auto rounded-2xl border overflow-hidden flex flex-col md:flex-row ${
                   isDark ? 'bg-white/5 border-white/15' : 'bg-white border-orange-100 shadow-md'
                 }`}
               >

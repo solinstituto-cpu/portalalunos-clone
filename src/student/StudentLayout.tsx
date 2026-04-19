@@ -340,7 +340,7 @@ export default function StudentLayout() {
     >
       {/* Sidebar: no mobile fica escondido e abre por overlay */}
       <aside
-        className={`student-portal-sidebar fixed z-40 top-0 left-0 h-screen w-64 flex flex-col transition-transform duration-200 ease-in-out print:hidden ${menuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isDark ? 'bg-white/10 backdrop-blur-xl border-r border-white/10' : 'bg-white border-r border-orange-200 shadow-lg'}`}
+        className={`student-portal-sidebar fixed z-40 top-0 left-0 h-[100dvh] max-h-[100dvh] w-64 flex flex-col min-h-0 overflow-hidden transition-transform duration-200 ease-in-out print:hidden ${menuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isDark ? 'bg-white/10 backdrop-blur-xl border-r border-white/10' : 'bg-white border-r border-orange-200 shadow-lg'}`}
       >
         {/* Logo */}
         <div className={`h-16 flex items-center px-4 border-b ${isDark ? 'border-white/10' : 'border-orange-200'}`}>
@@ -363,42 +363,19 @@ export default function StudentLayout() {
           </div>
         </div>
         
-        {/* Info do aluno */}
-        <div className={`p-4 border-b ${isDark ? 'border-white/10' : 'border-orange-200 bg-orange-50'}`}>
+        {/* Info do aluno — só turma para economizar espaço */}
+        <div className={`shrink-0 p-4 border-b ${isDark ? 'border-white/10' : 'border-orange-200 bg-orange-50'}`}>
           <div className={`font-medium ${isDark ? 'text-white' : 'text-gray-900'}`}>
             {student.name}
           </div>
-          {enrollmentsList.length > 0 ? (
-            <>
-              <div className={`text-sm mt-1 ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
-                {enrollmentsList[0].course.name || 'Curso não informado'}
-              </div>
-              {enrollmentsList[0].turma?.name && (
-                <div className={`text-xs mt-0.5 ${isDark ? 'text-blue-400' : 'text-orange-500'}`}>
-                  {enrollmentsList[0].turma.name}
-                </div>
-              )}
-              {enrollmentsList.length > 1 && (
-                <div className={`text-xs mt-1 ${isDark ? 'text-blue-400/80' : 'text-orange-500'}`}>
-                  + {enrollmentsList.length - 1} outro(s) curso(s)/turma(s)
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <div className={`text-sm mt-1 ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
-                {course?.name || 'Curso não informado'}
-              </div>
-              {turma && (
-                <div className={`text-xs mt-0.5 ${isDark ? 'text-blue-400' : 'text-orange-500'}`}>
-                  {turma.name}
-                </div>
-              )}
-            </>
-          )}
+          {(enrollmentsList.length > 0 ? enrollmentsList[0].turma?.name : turma?.name) ? (
+            <div className={`text-sm mt-1 truncate ${isDark ? 'text-blue-300' : 'text-orange-600'}`}>
+              {enrollmentsList.length > 0 ? enrollmentsList[0].turma?.name : turma?.name}
+            </div>
+          ) : null}
         </div>
 
-        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+        <nav className="p-3 space-y-1 flex-1 min-h-0 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]">
           <Link
             to="/dashboard"
             onClick={() => setMenuOpen(false)}
@@ -463,7 +440,7 @@ export default function StudentLayout() {
       </aside>
 
       {/* Content: max-h-screen para rolagem na tela; em @media print o CSS libera altura para imprimir tudo */}
-      <div className="student-portal-scroll-host md:ml-64 min-h-screen max-h-screen flex flex-col print:ml-0 print:min-h-0 print:max-h-none print:h-auto print:overflow-visible">
+      <div className="student-portal-scroll-host md:ml-64 h-[100dvh] max-h-[100dvh] min-h-0 flex flex-col print:ml-0 print:min-h-0 print:max-h-none print:h-auto print:overflow-visible">
         <header
           className={`student-portal-header sticky top-0 z-20 h-16 flex items-center px-4 md:px-6 gap-3 print:hidden ${isDark ? 'bg-white/5 backdrop-blur-xl border-b border-white/10' : 'bg-white/90 backdrop-blur border-b border-orange-200 shadow-sm'}`}
         >
@@ -497,7 +474,7 @@ export default function StudentLayout() {
             />
           )}
         </header>
-        <main className="student-portal-main-scroll p-4 md:p-6 pb-24 flex-1 min-h-0 overflow-y-auto overflow-x-hidden print:overflow-visible print:max-h-none print:min-h-0 print:h-auto print:pb-6">
+        <main className="student-portal-main-scroll p-4 md:p-6 pb-24 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain [-webkit-overflow-scrolling:touch] print:overflow-visible print:max-h-none print:min-h-0 print:h-auto print:pb-6">
           <Outlet context={{ theme, isDark }} />
         </main>
       </div>

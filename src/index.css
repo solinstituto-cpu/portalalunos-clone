@@ -480,12 +480,15 @@ html, body, #root {
   }
 
   /*
-   * Portal do aluno: o main usa max-h-screen + overflow-y-auto na tela.
-   * Sem isto, o navegador imprime só o que cabe na viewport (≈1 página).
+   * Portal do aluno + manual: html/body/#root com height:100% na tela cortam
+   * o fluxo na impressão — o navegador só “vê” uma viewport (≈1 página).
    */
   html,
-  body {
+  body,
+  #root {
     height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
     overflow: visible !important;
   }
   .student-portal-scroll-host {
@@ -497,7 +500,12 @@ html, body, #root {
   .student-portal-main-scroll {
     overflow: visible !important;
     max-height: none !important;
+    min-height: 0 !important;
     height: auto !important;
+  }
+  .student-manual-print-root {
+    overflow: visible !important;
+    max-height: none !important;
   }
 
   /* Manual do aluno: garantir texto legível ao imprimir com tema escuro na tela */
