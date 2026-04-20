@@ -150,9 +150,18 @@ export default function ListaChamadaTemplate({ data }: Props) {
           </div>
         </div>
         <div className="text-center">
+          {data.coordinator_signature_url ? (
+            <div className="h-14 flex items-end justify-center mb-2">
+              <img
+                src={data.coordinator_signature_url}
+                alt="Assinatura da Coordenação"
+                className="max-h-12 w-auto object-contain"
+              />
+            </div>
+          ) : null}
           <div className="border-t-2 border-gray-400 pt-2 mt-12">
-            <p className="font-semibold">_________________________</p>
-            <p className="text-sm text-gray-600">Coordenação Pedagógica</p>
+            <p className="font-semibold">{data.coordinator_name || 'Coordenação Pedagógica'}</p>
+            <p className="text-sm text-gray-600">{data.school_name}</p>
           </div>
         </div>
       </div>

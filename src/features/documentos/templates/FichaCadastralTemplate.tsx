@@ -257,8 +257,17 @@ export default function FichaCadastralTemplate({ data }: Props) {
           </div>
         </div>
         <div className="text-center">
+          {data.coordinator_signature_url ? (
+            <div className="h-14 flex items-end justify-center mb-2">
+              <img
+                src={data.coordinator_signature_url}
+                alt="Assinatura da Secretaria"
+                className="max-h-12 w-auto object-contain"
+              />
+            </div>
+          ) : null}
           <div className="border-t-2 border-gray-400 pt-2 mt-8">
-            <p className="font-semibold">Secretaria</p>
+            <p className="font-semibold">{data.coordinator_name || 'Secretaria'}</p>
             <p className="text-sm text-gray-600">{data.school_name}</p>
           </div>
         </div>

@@ -108,8 +108,17 @@ export default function FichaMatriculaTemplate({ data }: Props) {
           </div>
         </div>
         <div className="text-center">
+          {data.coordinator_signature_url ? (
+            <div className="h-14 flex items-end justify-center mb-2">
+              <img
+                src={data.coordinator_signature_url}
+                alt="Assinatura da Secretaria"
+                className="max-h-12 w-auto object-contain"
+              />
+            </div>
+          ) : null}
           <div className="border-t border-gray-400 pt-2">
-            <p className="font-medium">Assinatura da Secretaria</p>
+            <p className="font-medium">{data.coordinator_name || 'Assinatura da Secretaria'}</p>
           </div>
         </div>
       </div>

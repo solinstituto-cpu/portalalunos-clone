@@ -62,6 +62,7 @@ interface SupabaseCourse {
   id: string;
   name: string;
   duration_months?: number;
+  workload_hours?: number | null;
 }
 
 interface SupabaseTurma {
@@ -455,6 +456,13 @@ function generateMatricula(id: string, createdAt: string): string {
   return `${year}${idPart}`;
 }
 
+function resolveCourseWorkloadHours(courseWorkload: number | null | undefined, fallbackWorkload: number): number {
+  if (typeof courseWorkload === 'number' && Number.isFinite(courseWorkload) && courseWorkload > 0) {
+    return courseWorkload;
+  }
+  return fallbackWorkload;
+}
+
 // =============================================
 // MONTAR DADOS PARA CADA TIPO DE DOCUMENTO
 // =============================================
@@ -627,7 +635,10 @@ export async function buildBoletimData(studentId: string, period?: string, conte
     ? disciplinas.reduce((sum: number, d: { frequency: number }) => sum + d.frequency, 0) / disciplinas.length
     : 0;
   
-  const total_workload = disciplinas.reduce((sum: number, d: { workload: number }) => sum + d.workload, 0);
+  const total_workload = resolveCourseWorkloadHours(
+    course?.workload_hours,
+    disciplinas.reduce((sum: number, d: { workload: number }) => sum + d.workload, 0)
+  );
 
   const now = new Date();
   const currentPeriod = period || `${now.getFullYear()}.${now.getMonth() < 6 ? 1 : 2}`;
@@ -766,7 +777,10 @@ export async function buildHistoricoData(studentId: string, context?: DocumentCo
     };
   }));
 
-  const total_workload = disciplinas.reduce((sum: number, d: { workload: number }) => sum + d.workload, 0);
+  const total_workload = resolveCourseWorkloadHours(
+    course?.workload_hours,
+    disciplinas.reduce((sum: number, d: { workload: number }) => sum + d.workload, 0)
+  );
   const average_grade = disciplinas.length > 0
     ? disciplinas.reduce((sum: number, d: { grade: number }) => sum + d.grade, 0) / disciplinas.length
     : 0;
@@ -1051,6 +1065,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
   const courseDisciplinas = (disciplinas as SupabaseDisciplina[] | null)?.filter((d: SupabaseDisciplina) => d.course_id === courseId) || [];
   const disciplinaNames = courseDisciplinas.map((d: { name: string }) => d.name).join(', ');
   const cargaHoraria = courseDisciplinas.reduce((s: number, d: { hours?: number }) => s + (d.hours || 0), 0);
+  const courseWorkloadHours = resolveCourseWorkloadHours(course?.workload_hours, cargaHoraria);
 
   const now = new Date();
   
@@ -1097,7 +1112,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     shift: turma?.shift === 'manha' ? 'Manhã' : turma?.shift === 'tarde' ? 'Tarde' : turma?.shift === 'noite' ? 'Noite' : undefined,
     modalidade: modalidade || 'Pós-Graduação',
     disciplina_names: disciplinaNames || undefined,
-    carga_horaria: cargaHoraria ? `${cargaHoraria} horas` : undefined,
+    carga_horaria: courseWorkloadHours ? `${courseWorkloadHours} horas` : undefined,
     num_parcelas: financeData.num_parcelas,
     valor_sem_desconto: financeData.valor_sem_desconto,
     valor_com_desconto: financeData.valor_com_desconto,
@@ -1121,6 +1136,8 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     school_address: fullAddress || undefined,
     school_phone: school?.phone,
     school_logo: school?.logo_url,
+    director_name: school?.director_name,
+    director_signature_url: school?.director_signature_url,
     contract_date: now.toLocaleDateString('pt-BR'),
     start_date: dataVencimento ? formatDate(dataVencimento) : undefined,
     issue_date: now.toLocaleDateString('pt-BR')
@@ -1218,6 +1235,8 @@ export async function buildFichaMatriculaData(studentId: string, context?: Docum
     enrollment_date: enrollment?.created_at ? new Date(enrollment.created_at).toLocaleDateString('pt-BR') : undefined,
     school_name: school?.name || '',
     school_logo: school?.logo_url,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
     issue_date: now.toLocaleDateString('pt-BR'),
   };
 }
@@ -1291,6 +1310,8 @@ export async function buildTermoQuitacaoData(studentId: string, context?: Docume
     school_cnpj: school?.cnpj,
     school_address: fullAddress || undefined,
     school_logo: school?.logo_url,
+    director_name: school?.director_name,
+    director_signature_url: school?.director_signature_url,
     issue_date: now.toLocaleDateString('pt-BR'),
   };
 }
@@ -1357,7 +1378,10 @@ export async function buildDeclaracaoConclusaoData(studentId: string, context?: 
   const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
     (d: SupabaseDisciplina) => d.course_id === courseId
   ) || [];
-  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+  const totalWorkload = resolveCourseWorkloadHours(
+    course?.workload_hours,
+    courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0)
+  );
 
   // Calcular média geral
   const studentGrades = (grades || []).filter((g: SupabaseGrade) => 
@@ -1422,7 +1446,10 @@ export async function buildCertificadoConclusaoData(studentId: string, context?:
   const courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
     (d: SupabaseDisciplina) => d.course_id === courseId
   ) || [];
-  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+  const totalWorkload = resolveCourseWorkloadHours(
+    course?.workload_hours,
+    courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0)
+  );
   const program_contents = courseDisciplinas.map((d: SupabaseDisciplina) => ({
     content: d.name,
     workload: d.hours || 0,
@@ -1501,6 +1528,8 @@ export async function buildListaChamadaData(turmaId: string, disciplinaId?: stri
   return {
     school_name: school?.name || '',
     school_logo: school?.logo_url,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
     course_name: course?.name || 'Não informado',
     turma_name: turma.name || 'Não informado',
     disciplina_name: disciplina?.name || 'Geral',
@@ -1559,7 +1588,10 @@ export async function buildPlanoEstudosData(studentId: string, context?: Documen
     (d: SupabaseDisciplina) => d.course_id === courseId
   ) || [];
 
-  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+  const totalWorkload = resolveCourseWorkloadHours(
+    course?.workload_hours,
+    courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0)
+  );
   let completedWorkload = 0;
 
   const disciplinas = courseDisciplinas.map((disc: SupabaseDisciplina) => {
@@ -1606,6 +1638,8 @@ export async function buildPlanoEstudosData(studentId: string, context?: Documen
     disciplinas,
     school_name: school?.name || '',
     school_logo: school?.logo_url,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
     issue_date: now.toLocaleDateString('pt-BR'),
     observations: undefined,
   };
@@ -1725,6 +1759,8 @@ export async function buildFichaCadastralData(studentId: string, context?: Docum
     observations: extraData?.observations,
     school_name: school?.name || '',
     school_logo: school?.logo_url,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
     issue_date: now.toLocaleDateString('pt-BR'),
   };
 }
@@ -1749,7 +1785,10 @@ export async function buildGradeCursoData(courseId: string): Promise<GradeCursoD
     (d: SupabaseDisciplina) => d.course_id === courseId
   ) || [];
 
-  const totalWorkload = courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0);
+  const totalWorkload = resolveCourseWorkloadHours(
+    course?.workload_hours,
+    courseDisciplinas.reduce((sum, d) => sum + (d.hours || 0), 0)
+  );
 
   const disciplinas = courseDisciplinas.map((disc: SupabaseDisciplina) => {
     const teacher = (teachers as SupabaseTeacher[] | null)?.find((t: SupabaseTeacher) => t.specialties?.includes(disc.id));
@@ -1967,6 +2006,8 @@ export async function buildDiarioClasseData(turmaId: string): Promise<DiarioClas
     school_name: school?.name || '',
     school_logo: school?.logo_url,
     school_address: fullAddress || undefined,
+    coordinator_name: school?.coordinator_name,
+    coordinator_signature_url: school?.coordinator_signature_url,
     issue_date: now.toLocaleDateString('pt-BR'),
   };
 }

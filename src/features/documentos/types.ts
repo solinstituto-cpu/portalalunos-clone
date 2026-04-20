@@ -393,6 +393,8 @@ export interface ContratoData {
   school_address?: string;
   school_phone?: string;
   school_logo?: string;
+  director_name?: string;
+  director_signature_url?: string;
   // Datas
   contract_date: string;
   start_date?: string;
@@ -429,6 +431,8 @@ export interface FichaMatriculaData {
   enrollment_date?: string;
   school_name: string;
   school_logo?: string;
+  coordinator_name?: string;
+  coordinator_signature_url?: string;
   issue_date: string;
 }
 
@@ -448,6 +452,8 @@ export interface TermoQuitacaoData {
   school_cnpj?: string;
   school_address?: string;
   school_logo?: string;
+  director_name?: string;
+  director_signature_url?: string;
   issue_date: string;
 }
 
@@ -539,6 +545,8 @@ export interface ListaChamadaData {
   total_students: number;
   school_name: string;
   school_logo?: string;
+  coordinator_name?: string;
+  coordinator_signature_url?: string;
   issue_date?: string;
 }
 
@@ -566,6 +574,8 @@ export interface PlanoEstudosData {
   observations?: string;
   school_name: string;
   school_logo?: string;
+  coordinator_name?: string;
+  coordinator_signature_url?: string;
   issue_date: string;
 }
 
@@ -643,6 +653,8 @@ export interface FichaCadastralData {
   // Escola
   school_name: string;
   school_logo?: string;
+  coordinator_name?: string;
+  coordinator_signature_url?: string;
   issue_date: string;
 }
 
@@ -718,6 +730,8 @@ export interface DiarioClasseData {
   school_name: string;
   school_logo?: string;
   school_address?: string;
+  coordinator_name?: string;
+  coordinator_signature_url?: string;
   issue_date: string;
 }
 

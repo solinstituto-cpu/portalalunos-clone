@@ -41,6 +41,8 @@ export interface CourseItem {
   name: string;
   description?: string;
   duration_months?: number;
+  /** Carga horária total do curso em horas */
+  workload_hours?: number | null;
   status: 'active' | 'inactive';
   /** Cor em hex (ex: #6366f1) para identificar o curso na agenda */
   color?: string | null;

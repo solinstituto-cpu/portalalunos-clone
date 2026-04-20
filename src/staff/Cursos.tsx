@@ -23,6 +23,7 @@ export default function Cursos() {
     name: string;
     description: string;
     duration: string;
+    workloadHours: string;
     status: 'active' | 'inactive';
     color: string;
     selectedDisciplinas: string[];
@@ -30,6 +31,7 @@ export default function Cursos() {
     name: '',
     description: '',
     duration: '',
+    workloadHours: '',
     status: 'active',
     color: '#6366f1',
     selectedDisciplinas: []
@@ -63,6 +65,7 @@ export default function Cursos() {
       name: formData.name.trim(),
       description: formData.description.trim() || undefined,
       duration_months: formData.duration ? parseInt(formData.duration) : undefined,
+      workload_hours: formData.workloadHours ? parseInt(formData.workloadHours) : undefined,
       status: formData.status,
       color: formData.color && /^#[0-9A-Fa-f]{6}$/.test(formData.color) ? formData.color : undefined
     };
@@ -105,6 +108,7 @@ export default function Cursos() {
       name: '',
       description: '',
       duration: '',
+      workloadHours: '',
       status: 'active',
       color: '#6366f1',
       selectedDisciplinas: []
@@ -119,6 +123,7 @@ export default function Cursos() {
       name: course.name,
       description: course.description || '',
       duration: course.duration_months?.toString() || '',
+      workloadHours: course.workload_hours?.toString() || '',
       status: course.status,
       color: course.color && /^#[0-9A-Fa-f]{6}$/.test(course.color) ? course.color : '#6366f1',
       selectedDisciplinas: courseDisciplinas.map(d => d.id)
@@ -208,14 +213,15 @@ export default function Cursos() {
       const name = (course.name || '').toLowerCase();
       const desc = (course.description || '').toLowerCase();
       const duration = (course.duration_months != null ? `${course.duration_months}` : '');
-      if (!name.includes(k) && !desc.includes(k) && !duration.includes(k)) return false;
+      const workload = (course.workload_hours != null ? `${course.workload_hours}` : '');
+      if (!name.includes(k) && !desc.includes(k) && !duration.includes(k) && !workload.includes(k)) return false;
     }
     return true;
   });
 
   const exportCursosCSV = () => {
     const BOM = '\uFEFF';
-    const headers = ['Nome', 'Descrição', 'Duração (meses)', 'Status', 'Disciplinas'];
+    const headers = ['Nome', 'Descrição', 'Duração (meses)', 'Carga Horária (h)', 'Status', 'Disciplinas'];
     const rows = filteredCourses.map((c) => {
       const courseDiscs = disciplinas.filter((d) => d.course_id === c.id);
       const discNames = courseDiscs.map((d) => d.name).join('; ');
@@ -223,6 +229,7 @@ export default function Cursos() {
         c.name || '',
         c.description || '',
         c.duration_months != null ? String(c.duration_months) : '-',
+        c.workload_hours != null ? String(c.workload_hours) : '-',
         c.status === 'active' ? 'Ativo' : 'Inativo',
         discNames || '-'
       ];
@@ -316,7 +323,7 @@ export default function Cursos() {
               </select>
             </div>
             <div className="lg:col-span-2">
-              <label className="block text-xs text-gray-500 mb-1">Busca (nome, descrição ou duração)</label>
+              <label className="block text-xs text-gray-500 mb-1">Busca (nome, descrição, duração ou carga horária)</label>
               <input
                 type="text"
                 value={searchTerm}
@@ -375,7 +382,7 @@ export default function Cursos() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Duração (meses)
@@ -386,6 +393,20 @@ export default function Cursos() {
                     onChange={(e) => setFormData({ ...formData, duration: e.target.value })}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
                     min="1"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Carga Horária do Curso (h)
+                  </label>
+                  <input
+                    type="number"
+                    value={formData.workloadHours}
+                    onChange={(e) => setFormData({ ...formData, workloadHours: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                    min="1"
+                    placeholder="Ex: 1260"
                   />
                 </div>
 
@@ -503,6 +524,7 @@ export default function Cursos() {
                 <tr>
                   <th className="px-6 py-3 text-left text-sm font-medium">Nome</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Duração</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Carga horária</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Disciplinas</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Status</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Ações</th>
@@ -523,6 +545,9 @@ export default function Cursos() {
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
                         {course.duration_months ? `${course.duration_months} meses` : '-'}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">
+                        {course.workload_hours ? `${course.workload_hours}h` : '-'}
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
                         {courseDisciplinas.length > 0 ? (

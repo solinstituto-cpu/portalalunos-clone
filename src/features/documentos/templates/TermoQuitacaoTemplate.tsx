@@ -89,9 +89,20 @@ export default function TermoQuitacaoTemplate({ data }: Props) {
       {/* Assinatura */}
       <div className="mt-16 text-center">
         <div className="inline-block">
+          {data.director_signature_url ? (
+            <div className="h-14 flex items-end justify-center mb-2">
+              <img
+                src={data.director_signature_url}
+                alt="Assinatura do Diretor"
+                className="max-h-12 w-auto object-contain"
+              />
+            </div>
+          ) : null}
           <div className="border-t border-gray-400 pt-2 px-16">
-            <p className="font-semibold">{data.school_name}</p>
-            <p className="text-sm text-gray-600">CNPJ: {data.school_cnpj || '-'}</p>
+            <p className="font-semibold">{data.director_name || data.school_name}</p>
+            <p className="text-sm text-gray-600">
+              {data.director_name ? `Diretor(a) - ${data.school_name}` : `CNPJ: ${data.school_cnpj || '-'}`}
+            </p>
           </div>
         </div>
       </div>

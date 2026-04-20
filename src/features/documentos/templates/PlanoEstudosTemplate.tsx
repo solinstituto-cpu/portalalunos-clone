@@ -163,8 +163,17 @@ export default function PlanoEstudosTemplate({ data }: Props) {
       {/* Assinatura */}
       <div className="mt-8 pt-4">
         <div className="text-center w-64 mx-auto">
+          {data.coordinator_signature_url ? (
+            <div className="h-14 flex items-end justify-center mb-2">
+              <img
+                src={data.coordinator_signature_url}
+                alt="Assinatura da Coordenação"
+                className="max-h-12 w-auto object-contain"
+              />
+            </div>
+          ) : null}
           <div className="border-t-2 border-gray-400 pt-2 mt-8">
-            <p className="font-semibold">Coordenação Pedagógica</p>
+            <p className="font-semibold">{data.coordinator_name || 'Coordenação Pedagógica'}</p>
             <p className="text-sm text-gray-600">{data.school_name}</p>
           </div>
         </div>
