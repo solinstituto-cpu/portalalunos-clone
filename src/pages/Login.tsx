@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { EnvelopeIcon, LockClosedIcon } from '@heroicons/react/24/outline';
+import { EnvelopeIcon, LockClosedIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 import { isSupabaseReady, supabase } from '../lib/supabase';
 import { validateLogin, sanitizeUserForStorage, safeSetItem } from '../lib/storage';
 import { setAuthToken } from '../lib/authToken';
@@ -27,6 +27,7 @@ function getCachedBrandingColors(): { primary_color: string | null; button_color
 export default function Login({ onLogin, role }: { onLogin: (role: string) => void, role?: string | null }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [loginBanner, setLoginBanner] = useState<{ image_url: string | null; link: string | null }>({ image_url: null, link: null });
@@ -345,13 +346,25 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
                   </span>
                   <input
                     id="password"
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 border border-stone-200 rounded-xl bg-stone-50/50 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-all"
+                    className="w-full pl-10 pr-12 py-3 border border-stone-200 rounded-xl bg-stone-50/50 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-all"
                     required
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 focus:outline-none focus:ring-2 focus:ring-amber-500/30 rounded-md p-0.5"
+                  >
+                    {showPassword ? (
+                      <EyeSlashIcon className="w-5 h-5" />
+                    ) : (
+                      <EyeIcon className="w-5 h-5" />
+                    )}
+                  </button>
                 </div>
                 <p className="mt-2 text-xs text-stone-500 leading-relaxed">
                   <span className="font-medium text-stone-600">Alunos:</span> na primeira vez, a senha costuma ser o{' '}

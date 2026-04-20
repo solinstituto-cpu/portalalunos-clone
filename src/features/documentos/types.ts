@@ -37,9 +37,18 @@ export interface EnrollmentProgramTypeConfig {
   color: string;
 }
 
+/** Opções-base para identificar o tipo de aluno na turma (presencial/online/híbrido). */
+export const BASE_ENROLLMENT_PROGRAM_TYPES: EnrollmentProgramTypeConfig[] = [
+  { id: 'presencial', name: 'Presencial', color: '#16a34a' },
+  { id: 'online', name: 'Online', color: '#2563eb' },
+  { id: 'hibrido', name: 'Híbrido', color: '#7c3aed' },
+];
+
 export const DEFAULT_ENROLLMENT_PROGRAM_TYPES: EnrollmentProgramTypeConfig[] = [
+  ...BASE_ENROLLMENT_PROGRAM_TYPES,
+  // Mantidos para compatibilidade com matrículas antigas e contratos por modalidade.
   { id: 'curso_livre', name: 'Curso livre', color: '#64748b' },
-  { id: 'pos_graduacao', name: 'Pós-graduação', color: '#7c3aed' },
+  { id: 'pos_graduacao', name: 'Pós-graduação', color: '#a855f7' },
 ];
 
 // Configurações da escola

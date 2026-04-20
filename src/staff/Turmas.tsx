@@ -1207,7 +1207,7 @@ export default function Turmas() {
                                   color: mod.color,
                                   borderColor: `${mod.color}55`,
                                 }}
-                                title="Modalidade da matrícula"
+                                title="Tipo de matrícula do aluno"
                               >
                                 {mod.label}
                               </span>

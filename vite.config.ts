@@ -14,6 +14,8 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: false,
+    /** Evita abrir só “localhost” na porta errada — o app usa base /portalsolalunos/ */
+    open: '/portalsolalunos/',
     // HMR: configuração explícita para evitar erro "WebSocket connection to ws://localhost:8881/ failed"
     // (porta incorreta pode vir de cache ou extensão; forçar host correto)
     hmr: {

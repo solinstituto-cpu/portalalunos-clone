@@ -35,6 +35,26 @@ const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
 ];
 
+function ensureEnrollmentProgramTypes(
+  list: EnrollmentProgramTypeConfig[] | undefined | null
+): EnrollmentProgramTypeConfig[] {
+  const base = DEFAULT_ENROLLMENT_PROGRAM_TYPES;
+  const current = Array.isArray(list) ? list : [];
+  const out: EnrollmentProgramTypeConfig[] = [];
+  const seen = new Set<string>();
+  for (const item of current) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  for (const b of base) {
+    if (seen.has(b.id)) continue;
+    out.push(b);
+    seen.add(b.id);
+  }
+  return out;
+}
+
 const DEFAULT_SETTINGS: SchoolSettings = {
   id: '',
   name: 'Instituto Sol',
@@ -151,14 +171,16 @@ export default function ConfigEscolaPage() {
         if (typeof rawProg === 'string') {
           try {
             const arr = JSON.parse(rawProg);
-            merged.enrollment_program_types = Array.isArray(arr) && arr.length > 0 ? arr : DEFAULT_SETTINGS.enrollment_program_types;
+            merged.enrollment_program_types = ensureEnrollmentProgramTypes(
+              Array.isArray(arr) && arr.length > 0 ? (arr as EnrollmentProgramTypeConfig[]) : DEFAULT_SETTINGS.enrollment_program_types
+            );
           } catch {
-            merged.enrollment_program_types = DEFAULT_SETTINGS.enrollment_program_types;
+            merged.enrollment_program_types = ensureEnrollmentProgramTypes(DEFAULT_SETTINGS.enrollment_program_types);
           }
         } else if (Array.isArray(rawProg) && rawProg.length > 0) {
-          merged.enrollment_program_types = rawProg as EnrollmentProgramTypeConfig[];
+          merged.enrollment_program_types = ensureEnrollmentProgramTypes(rawProg as EnrollmentProgramTypeConfig[]);
         } else if (!Array.isArray(merged.enrollment_program_types) || merged.enrollment_program_types.length === 0) {
-          merged.enrollment_program_types = DEFAULT_SETTINGS.enrollment_program_types;
+          merged.enrollment_program_types = ensureEnrollmentProgramTypes(DEFAULT_SETTINGS.enrollment_program_types);
         }
         // Parse contact_channels (JSON em texto)
         if (typeof (data as { contact_channels?: unknown }).contact_channels === 'string') {
@@ -338,13 +360,14 @@ export default function ConfigEscolaPage() {
           if (typeof rawProgIns === 'string') {
             try {
               const arr = JSON.parse(rawProgIns);
-              merged.enrollment_program_types =
-                Array.isArray(arr) && arr.length > 0 ? arr : DEFAULT_SETTINGS.enrollment_program_types;
+              merged.enrollment_program_types = ensureEnrollmentProgramTypes(
+                Array.isArray(arr) && arr.length > 0 ? (arr as EnrollmentProgramTypeConfig[]) : DEFAULT_SETTINGS.enrollment_program_types
+              );
             } catch {
-              merged.enrollment_program_types = DEFAULT_SETTINGS.enrollment_program_types;
+              merged.enrollment_program_types = ensureEnrollmentProgramTypes(DEFAULT_SETTINGS.enrollment_program_types);
             }
           } else if (Array.isArray(rawProgIns) && rawProgIns.length > 0) {
-            merged.enrollment_program_types = rawProgIns as EnrollmentProgramTypeConfig[];
+            merged.enrollment_program_types = ensureEnrollmentProgramTypes(rawProgIns as EnrollmentProgramTypeConfig[]);
           }
           setSettings(merged);
         }
@@ -686,11 +709,11 @@ export default function ConfigEscolaPage() {
               </div>
             </div>
 
-            {/* Modalidades de matrícula (Curso livre, Pós, etc.) */}
+            {/* Tipos de matrícula do aluno (Presencial, Online, Híbrido...) */}
             <div className="mt-8 pt-6 border-t border-gray-200">
-              <h3 className="text-md font-medium text-gray-700 mb-1">Modalidades de matrícula</h3>
+              <h3 className="text-md font-medium text-gray-700 mb-1">Tipos de matrícula do aluno</h3>
               <p className="text-xs text-gray-500 mb-3">
-                Usadas no cadastro do aluno e na listagem de turmas (selo colorido). O <strong>Identificador</strong> é gravado no banco — evite mudar depois de matricular alunos, ou atualize as matrículas.
+                Exibidas no cadastro do aluno e na listagem de turmas (selo colorido), para identificar rapidamente alunos presenciais, online, híbridos etc. O <strong>Identificador</strong> é gravado no banco — evite mudar depois de matricular alunos, ou atualize as matrículas.
               </p>
               <div className="space-y-3">
                 {(settings.enrollment_program_types ?? []).map((row, idx) => (

@@ -1588,12 +1588,16 @@ export default function Usuarios() {
                           onClick={() => {
                             // Pegar o status padrão (Pré-Matrícula)
                             const defaultStatus = enrollmentStatuses.find(s => s.name === 'Pré-Matrícula');
+                            const defaultProgramType =
+                              enrollmentProgramTypes.find((t) => t.id === 'presencial')?.id
+                              || enrollmentProgramTypes[0]?.id
+                              || 'curso_livre';
                             setEnrollments([...enrollments, { 
                               courseId: '', 
                               turmaId: '', 
                               enrollmentType: 'complete',
                               disciplinaIds: [],
-                              programType: 'curso_livre',
+                              programType: defaultProgramType,
                               statusId: defaultStatus?.id || '',
                               numParcelas: '',
                               dataVencimento: '',

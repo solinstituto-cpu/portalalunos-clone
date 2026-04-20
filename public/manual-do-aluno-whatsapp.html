@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <title>Manual do Portal do Aluno — Sol Instituto</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --accent: #ea580c;
+      --accent-dark: #c2410c;
+      --accent-soft: #fff7ed;
+      --ink: #0f172a;
+      --muted: #475569;
+      --paper: #fafaf9;
+      --card: #ffffff;
+      --radius: 1rem;
+      --shadow: 0 4px 24px rgba(15, 23, 42, 0.08);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "Outfit", system-ui, sans-serif;
+      background: var(--paper);
+      color: var(--ink);
+      line-height: 1.55;
+      font-size: 16px;
+    }
+    .serif { font-family: "Source Serif 4", Georgia, serif; }
+
+    /* Barra fixa: botão PDF (fora do #pdf-source — não entra no arquivo gerado) */
+    .pdf-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+      background: linear-gradient(180deg, #fff 0%, #fff8f3 100%);
+      border-bottom: 1px solid rgba(234, 88, 12, 0.25);
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    }
+    .pdf-toolbar-inner {
+      max-width: 42rem;
+      margin: 0 auto;
+      padding: 0.75rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .pdf-toolbar-brand {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      min-width: 0;
+    }
+    .pdf-toolbar-logo {
+      width: 36px;
+      height: 36px;
+      object-fit: contain;
+      border-radius: 8px;
+      background: #fff;
+      padding: 2px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+      flex-shrink: 0;
+    }
+    .pdf-toolbar-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--accent-dark);
+      line-height: 1.25;
+    }
+    .pdf-toolbar-hint {
+      width: 100%;
+      flex-basis: 100%;
+      order: 3;
+      font-size: 0.75rem;
+      color: #64748b;
+      line-height: 1.35;
+      padding-top: 0.25rem;
+      border-top: 1px dashed rgba(234, 88, 12, 0.2);
+      margin-top: 0.15rem;
+    }
+    @media (min-width: 640px) {
+      .pdf-toolbar-hint {
+        order: unset;
+        flex-basis: auto;
+        width: auto;
+        border-top: none;
+        padding-top: 0;
+        margin-top: 0;
+      }
+    }
+
+    #btn-save-pdf {
+      appearance: none;
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 0.65rem 1.25rem;
+      border-radius: 999px;
+      color: #fff;
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dark) 100%);
+      box-shadow: 0 2px 12px rgba(234, 88, 12, 0.45);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    #btn-save-pdf:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 16px rgba(234, 88, 12, 0.5);
+    }
+    #btn-save-pdf:disabled {
+      opacity: 0.75;
+      cursor: wait;
+    }
+    #btn-save-pdf .ico {
+      font-size: 1.1rem;
+      line-height: 1;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #1e293b 0%, #0f172a 40%, #7c2d12 100%);
+      color: #fff;
+      padding: 2.5rem 1.25rem 3rem;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(ellipse 80% 50% at 100% 0%, rgba(234, 88, 12, 0.35), transparent 55%);
+      pointer-events: none;
+    }
+    .hero-inner {
+      max-width: 42rem;
+      margin: 0 auto;
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 1.35rem;
+    }
+    @media (min-width: 540px) {
+      .hero-inner {
+        flex-direction: row;
+        align-items: flex-start;
+        text-align: left;
+      }
+    }
+    .hero-logo-wrap {
+      flex-shrink: 0;
+    }
+    .hero-logo {
+      width: min(168px, 46vw);
+      height: auto;
+      display: block;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.97);
+      padding: 0.55rem 0.65rem;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+      object-fit: contain;
+    }
+    .hero-text-block {
+      flex: 1;
+      min-width: 0;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #fdba74;
+      border: 1px solid rgba(253, 186, 116, 0.4);
+      padding: 0.35rem 0.65rem;
+      border-radius: 999px;
+      margin-bottom: 1rem;
+    }
+    .hero-text-block .badge {
+      margin-bottom: 0.85rem;
+    }
+    .hero h1 {
+      font-size: clamp(1.75rem, 5vw, 2.25rem);
+      font-weight: 700;
+      line-height: 1.15;
+      margin: 0 0 0.75rem;
+      letter-spacing: -0.02em;
+    }
+    .hero .lead {
+      font-size: 1.05rem;
+      opacity: 0.92;
+      margin: 0 0 1.25rem;
+      max-width: 36ch;
+    }
+    .school-line {
+      font-size: 0.95rem;
+      padding: 0.75rem 1rem;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: var(--radius);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      word-break: break-word;
+    }
+    .school-line strong { color: #fed7aa; }
+    .school-line a {
+      color: #fed7aa;
+      word-break: break-all;
+    }
+
+    .wrap { max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+
+    .toc {
+      background: var(--card);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 1.25rem 1.5rem;
+      margin-top: -2rem;
+      position: relative;
+      z-index: 2;
+      border: 1px solid rgba(15, 23, 42, 0.06);
+    }
+    .toc h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 0.75rem; font-weight: 600; }
+    .toc ol { margin: 0; padding-left: 1.25rem; }
+    .toc a { color: var(--accent-dark); text-decoration: none; font-weight: 500; }
+    .toc a:hover { text-decoration: underline; }
+
+    section { margin-top: 2.25rem; }
+    section > h2 {
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 0 0 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    section > h2 .icon { font-size: 1.5rem; line-height: 1; }
+
+    .callout {
+      background: var(--accent-soft);
+      border-left: 4px solid var(--accent);
+      padding: 1rem 1.15rem;
+      border-radius: 0 var(--radius) var(--radius) 0;
+      margin: 1rem 0;
+    }
+    .callout p { margin: 0; font-size: 0.95rem; color: var(--ink); }
+    .callout p + p { margin-top: 0.5rem; }
+
+    ul.clean { margin: 0.5rem 0 0; padding-left: 1.2rem; }
+    ul.clean li { margin-bottom: 0.45rem; color: var(--muted); }
+    ul.clean li strong { color: var(--ink); }
+
+    .grid {
+      display: grid;
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+    @media (min-width: 520px) {
+      .grid.two { grid-template-columns: 1fr 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      padding: 1.15rem 1.2rem;
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .card h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: flex-start;
+      gap: 0.4rem;
+    }
+    .card h3 span.emoji { font-size: 1.35rem; line-height: 1.2; }
+    .card p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+
+    .login-box {
+      display: grid;
+      gap: 0.75rem;
+      margin-top: 1rem;
+    }
+    @media (min-width: 560px) {
+      .login-box { grid-template-columns: 1fr 1fr; }
+    }
+    .login-step {
+      background: var(--card);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      border-radius: var(--radius);
+      padding: 1rem;
+      break-inside: avoid;
+    }
+    .login-step .num {
+      width: 2rem; height: 2rem;
+      border-radius: 0.5rem;
+      background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 0.5rem;
+    }
+    .login-step h3 { margin: 0 0 0.35rem; font-size: 0.95rem; }
+    .login-step p { margin: 0; font-size: 0.88rem; color: var(--muted); }
+
+    #pdf-source {
+      background: var(--paper);
+    }
+
+    footer {
+      margin-top: 2.5rem;
+      padding: 1.5rem 1.25rem 2rem;
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--muted);
+      border-top: 1px solid rgba(15, 23, 42, 0.08);
+    }
+    footer .heart { color: #ea580c; }
+
+    /*
+     * PDF pelo navegador (Imprimir → Salvar como PDF): forçar cores — sem isso sai “preto e branco”.
+     */
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 12mm;
+      }
+      html, body, #pdf-source {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        color-adjust: exact !important;
+      }
+      .pdf-toolbar,
+      .pdf-toolbar-hint {
+        display: none !important;
+      }
+      body {
+        background: #fafaf9 !important;
+        font-size: 10.5pt;
+      }
+      #pdf-source {
+        background: #fafaf9 !important;
+        max-width: none !important;
+      }
+      .hero {
+        padding: 1.35rem 1rem !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        color: #fff !important;
+        background: linear-gradient(135deg, #1e293b 0%, #0f172a 45%, #7c2d12 100%) !important;
+        background-color: #1e293b !important;
+      }
+      .hero::after {
+        opacity: 1 !important;
+        background: radial-gradient(ellipse 90% 55% at 100% 0%, rgba(234, 88, 12, 0.45), transparent 55%) !important;
+      }
+      .hero-logo {
+        background: #fff !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25) !important;
+      }
+      .badge {
+        color: #fdba74 !important;
+        border-color: rgba(253, 186, 116, 0.55) !important;
+      }
+      .school-line {
+        background: rgba(255, 255, 255, 0.14) !important;
+        border-color: rgba(255, 255, 255, 0.22) !important;
+      }
+      .school-line a {
+        color: #fed7aa !important;
+      }
+      .wrap {
+        padding: 1.25rem 0.75rem 1.5rem !important;
+      }
+      .toc {
+        box-shadow: 0 2px 12px rgba(15, 23, 42, 0.08) !important;
+        border: 1px solid #e2e8f0 !important;
+        background: #fff !important;
+        margin-top: 0.75rem !important;
+      }
+      .toc a {
+        color: #c2410c !important;
+      }
+      .card {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        background: #fff !important;
+        border: 1px solid #e2e8f0 !important;
+        box-shadow: none !important;
+      }
+      .callout {
+        background: #fff7ed !important;
+        border-left: 4px solid #ea580c !important;
+      }
+      .login-step .num {
+        background: linear-gradient(135deg, #ea580c, #c2410c) !important;
+        color: #fff !important;
+      }
+      .login-step {
+        background: #fff !important;
+        border: 1px solid #e2e8f0 !important;
+      }
+      section > h2 {
+        color: #0f172a !important;
+      }
+      ul.clean li {
+        color: #475569 !important;
+      }
+      footer {
+        border-top-color: #e2e8f0 !important;
+      }
+      footer .heart {
+        color: #ea580c !important;
+      }
+      a[href^="#"] {
+        color: inherit;
+        text-decoration: none;
+      }
+      a[href^="http"] {
+        color: #c2410c !important;
+        text-decoration: underline;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="pdf-toolbar" id="pdf-toolbar">
+    <div class="pdf-toolbar-inner">
+      <div class="pdf-toolbar-brand">
+        <img
+          src="capa-portal-naturopatia-azul-novo-dourado-logo.png"
+          alt=""
+          class="pdf-toolbar-logo"
+          width="72"
+          height="72"
+          decoding="async"
+        />
+        <span class="pdf-toolbar-title">Sol Instituto · Manual do Portal do Aluno</span>
+      </div>
+      <button type="button" id="btn-save-pdf" aria-label="Salvar manual em PDF">
+        <span class="ico" aria-hidden="true">📄</span>
+        Salvar em PDF
+      </button>
+      <p class="pdf-toolbar-hint" role="note">
+        Abre a janela de <strong>impressão</strong> do navegador. Em <strong>Destino</strong>, escolha <strong>Salvar como PDF</strong>.
+        No Chrome ou Edge, em <strong>Mais definições</strong>, ative <strong>Gráficos de fundo</strong> para o PDF sair <strong>colorido</strong> (capa laranja/azul, cartões, etc.).
+      </p>
+    </div>
+  </div>
+
+  <div id="pdf-source">
+    <header class="hero">
+      <div class="hero-inner">
+        <div class="hero-logo-wrap">
+          <img
+            src="capa-portal-naturopatia-azul-novo-dourado-logo.png"
+            alt="Sol Instituto"
+            class="hero-logo"
+            width="240"
+            height="240"
+            decoding="async"
+          />
+        </div>
+        <div class="hero-text-block">
+          <span class="badge">Guia rápido</span>
+          <h1 class="serif">Manual do Portal do Aluno</h1>
+          <p class="lead">Tudo o que você precisa para acessar o portal, usar o menu e encontrar materiais, notas, agenda e muito mais — no computador ou no celular.</p>
+          <div class="school-line">
+            <strong>Instituição:</strong> <span id="school-name">Sol Instituto</span><br />
+            <strong>Portal (login):</strong>
+            <span id="portal-link-text"><a href="https://solinstituto.com.br/portalsolalunos/login" target="_blank" rel="noopener noreferrer">https://solinstituto.com.br/portalsolalunos/login</a></span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="wrap">
+      <nav class="toc" aria-label="Sumário">
+        <h2>Neste guia</h2>
+        <ol>
+          <li><a href="#antes">Antes de começar</a></li>
+          <li><a href="#acesso">Como acessar</a></li>
+          <li><a href="#menu">Menu no celular e no computador</a></li>
+          <li><a href="#areas">O que você encontra em cada área</a></li>
+          <li><a href="#dicas">Dicas e ajuda</a></li>
+        </ol>
+      </nav>
+
+      <section id="antes">
+        <h2><span class="icon" aria-hidden="true">💡</span> Antes de começar</h2>
+        <div class="callout">
+          <p><strong>Este material é para você, aluno(a).</strong> Use um navegador atualizado (Chrome, Edge, Firefox ou Safari) e, se possível, conexão estável para vídeos e provas online.</p>
+          <p>Mantenha <strong>e-mail e telefone</strong> corretos no seu perfil — a escola usa esses dados para falar com você.</p>
+        </div>
+        <p style="color: var(--muted); margin: 0;">O que aparece no menu pode variar: a coordenação pode ocultar algumas seções nas configurações da escola.</p>
+      </section>
+
+      <section id="acesso">
+        <h2><span class="icon" aria-hidden="true">🔑</span> Como acessar o portal</h2>
+        <div class="login-box">
+          <div class="login-step">
+            <div class="num">1</div>
+            <h3>Página de login</h3>
+            <p>Acesse <strong>https://solinstituto.com.br/portalsolalunos/login</strong> (guarde nos favoritos do celular ou do computador).</p>
+          </div>
+          <div class="login-step">
+            <div class="num">2</div>
+            <h3>Usuário e senha</h3>
+            <p><strong>Usuário:</strong> seu e-mail cadastrado na matrícula.<br /><strong>Senha padrão:</strong> seu <strong>CPF só com números</strong> (11 dígitos), sem pontos ou traço. Se não lembrar da senha, use “Esqueci minha senha” na tela de login ou fale com a secretaria.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="menu">
+        <h2><span class="icon" aria-hidden="true">📱</span> Menu no celular e no computador</h2>
+        <ul class="clean">
+          <li><strong>No celular:</strong> toque no ícone de <strong>três linhas</strong> (menu) no topo para abrir ou fechar o menu lateral.</li>
+          <li><strong>No topo</strong> podem aparecer busca e notificações, conforme a configuração da escola.</li>
+          <li><strong>Tema claro / escuro:</strong> use o controle no rodapé do menu, se estiver disponível.</li>
+        </ul>
+      </section>
+
+      <section id="areas">
+        <h2><span class="icon" aria-hidden="true">📚</span> O que você encontra em cada área</h2>
+        <p style="color: var(--muted); margin-top: 0;">Resumo das áreas mais comuns do portal (nomes podem variar um pouco no menu).</p>
+        <div class="grid two">
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">🏠</span> Início</h3>
+            <p>Visão geral: curso, turma, próximos eventos e atalhos. Podem aparecer lembretes de parcelas se a escola usar financeiro no portal.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">📚</span> Materiais</h3>
+            <p>Arquivos publicados para sua turma ou disciplina. Se algo sumir, atualize a página (puxe para atualizar no celular).</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">📝</span> Inscrições</h3>
+            <p>Quando a escola liberar, você pode solicitar outra turma. A confirmação fica registrada no sistema.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">🎬</span> Vitrine de cursos</h3>
+            <p>Conheça outros cursos e vídeos da instituição — é informativo; sua matrícula oficial é a do início e do perfil.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">📅</span> Agenda</h3>
+            <p>Datas, horários, local ou link da aula. Se algo estiver errado, avise a secretaria.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">✅</span> Frequência</h3>
+            <p>Suas presenças e faltas. Em caso de dúvida, anote a data e use o Fale conosco.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">💰</span> Minhas parcelas</h3>
+            <p>Só em escolas com financeiro integrado. Vencimentos e situação das parcelas.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">📋</span> Provas</h3>
+            <p>Provas online: leia as instruções antes de começar e use conexão estável.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">🎯</span> Exercícios</h3>
+            <p>Listas e atividades; bônus entram na nota conforme a disciplina.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">🏆</span> Notas</h3>
+            <p>Médias, situação por disciplina e, quando existir, opção de baixar boletim em PDF.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">📢</span> Recados</h3>
+            <p>Avisos da escola. Um número no menu pode indicar recados não lidos.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">📄</span> Documentos</h3>
+            <p>Declarações e PDFs liberados para o seu cadastro.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">☎️</span> Fale conosco</h3>
+            <p>Fale com a secretaria. Informe nome completo, turma e disciplina para agilizar.</p>
+          </div>
+          <div class="card">
+            <h3><span class="emoji" aria-hidden="true">👤</span> Meu perfil</h3>
+            <p>Atualize dados e foto. Senha padrão é o CPF (números); depois você pode alterar.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="dicas">
+        <h2><span class="icon" aria-hidden="true">✨</span> Dicas e ajuda</h2>
+        <ul class="clean">
+          <li>Se o portal “travar”, feche abas antigas, atualize a página ou tente outro navegador.</li>
+          <li>Em provas e vídeos, prefira Wi-Fi estável ou dados com boa qualidade.</li>
+          <li>Use o botão <strong>Salvar em PDF</strong> no topo e, na impressão, escolha salvar como PDF com gráficos de fundo ligados para manter as cores.</li>
+        </ul>
+        <div class="callout" style="margin-top: 1.25rem;">
+          <p style="font-size: 0.9rem;"><strong>Dúvidas?</strong> Fale com a secretaria da <span id="school-name-2">Sol Instituto</span>. Este guia é um apoio; regras específicas (notas, frequência, documentos) seguem o que a instituição definir.</p>
+        </div>
+      </section>
+    </div>
+
+    <footer>
+      Manual do Portal do Aluno · Sol Instituto · Boas aulas <span class="heart">♥</span><br />
+      <span style="opacity: 0.85;">Material para estudantes · pode ser compartilhado por WhatsApp</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      /* Opcional: ?escola=Nome&url=https://... sobrescreve (útil para testes) */
+      var p = new URLSearchParams(window.location.search);
+      var nomeParam = p.get("escola");
+      var urlParam = p.get("url");
+      if (nomeParam) {
+        var n1 = document.getElementById("school-name");
+        var n2 = document.getElementById("school-name-2");
+        if (n1) n1.textContent = nomeParam;
+        if (n2) n2.textContent = nomeParam;
+      }
+      if (urlParam) {
+        var safe = urlParam.replace(/"/g, "");
+        var el = document.getElementById("portal-link-text");
+        if (el) {
+          el.innerHTML = '<a href="' + safe + '" target="_blank" rel="noopener noreferrer">' + safe + "</a>";
+        }
+      }
+
+      /**
+       * PDF colorido e confiável: Imprimir → Salvar como PDF (não usa html2canvas, que costuma sair em tons de cinza).
+       */
+      document.getElementById("btn-save-pdf").addEventListener("click", function () {
+        window.scrollTo(0, 0);
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready.then(function () {
+            setTimeout(function () {
+              window.print();
+            }, 150);
+          });
+        } else {
+          setTimeout(function () {
+            window.print();
+          }, 150);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
