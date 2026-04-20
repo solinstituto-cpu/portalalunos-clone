@@ -21,7 +21,7 @@ import type {
   WhatsAppTemplate,
   EnrollmentProgramTypeConfig,
 } from '../types';
-import { DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
+import { DEFAULT_ENROLLMENT_ATTENDANCE_TYPES, DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
 import { DEFAULT_WHATSAPP_TEMPLATES } from '../../../lib/whatsappUtils';
 import { STUDENT_MENU_ITEMS } from '../../../student/StudentLayout';
 import { AccentButton } from '../../../components/AccentButton';
@@ -35,10 +35,9 @@ const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
 ];
 
-function ensureEnrollmentProgramTypes(
+function dedupeEnrollmentTypeConfig(
   list: EnrollmentProgramTypeConfig[] | undefined | null
 ): EnrollmentProgramTypeConfig[] {
-  const base = DEFAULT_ENROLLMENT_PROGRAM_TYPES;
   const current = Array.isArray(list) ? list : [];
   const out: EnrollmentProgramTypeConfig[] = [];
   const seen = new Set<string>();
@@ -46,11 +45,6 @@ function ensureEnrollmentProgramTypes(
     if (!item?.id || seen.has(item.id)) continue;
     seen.add(item.id);
     out.push(item);
-  }
-  for (const b of base) {
-    if (seen.has(b.id)) continue;
-    out.push(b);
-    seen.add(b.id);
   }
   return out;
 }
@@ -98,6 +92,7 @@ const DEFAULT_SETTINGS: SchoolSettings = {
     { value: 'concluida', label: 'Concluída' },
   ],
   enrollment_program_types: [...DEFAULT_ENROLLMENT_PROGRAM_TYPES],
+  enrollment_attendance_types: [...DEFAULT_ENROLLMENT_ATTENDANCE_TYPES],
   contact_channels: [],
   whatsapp_templates: [...DEFAULT_WHATSAPP_TEMPLATES],
 };
@@ -171,16 +166,32 @@ export default function ConfigEscolaPage() {
         if (typeof rawProg === 'string') {
           try {
             const arr = JSON.parse(rawProg);
-            merged.enrollment_program_types = ensureEnrollmentProgramTypes(
+            merged.enrollment_program_types = dedupeEnrollmentTypeConfig(
               Array.isArray(arr) && arr.length > 0 ? (arr as EnrollmentProgramTypeConfig[]) : DEFAULT_SETTINGS.enrollment_program_types
             );
           } catch {
-            merged.enrollment_program_types = ensureEnrollmentProgramTypes(DEFAULT_SETTINGS.enrollment_program_types);
+            merged.enrollment_program_types = dedupeEnrollmentTypeConfig(DEFAULT_SETTINGS.enrollment_program_types);
           }
         } else if (Array.isArray(rawProg) && rawProg.length > 0) {
-          merged.enrollment_program_types = ensureEnrollmentProgramTypes(rawProg as EnrollmentProgramTypeConfig[]);
+          merged.enrollment_program_types = dedupeEnrollmentTypeConfig(rawProg as EnrollmentProgramTypeConfig[]);
         } else if (!Array.isArray(merged.enrollment_program_types) || merged.enrollment_program_types.length === 0) {
-          merged.enrollment_program_types = ensureEnrollmentProgramTypes(DEFAULT_SETTINGS.enrollment_program_types);
+          merged.enrollment_program_types = dedupeEnrollmentTypeConfig(DEFAULT_SETTINGS.enrollment_program_types);
+        }
+        // Formato de realização da matrícula (Presencial/Online/Híbrido)
+        const rawAttendance = (data as { enrollment_attendance_types?: unknown }).enrollment_attendance_types;
+        if (typeof rawAttendance === 'string') {
+          try {
+            const arr = JSON.parse(rawAttendance);
+            merged.enrollment_attendance_types = dedupeEnrollmentTypeConfig(
+              Array.isArray(arr) && arr.length > 0 ? (arr as EnrollmentProgramTypeConfig[]) : DEFAULT_SETTINGS.enrollment_attendance_types
+            );
+          } catch {
+            merged.enrollment_attendance_types = dedupeEnrollmentTypeConfig(DEFAULT_SETTINGS.enrollment_attendance_types);
+          }
+        } else if (Array.isArray(rawAttendance) && rawAttendance.length > 0) {
+          merged.enrollment_attendance_types = dedupeEnrollmentTypeConfig(rawAttendance as EnrollmentProgramTypeConfig[]);
+        } else if (!Array.isArray(merged.enrollment_attendance_types) || merged.enrollment_attendance_types.length === 0) {
+          merged.enrollment_attendance_types = dedupeEnrollmentTypeConfig(DEFAULT_SETTINGS.enrollment_attendance_types);
         }
         // Parse contact_channels (JSON em texto)
         if (typeof (data as { contact_channels?: unknown }).contact_channels === 'string') {
@@ -259,6 +270,9 @@ export default function ConfigEscolaPage() {
       const enrollmentProgramTypesPayload = Array.isArray(settings.enrollment_program_types) && settings.enrollment_program_types.length > 0
         ? JSON.stringify(settings.enrollment_program_types)
         : null;
+      const enrollmentAttendanceTypesPayload = Array.isArray(settings.enrollment_attendance_types) && settings.enrollment_attendance_types.length > 0
+        ? JSON.stringify(settings.enrollment_attendance_types)
+        : null;
       const portalMenuPayload = Array.isArray(settings.portal_aluno_menu_enabled) && settings.portal_aluno_menu_enabled.length > 0
         ? JSON.stringify(settings.portal_aluno_menu_enabled)
         : null;
@@ -269,6 +283,7 @@ export default function ConfigEscolaPage() {
           turma_shifts: turmaShiftsPayload,
           turma_statuses: turmaStatusesPayload,
           enrollment_program_types: enrollmentProgramTypesPayload,
+          enrollment_attendance_types: enrollmentAttendanceTypesPayload,
           period_label: settings.period_label ?? 'Semestre',
           period_count: settings.period_count ?? 2,
           contact_channels: Array.isArray(settings.contact_channels)
@@ -319,6 +334,7 @@ export default function ConfigEscolaPage() {
             turma_shifts: turmaShiftsPayload,
             turma_statuses: turmaStatusesPayload,
             enrollment_program_types: enrollmentProgramTypesPayload,
+            enrollment_attendance_types: enrollmentAttendanceTypesPayload,
             contact_channels: Array.isArray(settings.contact_channels)
               ? JSON.stringify(settings.contact_channels)
               : null,
@@ -360,14 +376,27 @@ export default function ConfigEscolaPage() {
           if (typeof rawProgIns === 'string') {
             try {
               const arr = JSON.parse(rawProgIns);
-              merged.enrollment_program_types = ensureEnrollmentProgramTypes(
+              merged.enrollment_program_types = dedupeEnrollmentTypeConfig(
                 Array.isArray(arr) && arr.length > 0 ? (arr as EnrollmentProgramTypeConfig[]) : DEFAULT_SETTINGS.enrollment_program_types
               );
             } catch {
-              merged.enrollment_program_types = ensureEnrollmentProgramTypes(DEFAULT_SETTINGS.enrollment_program_types);
+              merged.enrollment_program_types = dedupeEnrollmentTypeConfig(DEFAULT_SETTINGS.enrollment_program_types);
             }
           } else if (Array.isArray(rawProgIns) && rawProgIns.length > 0) {
-            merged.enrollment_program_types = ensureEnrollmentProgramTypes(rawProgIns as EnrollmentProgramTypeConfig[]);
+            merged.enrollment_program_types = dedupeEnrollmentTypeConfig(rawProgIns as EnrollmentProgramTypeConfig[]);
+          }
+          const rawAttendanceIns = (inserted as { enrollment_attendance_types?: unknown }).enrollment_attendance_types;
+          if (typeof rawAttendanceIns === 'string') {
+            try {
+              const arr = JSON.parse(rawAttendanceIns);
+              merged.enrollment_attendance_types = dedupeEnrollmentTypeConfig(
+                Array.isArray(arr) && arr.length > 0 ? (arr as EnrollmentProgramTypeConfig[]) : DEFAULT_SETTINGS.enrollment_attendance_types
+              );
+            } catch {
+              merged.enrollment_attendance_types = dedupeEnrollmentTypeConfig(DEFAULT_SETTINGS.enrollment_attendance_types);
+            }
+          } else if (Array.isArray(rawAttendanceIns) && rawAttendanceIns.length > 0) {
+            merged.enrollment_attendance_types = dedupeEnrollmentTypeConfig(rawAttendanceIns as EnrollmentProgramTypeConfig[]);
           }
           setSettings(merged);
         }
@@ -709,11 +738,11 @@ export default function ConfigEscolaPage() {
               </div>
             </div>
 
-            {/* Tipos de matrícula do aluno (Presencial, Online, Híbrido...) */}
+            {/* Tipo de curso contratado (Curso livre, Pós...) */}
             <div className="mt-8 pt-6 border-t border-gray-200">
-              <h3 className="text-md font-medium text-gray-700 mb-1">Tipos de matrícula do aluno</h3>
+              <h3 className="text-md font-medium text-gray-700 mb-1">Tipo de curso contratado</h3>
               <p className="text-xs text-gray-500 mb-3">
-                Exibidas no cadastro do aluno e na listagem de turmas (selo colorido), para identificar rapidamente alunos presenciais, online, híbridos etc. O <strong>Identificador</strong> é gravado no banco — evite mudar depois de matricular alunos, ou atualize as matrículas.
+                Classificação comercial/contratual (ex.: Curso livre, Pós-graduação). O <strong>Identificador</strong> é gravado no banco — evite mudar depois de matricular alunos, ou atualize as matrículas.
               </p>
               <div className="space-y-3">
                 {(settings.enrollment_program_types ?? []).map((row, idx) => (
@@ -792,6 +821,93 @@ export default function ConfigEscolaPage() {
                   className="flex items-center gap-1"
                 >
                   <PlusIcon className="w-4 h-4" /> Adicionar modalidade
+                </AccentButton>
+              </div>
+            </div>
+
+            {/* Formato de realização do curso (Presencial/Online/Híbrido) */}
+            <div className="mt-8 pt-6 border-t border-gray-200">
+              <h3 className="text-md font-medium text-gray-700 mb-1">Formato de realização do curso</h3>
+              <p className="text-xs text-gray-500 mb-3">
+                Classificação operacional da matrícula (Presencial, Online, Híbrido etc.). Esse selo aparece na listagem de alunos por turma para facilitar a identificação do perfil dos alunos.
+              </p>
+              <div className="space-y-3">
+                {(settings.enrollment_attendance_types ?? []).map((row, idx) => (
+                  <div key={`${row.id}-${idx}`} className="flex flex-wrap items-center gap-2 p-2 rounded-lg border border-gray-100 bg-gray-50/80">
+                    <input
+                      type="text"
+                      title="Identificador técnico (único)"
+                      placeholder="id (ex: presencial)"
+                      value={row.id}
+                      onChange={(e) => {
+                        const arr = [...(settings.enrollment_attendance_types ?? [])];
+                        arr[idx] = { ...arr[idx], id: e.target.value.trim() };
+                        setSettings({ ...settings, enrollment_attendance_types: arr });
+                      }}
+                      className="w-36 px-2 py-1.5 text-xs font-mono border border-gray-300 rounded-lg bg-white text-gray-900"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Nome exibido"
+                      value={row.name}
+                      onChange={(e) => {
+                        const arr = [...(settings.enrollment_attendance_types ?? [])];
+                        arr[idx] = { ...arr[idx], name: e.target.value };
+                        setSettings({ ...settings, enrollment_attendance_types: arr });
+                      }}
+                      className="flex-1 min-w-[120px] px-2 py-1.5 text-sm border border-gray-300 rounded-lg bg-white text-gray-900"
+                    />
+                    <input
+                      type="color"
+                      value={/^#[0-9A-Fa-f]{6}$/.test(row.color) ? row.color : '#16a34a'}
+                      onChange={(e) => {
+                        const arr = [...(settings.enrollment_attendance_types ?? [])];
+                        arr[idx] = { ...arr[idx], color: e.target.value };
+                        setSettings({ ...settings, enrollment_attendance_types: arr });
+                      }}
+                      className="h-9 w-12 cursor-pointer rounded border border-gray-300 bg-white p-0.5"
+                      title="Cor do selo"
+                    />
+                    <input
+                      type="text"
+                      placeholder="#RRGGBB"
+                      value={row.color}
+                      onChange={(e) => {
+                        const arr = [...(settings.enrollment_attendance_types ?? [])];
+                        arr[idx] = { ...arr[idx], color: e.target.value.trim() };
+                        setSettings({ ...settings, enrollment_attendance_types: arr });
+                      }}
+                      className="w-24 px-2 py-1.5 text-xs font-mono border border-gray-300 rounded-lg bg-white text-gray-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const arr = (settings.enrollment_attendance_types ?? []).filter((_, i) => i !== idx);
+                        setSettings({ ...settings, enrollment_attendance_types: arr.length > 0 ? arr : [...DEFAULT_ENROLLMENT_ATTENDANCE_TYPES] });
+                      }}
+                      className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg"
+                      title="Remover"
+                    >
+                      <TrashIcon className="w-5 h-5" />
+                    </button>
+                  </div>
+                ))}
+                <AccentButton
+                  variant="link"
+                  onClick={() => {
+                    const nid =
+                      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                        ? crypto.randomUUID()
+                        : `fmt_${Date.now()}`;
+                    const arr = [
+                      ...(settings.enrollment_attendance_types ?? []),
+                      { id: nid, name: 'Novo formato', color: '#0d9488' },
+                    ];
+                    setSettings({ ...settings, enrollment_attendance_types: arr });
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <PlusIcon className="w-4 h-4" /> Adicionar formato
                 </AccentButton>
               </div>
             </div>

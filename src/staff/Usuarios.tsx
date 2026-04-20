@@ -14,7 +14,7 @@ import { getCourses, getTurmas, getDisciplinas, getStudent, getStudents, upsertS
   parseEnrollmentProgramType,
   type CourseItem, type TurmaItem, type DisciplinaItem, type EnrollmentStatus, type StudentEnrollment, type StudentItem,
 } from '../lib/supabaseService';
-import { getSchoolSettings, resolveEnrollmentProgramTypes } from '../features/documentos/services/documentService';
+import { getSchoolSettings, resolveEnrollmentAttendanceTypes, resolveEnrollmentProgramTypes } from '../features/documentos/services/documentService';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
 import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
@@ -117,6 +117,23 @@ function programTypeFromRow(
   return 'curso_livre';
 }
 
+function attendanceTypeFromRow(
+  turmaId: string,
+  enrollment: Pick<StudentEnrollment, 'enrollment_attendance_type'>,
+  student: StudentItem | null | undefined
+): string {
+  const fromTable = enrollment.enrollment_attendance_type;
+  if (fromTable != null && String(fromTable).trim()) return String(fromTable).trim();
+  const tids = Array.isArray(student?.turma_ids) ? student.turma_ids : [];
+  const extra = Array.isArray(student?.enrollments_extra) ? student.enrollments_extra : [];
+  const idx = tids.indexOf(turmaId);
+  if (idx >= 0) {
+    const v = (extra[idx] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type;
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return 'presencial';
+}
+
 function disciplinaIdsPersistedForDb(e: {
   enrollmentType: LocalEnrollmentType;
   disciplinaIds: string[];
@@ -126,12 +143,13 @@ function disciplinaIdsPersistedForDb(e: {
 }
 
 function buildEnrollmentsExtraPayload(
-  enrollments: Array<{ enrollmentType: LocalEnrollmentType; disciplinaIds: string[]; programType: string }>
+  enrollments: Array<{ enrollmentType: LocalEnrollmentType; disciplinaIds: string[]; programType: string; attendanceType: string }>
 ) {
   return enrollments.map((e) => ({
     disciplina_ids: disciplinaIdsPersistedForDb(e),
     enrollment_type: e.enrollmentType,
     enrollment_program_type: e.programType ?? 'curso_livre',
+    enrollment_attendance_type: e.attendanceType ?? 'presencial',
   }));
 }
 
@@ -161,6 +179,7 @@ export default function Usuarios() {
     enrollmentType: 'complete' | 'by_disciplina';
     disciplinaIds: string[];
     programType: string;
+    attendanceType: string;
     statusId?: string; // Status da matrícula
     // Campos financeiros por matrícula
     numParcelas: number | '';
@@ -173,6 +192,9 @@ export default function Usuarios() {
   const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
   const [enrollmentProgramTypes, setEnrollmentProgramTypes] = useState<EnrollmentProgramTypeConfig[]>(() =>
     resolveEnrollmentProgramTypes(null)
+  );
+  const [enrollmentAttendanceTypes, setEnrollmentAttendanceTypes] = useState<EnrollmentProgramTypeConfig[]>(() =>
+    resolveEnrollmentAttendanceTypes(null)
   );
   const [enrollmentModeByUser, setEnrollmentModeByUser] = useState<Record<string, { complete: number; byDisciplina: number }>>({});
 
@@ -272,6 +294,7 @@ export default function Usuarios() {
       setDisciplinas(disciplinasData);
       setEnrollmentStatuses(statusesData);
       setEnrollmentProgramTypes(resolveEnrollmentProgramTypes(schoolSettings));
+      setEnrollmentAttendanceTypes(resolveEnrollmentAttendanceTypes(schoolSettings));
     } catch (error) {
       console.error('Erro ao carregar dados auxiliares:', error);
     }
@@ -341,6 +364,7 @@ export default function Usuarios() {
               enrollmentType: enrollmentTypeFromStudentRow(e.turma_id || '', e.disciplina_ids || [], student),
               disciplinaIds: e.disciplina_ids || [],
               programType: programTypeFromRow(e.turma_id || '', e, student),
+              attendanceType: attendanceTypeFromRow(e.turma_id || '', e, student),
               statusId: e.status_id || undefined,
               numParcelas: e.num_parcelas ?? '',
               dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
@@ -625,6 +649,7 @@ export default function Usuarios() {
               turma_id: enrollment.turmaId || null,
               disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
               enrollment_program_type: enrollment.programType,
+              enrollment_attendance_type: enrollment.attendanceType,
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -779,6 +804,7 @@ export default function Usuarios() {
               turma_id: enrollment.turmaId || null,
               disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
               enrollment_program_type: enrollment.programType,
+              enrollment_attendance_type: enrollment.attendanceType,
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
               data_vencimento: enrollment.dataVencimento || null,
@@ -930,6 +956,7 @@ export default function Usuarios() {
         enrollmentType: enrollmentTypeFromStudentRow(e.turma_id || '', e.disciplina_ids || [], student),
         disciplinaIds: e.disciplina_ids || [],
         programType: programTypeFromRow(e.turma_id || '', e, student),
+        attendanceType: attendanceTypeFromRow(e.turma_id || '', e, student),
         statusId: e.status_id || undefined,
         numParcelas: e.num_parcelas ?? '',
         dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
@@ -1589,15 +1616,20 @@ export default function Usuarios() {
                             // Pegar o status padrão (Pré-Matrícula)
                             const defaultStatus = enrollmentStatuses.find(s => s.name === 'Pré-Matrícula');
                             const defaultProgramType =
-                              enrollmentProgramTypes.find((t) => t.id === 'presencial')?.id
+                              enrollmentProgramTypes.find((t) => t.id === 'curso_livre')?.id
                               || enrollmentProgramTypes[0]?.id
                               || 'curso_livre';
+                            const defaultAttendanceType =
+                              enrollmentAttendanceTypes.find((t) => t.id === 'presencial')?.id
+                              || enrollmentAttendanceTypes[0]?.id
+                              || 'presencial';
                             setEnrollments([...enrollments, { 
                               courseId: '', 
                               turmaId: '', 
                               enrollmentType: 'complete',
                               disciplinaIds: [],
                               programType: defaultProgramType,
+                              attendanceType: defaultAttendanceType,
                               statusId: defaultStatus?.id || '',
                               numParcelas: '',
                               dataVencimento: '',
@@ -1711,7 +1743,7 @@ export default function Usuarios() {
                             </div>
 
                             <div className="mb-3">
-                              <label className="block text-xs font-medium text-gray-700 mb-1">Modalidade</label>
+                              <label className="block text-xs font-medium text-gray-700 mb-1">Tipo de curso contratado</label>
                               <select
                                 value={enrollment.programType}
                                 onChange={(e) => {
@@ -1728,6 +1760,31 @@ export default function Usuarios() {
                                   </option>
                                 ) : null}
                                 {enrollmentProgramTypes.map((pt) => (
+                                  <option key={pt.id} value={pt.id}>
+                                    {pt.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="mb-3">
+                              <label className="block text-xs font-medium text-gray-700 mb-1">Formato de realização</label>
+                              <select
+                                value={enrollment.attendanceType}
+                                onChange={(e) => {
+                                  const updated = [...enrollments];
+                                  updated[idx].attendanceType = e.target.value;
+                                  setEnrollments(updated);
+                                }}
+                                className="w-full max-w-xs px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-orange-500 bg-white text-gray-900"
+                              >
+                                {!enrollmentAttendanceTypes.some((p) => p.id === enrollment.attendanceType) &&
+                                enrollment.attendanceType ? (
+                                  <option value={enrollment.attendanceType}>
+                                    {enrollment.attendanceType} (não listado na config.)
+                                  </option>
+                                ) : null}
+                                {enrollmentAttendanceTypes.map((pt) => (
                                   <option key={pt.id} value={pt.id}>
                                     {pt.name}
                                   </option>

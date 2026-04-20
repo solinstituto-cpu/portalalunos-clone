@@ -41,7 +41,7 @@ import type {
   GradeCursoData,
   DiarioClasseData,
 } from '../types';
-import { BASE_ENROLLMENT_PROGRAM_TYPES, DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
+import { DEFAULT_ENROLLMENT_ATTENDANCE_TYPES, DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
 
 const CONTRACT_TEMPLATES_KEY = 'contract_templates';
 
@@ -166,8 +166,8 @@ export function parseEnrollmentProgramTypesField(raw: unknown): EnrollmentProgra
   return out;
 }
 
-/** Garante que as opções-base (Presencial/Online/Híbrido) existam na configuração. */
-export function ensureEnrollmentProgramTypes(list: EnrollmentProgramTypeConfig[]): EnrollmentProgramTypeConfig[] {
+/** Remove duplicados e itens inválidos mantendo a ordem de entrada. */
+export function dedupeEnrollmentTypeConfig(list: EnrollmentProgramTypeConfig[]): EnrollmentProgramTypeConfig[] {
   const out: EnrollmentProgramTypeConfig[] = [];
   const seen = new Set<string>();
   for (const item of list) {
@@ -175,18 +175,19 @@ export function ensureEnrollmentProgramTypes(list: EnrollmentProgramTypeConfig[]
     seen.add(item.id);
     out.push(item);
   }
-  for (const base of BASE_ENROLLMENT_PROGRAM_TYPES) {
-    if (seen.has(base.id)) continue;
-    out.push(base);
-    seen.add(base.id);
-  }
   return out;
 }
 
 /** Lista efetiva para UI (nunca vazia: cai no padrão Curso livre / Pós). */
 export function resolveEnrollmentProgramTypes(settings: SchoolSettings | null | undefined): EnrollmentProgramTypeConfig[] {
   const list = parseEnrollmentProgramTypesField(settings?.enrollment_program_types as unknown);
-  return ensureEnrollmentProgramTypes(list.length > 0 ? list : [...DEFAULT_ENROLLMENT_PROGRAM_TYPES]);
+  return dedupeEnrollmentTypeConfig(list.length > 0 ? list : [...DEFAULT_ENROLLMENT_PROGRAM_TYPES]);
+}
+
+/** Lista efetiva para UI (nunca vazia: cai no padrão Presencial/Online/Híbrido). */
+export function resolveEnrollmentAttendanceTypes(settings: SchoolSettings | null | undefined): EnrollmentProgramTypeConfig[] {
+  const list = parseEnrollmentProgramTypesField(settings?.enrollment_attendance_types as unknown);
+  return dedupeEnrollmentTypeConfig(list.length > 0 ? list : [...DEFAULT_ENROLLMENT_ATTENDANCE_TYPES]);
 }
 
 /** Rótulo e cor para um ID de modalidade (ex.: selo na turma). */
@@ -279,7 +280,12 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
     (data as { enrollment_program_types?: unknown }).enrollment_program_types
   );
   normalized.enrollment_program_types =
-    ensureEnrollmentProgramTypes(programTypes.length > 0 ? programTypes : [...DEFAULT_ENROLLMENT_PROGRAM_TYPES]);
+    dedupeEnrollmentTypeConfig(programTypes.length > 0 ? programTypes : [...DEFAULT_ENROLLMENT_PROGRAM_TYPES]);
+  const attendanceTypes = parseEnrollmentProgramTypesField(
+    (data as { enrollment_attendance_types?: unknown }).enrollment_attendance_types
+  );
+  normalized.enrollment_attendance_types =
+    dedupeEnrollmentTypeConfig(attendanceTypes.length > 0 ? attendanceTypes : [...DEFAULT_ENROLLMENT_ATTENDANCE_TYPES]);
   return normalized;
 }
 

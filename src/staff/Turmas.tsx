@@ -10,6 +10,7 @@ import {
 import {
   getSchoolSettings,
   buildDiarioClasseData,
+  resolveEnrollmentAttendanceTypes,
   resolveEnrollmentProgramTypes,
   enrollmentProgramDisplayForId,
 } from '../features/documentos/services/documentService';
@@ -73,6 +74,9 @@ export default function Turmas() {
   ]);
   const [enrollmentProgramTypes, setEnrollmentProgramTypes] = useState<EnrollmentProgramTypeConfig[]>(() =>
     resolveEnrollmentProgramTypes(null)
+  );
+  const [enrollmentAttendanceTypes, setEnrollmentAttendanceTypes] = useState<EnrollmentProgramTypeConfig[]>(() =>
+    resolveEnrollmentAttendanceTypes(null)
   );
 
   const [filterText, setFilterText] = useState('');
@@ -142,8 +146,10 @@ export default function Turmas() {
         setTurmaStatuses(schoolSettings.turma_statuses);
       }
       setEnrollmentProgramTypes(resolveEnrollmentProgramTypes(schoolSettings));
+      setEnrollmentAttendanceTypes(resolveEnrollmentAttendanceTypes(schoolSettings));
     } else {
       setEnrollmentProgramTypes(resolveEnrollmentProgramTypes(null));
+      setEnrollmentAttendanceTypes(resolveEnrollmentAttendanceTypes(null));
     }
     const byTurma: Record<string, StudentEnrollment[]> = {};
     await Promise.all(
@@ -522,6 +528,22 @@ export default function Turmas() {
       }
     }
     return enrollmentProgramDisplayForId(raw as string | null | undefined, enrollmentProgramTypes);
+  };
+
+  /** Formato de realização (Presencial/Online/Híbrido etc.). */
+  const enrollmentAttendanceDisplayForStudent = (turma: TurmaItem, es: EnrollableStudent): { label: string; color: string } => {
+    const e = getEnrollmentForStudentInTurma(turma.id, es);
+    let raw: unknown = (e as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type;
+    if (raw == null || raw === '') {
+      const stu = studentsFromTable.find((s) => s.user_id === es.id || s.id === es.id);
+      const tids = stu?.turma_ids;
+      const extra = stu?.enrollments_extra;
+      if (Array.isArray(tids) && Array.isArray(extra)) {
+        const ix = tids.indexOf(turma.id);
+        if (ix >= 0) raw = (extra[ix] as { enrollment_attendance_type?: unknown })?.enrollment_attendance_type;
+      }
+    }
+    return enrollmentProgramDisplayForId(raw as string | null | undefined, enrollmentAttendanceTypes);
   };
 
   const getStudentScopeInTurma = (turma: TurmaItem, es: EnrollableStudent): TurmaEnrollmentScope => {
@@ -1199,18 +1221,32 @@ export default function Turmas() {
                         <div className="flex items-center gap-3.5 shrink-0 ml-auto sm:ml-0">
                           {(() => {
                             const mod = enrollmentProgramDisplayForStudent(selectedTurmaForAlunos, s);
+                            const attendance = enrollmentAttendanceDisplayForStudent(selectedTurmaForAlunos, s);
                             return (
-                              <span
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border"
-                                style={{
-                                  backgroundColor: `${mod.color}26`,
-                                  color: mod.color,
-                                  borderColor: `${mod.color}55`,
-                                }}
-                                title="Tipo de matrícula do aluno"
-                              >
-                                {mod.label}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                <span
+                                  className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border"
+                                  style={{
+                                    backgroundColor: `${mod.color}26`,
+                                    color: mod.color,
+                                    borderColor: `${mod.color}55`,
+                                  }}
+                                  title="Tipo de curso contratado"
+                                >
+                                  {mod.label}
+                                </span>
+                                <span
+                                  className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border"
+                                  style={{
+                                    backgroundColor: `${attendance.color}26`,
+                                    color: attendance.color,
+                                    borderColor: `${attendance.color}55`,
+                                  }}
+                                  title="Formato de realização"
+                                >
+                                  {attendance.label}
+                                </span>
+                              </div>
                             );
                           })()}
                           <EnrollmentStatusBadge statusId={s.statusId} size="sm" />

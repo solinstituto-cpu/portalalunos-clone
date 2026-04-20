@@ -118,12 +118,14 @@ export interface StudentItem {
   /** Múltiplas matrículas (fonte única em students) — mesma ordem em ambos */
   course_ids?: string[] | null;
   turma_ids?: string[] | null;
-  /** Por matrícula: [{ disciplina_ids, enrollment_type, enrollment_program_type }, ...] na mesma ordem que course_ids/turma_ids */
+  /** Por matrícula: [{ disciplina_ids, enrollment_type, enrollment_program_type, enrollment_attendance_type }, ...] na mesma ordem que course_ids/turma_ids */
   enrollments_extra?: {
     disciplina_ids?: string[];
     enrollment_type?: 'complete' | 'by_disciplina';
     /** ID da modalidade (configurável em Configurações da Escola). */
     enrollment_program_type?: string;
+    /** ID do formato de realização (Presencial/Online/Híbrido etc.). */
+    enrollment_attendance_type?: string;
   }[] | null;
   enrollment_date?: string;
   status: 'ativo' | 'inativo' | 'trancado' | 'formado';
@@ -2147,6 +2149,12 @@ export function normalizeEnrollmentProgramTypeId(v: unknown): string {
   return 'curso_livre';
 }
 
+/** ID gravado em `enrollment_attendance_type` (Presencial/Online/Híbrido etc.). */
+export function normalizeEnrollmentAttendanceTypeId(v: unknown): string {
+  if (typeof v === 'string' && v.trim()) return v.trim();
+  return 'presencial';
+}
+
 /** Alias legado do nome antigo da função. */
 export const parseEnrollmentProgramType = normalizeEnrollmentProgramTypeId;
 
@@ -2159,6 +2167,8 @@ export interface StudentEnrollment {
   disciplina_ids: string[];
   /** ID da modalidade (coluna `enrollment_program_type` no Supabase). */
   enrollment_program_type?: string | null;
+  /** ID do formato de realização (coluna `enrollment_attendance_type` no Supabase). */
+  enrollment_attendance_type?: string | null;
   // Campos de status
   status_id?: string | null;
   status_changed_at?: string | null;
@@ -2222,6 +2232,7 @@ export async function getStudentEnrollments(userId?: string, studentId?: string)
       turma_id: tids[i] || '',
       disciplina_ids: extra[i]?.disciplina_ids ?? [],
       enrollment_program_type: parseEnrollmentProgramType(extra[i]?.enrollment_program_type),
+      enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(extra[i]?.enrollment_attendance_type),
     }));
   }
   if (student.course_id && student.turma_id) {
@@ -2233,6 +2244,7 @@ export async function getStudentEnrollments(userId?: string, studentId?: string)
       turma_id: student.turma_id,
       disciplina_ids: [],
       enrollment_program_type: 'curso_livre',
+      enrollment_attendance_type: 'presencial',
     }];
   }
   return [];
@@ -2255,6 +2267,7 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
     turma_id: enrollment.turma_id,
     disciplina_ids: enrollment.disciplina_ids || [],
     enrollment_program_type: parseEnrollmentProgramType(enrollment.enrollment_program_type),
+    enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(enrollment.enrollment_attendance_type),
   };
   if (enrollment.user_id) row.user_id = enrollment.user_id;
   if (enrollment.student_id) row.student_id = enrollment.student_id;
@@ -2289,6 +2302,9 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
           enrollment_program_type: parseEnrollmentProgramType(
             (data as { enrollment_program_type?: unknown }).enrollment_program_type
           ),
+          enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+            (data as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
+          ),
         }
       : null;
   } else {
@@ -2307,6 +2323,9 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
           disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [],
           enrollment_program_type: parseEnrollmentProgramType(
             (data as { enrollment_program_type?: unknown }).enrollment_program_type
+          ),
+          enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+            (data as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
           ),
         }
       : null;
@@ -2383,6 +2402,9 @@ export async function ensureStudentEnrolledInTurma(
       enrollment_program_type: parseEnrollmentProgramType(
         idx >= 0 ? (extra[idx] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type : undefined
       ),
+      enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+        idx >= 0 ? (extra[idx] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type : undefined
+      ),
     });
     if (insErr) {
       console.error('Erro ao criar matrícula:', insErr);
@@ -2431,7 +2453,7 @@ export async function updateStudentDisciplinasForTurma(
   turmaId: string,
   courseId: string,
   disciplinaIds: string[],
-  options?: { newEnrollmentProgramType?: string }
+  options?: { newEnrollmentProgramType?: string; newEnrollmentAttendanceType?: string }
 ): Promise<{ ok: boolean; message?: string }> {
   try {
     let { data: student } = await supabase
@@ -2456,7 +2478,7 @@ export async function updateStudentDisciplinasForTurma(
       user_id?: string | null;
       course_ids?: string[] | null;
       turma_ids?: string[] | null;
-      enrollments_extra?: { disciplina_ids?: string[]; enrollment_type?: 'complete' | 'by_disciplina' }[] | null;
+      enrollments_extra?: { disciplina_ids?: string[]; enrollment_type?: 'complete' | 'by_disciplina'; enrollment_program_type?: string; enrollment_attendance_type?: string }[] | null;
       course_id?: string | null;
       turma_id?: string | null;
     };
@@ -2477,6 +2499,7 @@ export async function updateStudentDisciplinasForTurma(
       disciplina_ids: string[];
       enrollment_type?: 'complete' | 'by_disciplina';
       enrollment_program_type?: string;
+      enrollment_attendance_type?: string;
     }[] = Array.isArray(row.enrollments_extra)
       ? row.enrollments_extra.map((e) => ({
           ...(typeof e === 'object' && e ? (e as Record<string, unknown>) : {}),
@@ -2484,7 +2507,7 @@ export async function updateStudentDisciplinasForTurma(
         }))
       : [];
     while (ex.length < tids.length) {
-      ex.push({ disciplina_ids: [], enrollment_program_type: 'curso_livre' });
+      ex.push({ disciplina_ids: [], enrollment_program_type: 'curso_livre', enrollment_attendance_type: 'presencial' });
     }
 
     let idx = tids.indexOf(turmaId);
@@ -2494,6 +2517,7 @@ export async function updateStudentDisciplinasForTurma(
       ex.push({
         disciplina_ids: [...disciplinaIds],
         enrollment_program_type: options?.newEnrollmentProgramType || 'curso_livre',
+        enrollment_attendance_type: options?.newEnrollmentAttendanceType || 'presencial',
       });
       idx = tids.length - 1;
     } else {
@@ -2538,6 +2562,9 @@ export async function updateStudentDisciplinasForTurma(
         disciplina_ids: disciplinaIds,
         enrollment_program_type: parseEnrollmentProgramType(
           (ex[idx] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type
+        ),
+        enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+          (ex[idx] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type
         ),
       });
       if (e3) console.error('student_enrollments insert:', e3);
@@ -2588,6 +2615,9 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
       enrollment_program_type: parseEnrollmentProgramType(
         (row as { enrollment_program_type?: unknown }).enrollment_program_type
       ),
+      enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+        (row as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
+      ),
       status_id: row.status_id,
       status_changed_at: row.status_changed_at,
       status_reason: row.status_reason,
@@ -2634,6 +2664,9 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
             enrollment_program_type: parseEnrollmentProgramType(
               (extra[i] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type
             ),
+            enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+              (extra[i] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type
+            ),
           });
         }
       });
@@ -2646,6 +2679,7 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
         turma_id: legacy.turma_id || turmaId,
         disciplina_ids: [],
         enrollment_program_type: 'curso_livre',
+        enrollment_attendance_type: 'presencial',
       });
     }
   }
@@ -2778,6 +2812,9 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
     enrollment_program_type: parseEnrollmentProgramType(
       (row as { enrollment_program_type?: unknown }).enrollment_program_type
     ),
+    enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+      (row as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
+    ),
     num_parcelas: row.num_parcelas,
     data_vencimento: row.data_vencimento,
     valor_sem_desconto: row.valor_sem_desconto,
@@ -2809,6 +2846,9 @@ export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
     disciplina_ids: Array.isArray(row.disciplina_ids) ? row.disciplina_ids : [],
     enrollment_program_type: parseEnrollmentProgramType(
       (row as { enrollment_program_type?: unknown }).enrollment_program_type
+    ),
+    enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+      (row as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
     ),
     status_id: row.status_id,
     status_changed_at: row.status_changed_at,
@@ -2849,6 +2889,9 @@ export async function getEnrollmentById(enrollmentId: string): Promise<StudentEn
     disciplina_ids: Array.isArray(data.disciplina_ids) ? data.disciplina_ids : [],
     enrollment_program_type: parseEnrollmentProgramType(
       (data as { enrollment_program_type?: unknown }).enrollment_program_type
+    ),
+    enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+      (data as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
     ),
     status_id: data.status_id,
     status_changed_at: data.status_changed_at,
@@ -3002,6 +3045,7 @@ export async function updateEnrollmentStatus(
         status_reason: reason || null,
         transferred_to_turma_id: transferredToTurmaId || null,
         enrollment_program_type: 'curso_livre',
+        enrollment_attendance_type: 'presencial',
       })
       .select()
       .single();
@@ -3019,6 +3063,8 @@ export async function updateEnrollmentStatus(
       course_id: courseId,
       turma_id: turmaId,
       disciplina_ids: [],
+      enrollment_program_type: 'curso_livre',
+      enrollment_attendance_type: 'presencial',
       status_id: null, // status anterior era null
     };
     
