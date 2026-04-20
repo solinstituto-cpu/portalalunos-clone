@@ -308,7 +308,23 @@ export default function DocumentosPage() {
       html2canvas: { 
         scale: 2,
         useCORS: true,
-        logging: false
+        logging: false,
+        backgroundColor: '#ffffff',
+        onclone: (doc: Document) => {
+          doc.documentElement.style.colorScheme = 'light';
+          doc.documentElement.style.setProperty('filter', 'none', 'important');
+          doc.body.style.setProperty('background', '#ffffff', 'important');
+          doc.body.style.setProperty('color', '#1f2937', 'important');
+          doc.body.style.setProperty('filter', 'none', 'important');
+          const contrato = doc.getElementById('contrato-template') as HTMLElement | null;
+          if (contrato) {
+            contrato.style.setProperty('background', '#ffffff', 'important');
+            contrato.style.setProperty('color', '#1f2937', 'important');
+            contrato.style.setProperty('forced-color-adjust', 'none', 'important');
+            contrato.style.setProperty('-webkit-print-color-adjust', 'exact', 'important');
+            contrato.style.setProperty('print-color-adjust', 'exact', 'important');
+          }
+        },
       },
       jsPDF: { 
         unit: 'mm', 
@@ -358,7 +374,23 @@ export default function DocumentosPage() {
       html2canvas: { 
         scale: 2,
         useCORS: true,
-        logging: false
+        logging: false,
+        backgroundColor: '#ffffff',
+        onclone: (doc: Document) => {
+          doc.documentElement.style.colorScheme = 'light';
+          doc.documentElement.style.setProperty('filter', 'none', 'important');
+          doc.body.style.setProperty('background', '#ffffff', 'important');
+          doc.body.style.setProperty('color', '#1f2937', 'important');
+          doc.body.style.setProperty('filter', 'none', 'important');
+          const contrato = doc.getElementById('contrato-template') as HTMLElement | null;
+          if (contrato) {
+            contrato.style.setProperty('background', '#ffffff', 'important');
+            contrato.style.setProperty('color', '#1f2937', 'important');
+            contrato.style.setProperty('forced-color-adjust', 'none', 'important');
+            contrato.style.setProperty('-webkit-print-color-adjust', 'exact', 'important');
+            contrato.style.setProperty('print-color-adjust', 'exact', 'important');
+          }
+        },
       },
       jsPDF: { 
         unit: 'mm', 
