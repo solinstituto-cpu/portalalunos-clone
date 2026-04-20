@@ -183,7 +183,9 @@ export default function Usuarios() {
     statusId?: string; // Status da matrícula
     // Campos financeiros por matrícula
     numParcelas: number | '';
+    dataInicioPrevista: string;
     dataVencimento: string;
+    diaVencimentoParcelas: number | '';
     valorSemDesconto: number | '';
     valorComDesconto: number | '';
     valorMatricula: number | '';
@@ -367,7 +369,9 @@ export default function Usuarios() {
               attendanceType: attendanceTypeFromRow(e.turma_id || '', e, student),
               statusId: e.status_id || undefined,
               numParcelas: e.num_parcelas ?? '',
+              dataInicioPrevista: e.data_inicio_prevista ? e.data_inicio_prevista.slice(0, 10) : '',
               dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
+              diaVencimentoParcelas: e.dia_vencimento_parcelas ?? '',
               valorSemDesconto: e.valor_sem_desconto ?? '',
               valorComDesconto: e.valor_com_desconto ?? '',
               valorMatricula: e.valor_matricula ?? '',
@@ -652,7 +656,9 @@ export default function Usuarios() {
               enrollment_attendance_type: enrollment.attendanceType,
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
+              data_inicio_prevista: enrollment.dataInicioPrevista || null,
               data_vencimento: enrollment.dataVencimento || null,
+              dia_vencimento_parcelas: enrollment.diaVencimentoParcelas === '' ? null : Number(enrollment.diaVencimentoParcelas),
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
               valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
@@ -807,7 +813,9 @@ export default function Usuarios() {
               enrollment_attendance_type: enrollment.attendanceType,
               status_id: enrollment.statusId || null,
               num_parcelas: enrollment.numParcelas === '' ? null : Number(enrollment.numParcelas),
+              data_inicio_prevista: enrollment.dataInicioPrevista || null,
               data_vencimento: enrollment.dataVencimento || null,
+              dia_vencimento_parcelas: enrollment.diaVencimentoParcelas === '' ? null : Number(enrollment.diaVencimentoParcelas),
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
               valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
@@ -959,7 +967,9 @@ export default function Usuarios() {
         attendanceType: attendanceTypeFromRow(e.turma_id || '', e, student),
         statusId: e.status_id || undefined,
         numParcelas: e.num_parcelas ?? '',
+        dataInicioPrevista: e.data_inicio_prevista ? e.data_inicio_prevista.slice(0, 10) : '',
         dataVencimento: e.data_vencimento ? e.data_vencimento.slice(0, 10) : '',
+        diaVencimentoParcelas: e.dia_vencimento_parcelas ?? '',
         valorSemDesconto: e.valor_sem_desconto ?? '',
         valorComDesconto: e.valor_com_desconto ?? '',
         valorMatricula: e.valor_matricula ?? '',
@@ -1632,7 +1642,9 @@ export default function Usuarios() {
                               attendanceType: defaultAttendanceType,
                               statusId: defaultStatus?.id || '',
                               numParcelas: '',
+                              dataInicioPrevista: '',
                               dataVencimento: '',
+                              diaVencimentoParcelas: '',
                               valorSemDesconto: '',
                               valorComDesconto: '',
                               valorMatricula: '',
@@ -1900,6 +1912,19 @@ export default function Usuarios() {
                                   />
                                 </div>
                                 <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Data prevista de início</label>
+                                  <input
+                                    type="date"
+                                    value={enrollment.dataInicioPrevista}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].dataInicioPrevista = e.target.value;
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                  />
+                                </div>
+                                <div>
                                   <label className="block text-xs font-medium text-gray-700 mb-0.5">Vencimento 1ª parcela</label>
                                   <input
                                     type="date"
@@ -1910,6 +1935,23 @@ export default function Usuarios() {
                                       setEnrollments(updated);
                                     }}
                                     className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Dia vencimento parcelas</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={31}
+                                    value={enrollment.diaVencimentoParcelas === '' ? '' : enrollment.diaVencimentoParcelas}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].diaVencimentoParcelas =
+                                        e.target.value === '' ? '' : Math.min(31, Math.max(1, parseInt(e.target.value, 10)));
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Ex: 10"
                                   />
                                 </div>
                                 <div>

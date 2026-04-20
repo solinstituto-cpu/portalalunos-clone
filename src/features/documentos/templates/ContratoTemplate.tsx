@@ -31,6 +31,8 @@ function replacePlaceholders(text: string, data: ContratoData): string {
     VALOR_PARCELA: data.valor_com_desconto != null ? formatMoney(data.valor_com_desconto) : '',
     NUM_PARCELAS: data.num_parcelas != null ? String(data.num_parcelas) : '',
     DATA_VENCIMENTO: formatDate(data.data_vencimento || ''),
+    DIA_VENCIMENTO: formatInstallmentDueDay(data.dia_vencimento_parcelas, data.data_vencimento || ''),
+    DIA_VENCIMENTO_PARCELA: formatInstallmentDueDay(data.dia_vencimento_parcelas, data.data_vencimento || ''),
     VALOR_COM_DESCONTO: data.valor_com_desconto != null ? formatMoney(data.valor_com_desconto) : '',
     VALOR_SEM_DESCONTO: data.valor_sem_desconto != null ? formatMoney(data.valor_sem_desconto) : '',
     CARGA_HORARIA: data.carga_horaria || '',
@@ -70,6 +72,24 @@ function formatDate(dateStr: string | undefined | null): string {
   return s;
 }
 
+/** Retorna apenas o dia (DD) de uma data. */
+function formatDayOfMonth(dateStr: string | undefined | null): string {
+  if (!dateStr) return '';
+  const s = String(dateStr).trim();
+  const br = s.match(/^(\d{2})\/\d{2}\/\d{4}$/);
+  if (br) return br[1];
+  const iso = s.match(/^\d{4}-(\d{2})-(\d{2})/);
+  if (iso) return iso[2];
+  return '';
+}
+
+function formatInstallmentDueDay(dayValue: number | null | undefined, fallbackDate: string | undefined | null): string {
+  if (typeof dayValue === 'number' && Number.isFinite(dayValue) && dayValue >= 1 && dayValue <= 31) {
+    return String(dayValue).padStart(2, '0');
+  }
+  return formatDayOfMonth(fallbackDate);
+}
+
 /** Separa lista de disciplinas para exibição em lista (evita parágrafo corrido). */
 function parseDisciplinasList(raw: string | undefined): string[] {
   if (!raw?.trim()) return [];
@@ -84,6 +104,27 @@ function parseDisciplinasList(raw: string | undefined): string[] {
     .split(',')
     .map((x) => x.trim())
     .filter(Boolean);
+}
+
+/** Remove bloco de assinatura digitado dentro das cláusulas para evitar duplicidade no PDF. */
+function stripEmbeddedSignatureBlock(text: string): string {
+  if (!text) return text;
+  const normalized = text.replace(/\r\n/g, '\n');
+  const signatureStartPatterns = [
+    /(^|\n)\s*São Paulo,\s*\d{2}\/\d{2}\/\d{4}[\s\S]*$/i,
+    /(^|\n)\s*Assinatura Contratante[\s\S]*$/i,
+    /(^|\n)\s*Assinatura Contratado[\s\S]*$/i,
+  ];
+
+  let cleaned = normalized;
+  for (const pattern of signatureStartPatterns) {
+    cleaned = cleaned.replace(pattern, '');
+  }
+  // Remove sobras de fechamento do bloco (data/local + linha de assinatura).
+  cleaned = cleaned
+    .replace(/(^|\n)\s*São Paulo,\s*\d{2}\/\d{2}\/\d{4}\s*$/i, '')
+    .replace(/(^|\n)\s*[_\-\u2014]{6,}\s*$/i, '');
+  return cleaned.trimEnd();
 }
 
 const pdf = {
@@ -291,13 +332,52 @@ export default function ContratoTemplate({ data, clauses }: Props) {
                     lineHeight: 1.55,
                   }}
                 >
-                  {replacePlaceholders(clause.body, data)}
+                  {stripEmbeddedSignatureBlock(replacePlaceholders(clause.body, data))}
                 </p>
               </div>
             ))}
           </div>
         </div>
       )}
+
+      {/* Assinaturas */}
+      <div style={{ marginTop: '18px' }}>
+        <div style={{ marginBottom: '12px', color: '#111827' }}>
+          São Paulo, {formatDate(data.contract_date) || data.contract_date}
+        </div>
+        <div style={{ display: 'table', width: '100%', tableLayout: 'fixed' as const }}>
+          <div style={{ display: 'table-row' }}>
+            <div style={{ display: 'table-cell', width: '50%', paddingRight: '12px', verticalAlign: 'top' }}>
+              <div style={{ height: '52px' }} />
+              <div style={{ borderTop: '1px solid #1f2937', paddingTop: '4px', fontSize: '10px', color: '#111827' }}>
+                Assinatura Contratante
+              </div>
+              <div style={{ fontSize: '10px', color: '#1f2937', marginTop: '2px' }}>
+                {data.student_name || '—'}
+              </div>
+            </div>
+            <div style={{ display: 'table-cell', width: '50%', paddingLeft: '12px', verticalAlign: 'top' }}>
+              {data.director_signature_url ? (
+                <div style={{ height: '52px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+                  <img
+                    src={data.director_signature_url}
+                    alt="Assinatura do Diretor"
+                    style={{ maxHeight: '48px', maxWidth: '100%', objectFit: 'contain' }}
+                  />
+                </div>
+              ) : (
+                <div style={{ height: '52px' }} />
+              )}
+              <div style={{ borderTop: '1px solid #1f2937', paddingTop: '4px', fontSize: '10px', color: '#111827' }}>
+                Assinatura Contratado
+              </div>
+              <div style={{ fontSize: '10px', color: '#1f2937', marginTop: '2px' }}>
+                Diretor: {data.director_name || 'Não informado'}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <p style={{ fontSize: '9px', color: '#6b7280', marginTop: '20px', borderTop: '1px solid #e5e7eb', paddingTop: '10px' }}>
         Documento gerado em {data.issue_date}

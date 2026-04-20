@@ -43,6 +43,8 @@ const CONTRACT_PLACEHOLDERS: Array<{ key: string; description: string }> = [
   { key: 'VALOR_PARCELA', description: 'Valor da parcela (com desconto)' },
   { key: 'NUM_PARCELAS', description: 'Quantidade de parcelas' },
   { key: 'DATA_VENCIMENTO', description: 'Data de vencimento da 1a parcela' },
+  { key: 'DIA_VENCIMENTO', description: 'Somente o dia do vencimento (DD)' },
+  { key: 'DIA_VENCIMENTO_PARCELA', description: 'Somente o dia do vencimento (DD)' },
   { key: 'VALOR_COM_DESCONTO', description: 'Valor com desconto' },
   { key: 'VALOR_SEM_DESCONTO', description: 'Valor sem desconto' },
   { key: 'CARGA_HORARIA', description: 'Carga horária do curso' },

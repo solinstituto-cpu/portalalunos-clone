@@ -386,6 +386,7 @@ export interface ContratoData {
   valor_total_curso?: number | null;
   valor_total_curso_sem_desconto?: number | null;
   data_vencimento?: string | null;
+  dia_vencimento_parcelas?: number | null;
   vendido_por?: string | null;
   // Escola (Contratado) — logo vem de Configurações da Escola (um lugar para todos os documentos)
   school_name: string;

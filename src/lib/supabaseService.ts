@@ -588,13 +588,21 @@ export async function getStudent(id: string): Promise<StudentItem | null> {
 /** Alunos — fonte única: tabela students (listagem, Ver como aluno, portal). */
 export interface StudentUserItem {
   id: string;
+  student_id?: string;
   name: string;
   email: string;
   phone?: string | null;
+  cpf?: string | null;
   course_id?: string | null;
   turma_id?: string | null;
   course_ids?: string[] | null;
   turma_ids?: string[] | null;
+  enrollments_extra?: Array<{
+    disciplina_ids?: string[];
+    enrollment_type?: 'complete' | 'by_disciplina';
+    enrollment_program_type?: string;
+    enrollment_attendance_type?: string;
+  }> | null;
   status?: string;
 }
 
@@ -602,7 +610,7 @@ export interface StudentUserItem {
 export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUserItem[]> {
   const { data, error } = await supabase
     .from('students')
-    .select('id, user_id, name, email, phone, course_id, turma_id, course_ids, turma_ids, status')
+    .select('id, user_id, name, email, phone, cpf, course_id, turma_id, course_ids, turma_ids, enrollments_extra, status')
     .order('name');
   if (error) {
     console.error('Erro ao carregar alunos (students) por turma:', error);
@@ -617,13 +625,18 @@ export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUs
     const legacy = s as { course_id?: string; turma_id?: string };
     return {
       id: s.user_id || s.id,
+      student_id: s.id,
       name: s.name,
       email: s.email,
       phone: s.phone ?? null,
+      cpf: s.cpf ?? null,
       course_id: legacy.course_id ?? cids[0] ?? null,
       turma_id: legacy.turma_id ?? tids[0] ?? null,
       course_ids: s.course_ids ?? null,
       turma_ids: s.turma_ids ?? null,
+      enrollments_extra: Array.isArray((s as { enrollments_extra?: unknown }).enrollments_extra)
+        ? ((s as { enrollments_extra?: StudentUserItem['enrollments_extra'] }).enrollments_extra ?? null)
+        : null,
       status: s.status
     };
   });
@@ -633,7 +646,7 @@ export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUs
 export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
   const list = await fetchAllWithPagination<StudentItem & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }>(
     'students',
-    'id, user_id, name, email, phone, course_id, turma_id, course_ids, turma_ids, status',
+    'id, user_id, name, email, phone, cpf, course_id, turma_id, course_ids, turma_ids, enrollments_extra, status',
     'name',
     true
   );
@@ -643,13 +656,18 @@ export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
     const legacy = s as { course_id?: string; turma_id?: string };
     return {
       id: s.user_id || s.id,
+      student_id: s.id,
       name: s.name,
       email: s.email,
       phone: s.phone ?? null,
+      cpf: s.cpf ?? null,
       course_id: legacy.course_id ?? cids[0] ?? null,
       turma_id: legacy.turma_id ?? tids[0] ?? null,
       course_ids: s.course_ids ?? null,
       turma_ids: s.turma_ids ?? null,
+      enrollments_extra: Array.isArray((s as { enrollments_extra?: unknown }).enrollments_extra)
+        ? ((s as { enrollments_extra?: StudentUserItem['enrollments_extra'] }).enrollments_extra ?? null)
+        : null,
       status: s.status
     };
   });
@@ -2178,7 +2196,9 @@ export interface StudentEnrollment {
   transferred_to_turma_id?: string | null;
   // Campos financeiros (contrato por matrícula)
   num_parcelas?: number | null;
+  data_inicio_prevista?: string | null;
   data_vencimento?: string | null;
+  dia_vencimento_parcelas?: number | null;
   valor_sem_desconto?: number | null;
   valor_com_desconto?: number | null;
   valor_matricula?: number | null;
@@ -2277,7 +2297,9 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
   if (enrollment.status_id !== undefined) row.status_id = enrollment.status_id;
   // Campos financeiros
   if (enrollment.num_parcelas !== undefined) row.num_parcelas = enrollment.num_parcelas;
+  if (enrollment.data_inicio_prevista !== undefined) row.data_inicio_prevista = enrollment.data_inicio_prevista;
   if (enrollment.data_vencimento !== undefined) row.data_vencimento = enrollment.data_vencimento;
+  if (enrollment.dia_vencimento_parcelas !== undefined) row.dia_vencimento_parcelas = enrollment.dia_vencimento_parcelas;
   if (enrollment.valor_sem_desconto !== undefined) row.valor_sem_desconto = enrollment.valor_sem_desconto;
   if (enrollment.valor_com_desconto !== undefined) row.valor_com_desconto = enrollment.valor_com_desconto;
   if (enrollment.valor_matricula !== undefined) row.valor_matricula = enrollment.valor_matricula;
@@ -2625,7 +2647,9 @@ export async function getEnrollmentsByTurma(turmaId: string): Promise<StudentEnr
       status_reason: row.status_reason,
       transferred_to_turma_id: row.transferred_to_turma_id,
       num_parcelas: row.num_parcelas,
+      data_inicio_prevista: row.data_inicio_prevista,
       data_vencimento: row.data_vencimento,
+      dia_vencimento_parcelas: row.dia_vencimento_parcelas,
       valor_sem_desconto: row.valor_sem_desconto,
       valor_com_desconto: row.valor_com_desconto,
       vendido_por: row.vendido_por,
@@ -2818,7 +2842,9 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
       (row as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
     ),
     num_parcelas: row.num_parcelas,
+    data_inicio_prevista: row.data_inicio_prevista,
     data_vencimento: row.data_vencimento,
+    dia_vencimento_parcelas: row.dia_vencimento_parcelas,
     valor_sem_desconto: row.valor_sem_desconto,
     valor_com_desconto: row.valor_com_desconto,
     vendido_por: row.vendido_por,
@@ -2857,7 +2883,9 @@ export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
     status_reason: row.status_reason,
     transferred_to_turma_id: row.transferred_to_turma_id,
     num_parcelas: row.num_parcelas,
+    data_inicio_prevista: row.data_inicio_prevista,
     data_vencimento: row.data_vencimento,
+    dia_vencimento_parcelas: row.dia_vencimento_parcelas,
     valor_sem_desconto: row.valor_sem_desconto,
     valor_com_desconto: row.valor_com_desconto,
     valor_matricula: row.valor_matricula,
@@ -2900,7 +2928,9 @@ export async function getEnrollmentById(enrollmentId: string): Promise<StudentEn
     status_reason: data.status_reason,
     transferred_to_turma_id: data.transferred_to_turma_id,
     num_parcelas: data.num_parcelas,
+    data_inicio_prevista: data.data_inicio_prevista,
     data_vencimento: data.data_vencimento,
+    dia_vencimento_parcelas: data.dia_vencimento_parcelas,
     valor_sem_desconto: data.valor_sem_desconto,
     valor_com_desconto: data.valor_com_desconto,
     vendido_por: data.vendido_por,

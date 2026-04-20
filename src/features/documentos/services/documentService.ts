@@ -7,6 +7,7 @@ import {
   getStudent,
   getProvaGradeForStudentDisciplina,
   normalizeEnrollmentProgramTypeId,
+  normalizeEnrollmentAttendanceTypeId,
 } from '../../../lib/supabaseService';
 import type { GradeItem } from '../../../lib/supabaseService';
 import {
@@ -461,6 +462,23 @@ function resolveCourseWorkloadHours(courseWorkload: number | null | undefined, f
     return courseWorkload;
   }
   return fallbackWorkload;
+}
+
+function buildStudentFullAddress(extraData: StudentExtraData | null, user: Record<string, unknown>): string {
+  const street = String(extraData?.address || user.address || '').trim();
+  const number = String(extraData?.address_number || user.street_number || user.streetNumber || '').trim();
+  const complement = String(extraData?.address_complement || user.complement || '').trim();
+  const neighborhood = String(extraData?.neighborhood || user.neighborhood || '').trim();
+  const city = String(extraData?.city || user.city || '').trim();
+  const state = String(extraData?.state || user.state || '').trim();
+
+  const streetBlock = [street, number].filter(Boolean).join(', ');
+  const streetWithComplement = complement
+    ? [streetBlock || street, complement].filter(Boolean).join(' - ')
+    : (streetBlock || street);
+  const cityState = [city, state].filter(Boolean).join('/');
+
+  return [streetWithComplement, neighborhood, cityState].filter(Boolean).join(' - ');
 }
 
 // =============================================
@@ -1037,7 +1055,11 @@ export async function buildContratoData(studentId: string, modalidade: string, c
   // Buscar dados financeiros da matrícula (student_enrollments) se context for fornecido
   let enrollment: {
     num_parcelas?: number;
+    data_inicio_prevista?: string;
     data_vencimento?: string;
+    dia_vencimento_parcelas?: number;
+    enrollment_program_type?: string;
+    enrollment_attendance_type?: string;
     valor_sem_desconto?: number;
     valor_com_desconto?: number;
     valor_matricula?: number;
@@ -1047,7 +1069,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
   if (courseId && turmaId) {
     const { data: enrollmentData } = await supabase
       .from('student_enrollments')
-      .select('num_parcelas, data_vencimento, valor_sem_desconto, valor_com_desconto, valor_matricula, vendido_por')
+      .select('num_parcelas, data_inicio_prevista, data_vencimento, dia_vencimento_parcelas, enrollment_program_type, enrollment_attendance_type, valor_sem_desconto, valor_com_desconto, valor_matricula, vendido_por')
       .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
       .eq('course_id', courseId)
       .eq('turma_id', turmaId)
@@ -1072,7 +1094,9 @@ export async function buildContratoData(studentId: string, modalidade: string, c
   // Usar dados da matrícula (enrollment) se existir, senão fallback para student
   const financeData = {
     num_parcelas: enrollment?.num_parcelas ?? student?.num_parcelas ?? undefined,
+    data_inicio_prevista: enrollment?.data_inicio_prevista ?? undefined,
     data_vencimento: enrollment?.data_vencimento ?? student?.data_vencimento ?? undefined,
+    dia_vencimento_parcelas: enrollment?.dia_vencimento_parcelas ?? undefined,
     valor_sem_desconto: enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
     valor_com_desconto: enrollment?.valor_com_desconto ?? student?.valor_com_desconto ?? undefined,
     valor_matricula: enrollment?.valor_matricula ?? enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
@@ -1081,6 +1105,9 @@ export async function buildContratoData(studentId: string, modalidade: string, c
   
   const dataVencimento = financeData.data_vencimento
     ? (typeof financeData.data_vencimento === 'string' ? financeData.data_vencimento.slice(0, 10) : '')
+    : '';
+  const dataInicioPrevista = financeData.data_inicio_prevista
+    ? (typeof financeData.data_inicio_prevista === 'string' ? financeData.data_inicio_prevista.slice(0, 10) : '')
     : '';
   const formatDate = (d: string) => {
     if (!d) return '';
@@ -1091,6 +1118,14 @@ export async function buildContratoData(studentId: string, modalidade: string, c
   const fullAddress = school?.address
     ? [school.address, school?.city, school?.state].filter(Boolean).join(' - ')
     : '';
+  const fullStudentAddress = buildStudentFullAddress(extraData, user as unknown as Record<string, unknown>);
+  const programTypes = resolveEnrollmentProgramTypes(school);
+  const attendanceTypes = resolveEnrollmentAttendanceTypes(school);
+  const enrollmentProgramId = normalizeEnrollmentProgramTypeId(enrollment?.enrollment_program_type);
+  const enrollmentAttendanceId = normalizeEnrollmentAttendanceTypeId(enrollment?.enrollment_attendance_type);
+  const enrollmentProgramLabel = programTypes.find((t) => t.id === enrollmentProgramId)?.name || enrollmentProgramId;
+  const enrollmentAttendanceLabel = attendanceTypes.find((t) => t.id === enrollmentAttendanceId)?.name || enrollmentAttendanceId;
+  const composedModalidade = [enrollmentProgramLabel, enrollmentAttendanceLabel].filter(Boolean).join(' - ');
 
   return {
     student_id: user.id,
@@ -1099,7 +1134,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     student_phone: user.phone || extraData?.guardian_phone,
     student_cpf: extraData?.cpf || user.cpf,
     student_rg: extraData?.rg || user.rg,
-    student_address: extraData?.address || user.address,
+    student_address: fullStudentAddress || extraData?.address || user.address,
     student_zip_code: extraData?.zip_code || user.zip_code,
     student_birth_date: extraData?.birth_date || user.birth_date,
     matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
@@ -1110,7 +1145,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     course_duration: course?.duration_months ? `${course.duration_months} meses` : undefined,
     turma_name: turma?.name || 'Não informado',
     shift: turma?.shift === 'manha' ? 'Manhã' : turma?.shift === 'tarde' ? 'Tarde' : turma?.shift === 'noite' ? 'Noite' : undefined,
-    modalidade: modalidade || 'Pós-Graduação',
+    modalidade: composedModalidade || modalidade || 'Pós-Graduação',
     disciplina_names: disciplinaNames || undefined,
     carga_horaria: courseWorkloadHours ? `${courseWorkloadHours} horas` : undefined,
     num_parcelas: financeData.num_parcelas,
@@ -1130,6 +1165,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
       return undefined;
     })(),
     data_vencimento: dataVencimento || undefined,
+    dia_vencimento_parcelas: financeData.dia_vencimento_parcelas,
     vendido_por: financeData.vendido_por,
     school_name: school?.name || '',
     school_cnpj: school?.cnpj,
@@ -1139,7 +1175,7 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     director_name: school?.director_name,
     director_signature_url: school?.director_signature_url,
     contract_date: now.toLocaleDateString('pt-BR'),
-    start_date: dataVencimento ? formatDate(dataVencimento) : undefined,
+    start_date: dataInicioPrevista ? formatDate(dataInicioPrevista) : undefined,
     issue_date: now.toLocaleDateString('pt-BR')
   };
 }
