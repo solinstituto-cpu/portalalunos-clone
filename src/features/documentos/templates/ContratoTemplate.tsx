@@ -299,44 +299,6 @@ export default function ContratoTemplate({ data, clauses }: Props) {
         </div>
       )}
 
-      {/* Assinaturas */}
-      <div style={{ marginTop: '18px', borderTop: '1px solid #e5e7eb', paddingTop: '14px' }}>
-        <div style={{ marginBottom: '12px', color: '#111827' }}>
-          São Paulo, {formatDate(data.contract_date) || data.contract_date}
-        </div>
-        <div style={{ display: 'table', width: '100%', tableLayout: 'fixed' as const }}>
-          <div style={{ display: 'table-row' }}>
-            <div style={{ display: 'table-cell', width: '50%', paddingRight: '12px', verticalAlign: 'top' }}>
-              <div style={{ borderTop: '1px solid #1f2937', marginTop: '52px', paddingTop: '4px', fontSize: '10px', color: '#111827' }}>
-                Assinatura Contratante
-              </div>
-              <div style={{ fontSize: '10px', color: '#1f2937', marginTop: '2px' }}>
-                {data.student_name || '—'}
-              </div>
-            </div>
-            <div style={{ display: 'table-cell', width: '50%', paddingLeft: '12px', verticalAlign: 'top' }}>
-              {data.director_signature_url ? (
-                <div style={{ height: '52px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
-                  <img
-                    src={data.director_signature_url}
-                    alt="Assinatura do Diretor"
-                    style={{ maxHeight: '48px', maxWidth: '100%', objectFit: 'contain' }}
-                  />
-                </div>
-              ) : (
-                <div style={{ height: '52px' }} />
-              )}
-              <div style={{ borderTop: '1px solid #1f2937', paddingTop: '4px', fontSize: '10px', color: '#111827' }}>
-                Assinatura Contratado
-              </div>
-              <div style={{ fontSize: '10px', color: '#1f2937', marginTop: '2px' }}>
-                Diretor: {data.director_name || 'Não informado'}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <p style={{ fontSize: '9px', color: '#6b7280', marginTop: '20px', borderTop: '1px solid #e5e7eb', paddingTop: '10px' }}>
         Documento gerado em {data.issue_date}
       </p>
