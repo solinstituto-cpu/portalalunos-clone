@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AcademicCapIcon,
   MagnifyingGlassIcon,
@@ -10,8 +10,8 @@ import {
   PencilSquareIcon,
   TrashIcon,
 } from '@heroicons/react/24/outline';
-import { getDisciplinas, getTurmas, getStudents, getGrades, getAllEnrollments, getEnrollmentStatuses } from '../lib/supabaseService';
-import type { DisciplinaItem, TurmaItem, StudentItem, StudentEnrollment } from '../lib/supabaseService';
+import { getDisciplinas, getTurmas, getStudents, getGrades, getAllEnrollments, getEnrollmentStatuses, getCourses, getEvents, eventMatchesStudentEnrollments } from '../lib/supabaseService';
+import type { DisciplinaItem, TurmaItem, StudentItem, StudentEnrollment, CourseItem, EventItem } from '../lib/supabaseService';
 import { resolveLaunchAllowedStatusIds, studentAllowedForNotasLaunch } from '../lib/enrollmentLaunchFilter';
 import {
   getPracticalGrades,
@@ -36,22 +36,167 @@ import jsPDF from 'jspdf';
 
 const fmt = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
+function turmaHasDisciplina(t: TurmaItem, disciplinaId: string): boolean {
+  if (!disciplinaId) return false;
+  if (t.disciplina_id === disciplinaId) return true;
+  const ids = t.disciplina_ids;
+  if (ids && ids.length > 0) return ids.includes(disciplinaId);
+  return false;
+}
+
+/**
+ * Matrícula compatível com o filtro de notas práticas (igual à ideia de agenda/eventos):
+ * `disciplina_ids` vazio = todas as disciplinas daquela matrícula; senão tem de incluir a disciplina.
+ */
+function enrollmentMatchesDisciplinaFilter(
+  e: StudentEnrollment,
+  disciplinaId: string,
+  cursoId: string,
+  turmaFilterId: string
+): boolean {
+  if (turmaFilterId && e.turma_id !== turmaFilterId) return false;
+  if (cursoId && e.course_id !== cursoId) return false;
+  const discs = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
+  if (discs.length > 0 && !discs.includes(disciplinaId)) return false;
+  return true;
+}
+
+function enrollmentBelongsToStudent(e: StudentEnrollment, student: StudentItem): boolean {
+  if (e.student_id === student.id) return true;
+  if (student.user_id && e.student_id === student.user_id) return true;
+  if (student.user_id && e.user_id === student.user_id) return true;
+  return false;
+}
+
+function gradeRowMatchesCursoTurma(
+  g: { turma_id?: string | null },
+  selectedCurso: string,
+  selectedTurma: string,
+  turmas: TurmaItem[]
+): boolean {
+  if (selectedTurma) {
+    if (!g.turma_id || g.turma_id !== selectedTurma) return false;
+  }
+  if (!selectedCurso) return true;
+  if (!g.turma_id) return true;
+  const t = turmas.find((x) => x.id === g.turma_id);
+  if (!t?.course_id) return true;
+  return t.course_id === selectedCurso;
+}
+
+function practicalGradeMatchesStudent(g: { student_id: string }, student: StudentItem): boolean {
+  if (g.student_id === student.id) return true;
+  if (student.user_id && g.student_id === student.user_id) return true;
+  return false;
+}
+
+type NotasPraticasStudentFilterCtx = {
+  selectedDisciplina: string;
+  selectedCurso: string;
+  selectedTurma: string;
+  allEnrollments: StudentEnrollment[];
+  turmas: TurmaItem[];
+  launchAllowedStatusIds: Set<string>;
+  filterText: string;
+};
+
+/** Lista de alunos para a tela de notas práticas (matrícula, turma ou nota migrada em `practicalGradesIn`). */
+function filterNotasPraticasStudentsList(
+  students: StudentItem[],
+  practicalGradesIn: PracticalGrade[],
+  ctx: NotasPraticasStudentFilterCtx
+): StudentItem[] {
+  const {
+    selectedDisciplina,
+    selectedCurso,
+    selectedTurma,
+    allEnrollments,
+    turmas,
+    launchAllowedStatusIds,
+    filterText,
+  } = ctx;
+
+  if (!selectedDisciplina) return [];
+
+  let filtered = students.filter((student) => {
+    const byEnrollment = allEnrollments.some(
+      (e) =>
+        enrollmentBelongsToStudent(e, student) &&
+        enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, selectedCurso, selectedTurma)
+    );
+    if (byEnrollment) return true;
+
+    const turmaMetaIds = new Set<string>();
+    for (const t of turmas) {
+      if (!turmaHasDisciplina(t, selectedDisciplina)) continue;
+      if (selectedCurso && t.course_id && t.course_id !== selectedCurso) continue;
+      turmaMetaIds.add(t.id);
+    }
+    const sturmas = [student.turma_id, ...(student.turma_ids || [])].filter(Boolean) as string[];
+    if (selectedTurma) {
+      if (turmaMetaIds.has(selectedTurma) && sturmas.includes(selectedTurma)) return true;
+    } else if (sturmas.some((tid) => turmaMetaIds.has(tid))) {
+      return true;
+    }
+
+    const byMigratedGrade = practicalGradesIn.some(
+      (g) =>
+        practicalGradeMatchesStudent(g, student) &&
+        g.disciplina_id === selectedDisciplina &&
+        gradeRowMatchesCursoTurma(g, selectedCurso, selectedTurma, turmas)
+    );
+    return byMigratedGrade;
+  });
+
+  if (launchAllowedStatusIds.size > 0) {
+    filtered = filtered.filter((s) => {
+      if (studentAllowedForNotasLaunch(s, allEnrollments, selectedTurma, launchAllowedStatusIds)) {
+        return true;
+      }
+      return practicalGradesIn.some(
+        (g) =>
+          practicalGradeMatchesStudent(g, s) &&
+          g.disciplina_id === selectedDisciplina &&
+          gradeRowMatchesCursoTurma(g, selectedCurso, selectedTurma, turmas)
+      );
+    });
+  }
+
+  if (filterText.trim()) {
+    const search = filterText.toLowerCase();
+    filtered = filtered.filter(
+      (s) =>
+        s.name?.toLowerCase().includes(search) ||
+        s.cpf?.includes(search) ||
+        s.email?.toLowerCase().includes(search)
+    );
+  }
+
+  return filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+}
+
 export default function NotasPraticas() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
 
   // Data
+  const [courses, setCourses] = useState<CourseItem[]>([]);
   const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
   const [turmas, setTurmas] = useState<TurmaItem[]>([]);
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [practicalGrades, setPracticalGrades] = useState<PracticalGrade[]>([]);
   const [calculatedGrades, setCalculatedGrades] = useState<Map<string, StudentGradeSummary>>(new Map());
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [minAvg, setMinAvg] = useState(7);
+  const [minFreq, setMinFreq] = useState(75);
 
-  // Filters
+  // Filters (cascata: curso → disciplina → turma)
+  const [selectedCurso, setSelectedCurso] = useState('');
   const [selectedDisciplina, setSelectedDisciplina] = useState('');
   const [selectedTurma, setSelectedTurma] = useState('');
+  const didApplyDefaultFilters = useRef(false);
   const [filterText, setFilterText] = useState('');
-  const [statsFilter, setStatsFilter] = useState<'all' | 'below_avg' | 'recovery' | 'reproved' | 'no_grade' | 'approved' | null>(null);
+  const [statsFilter, setStatsFilter] = useState<'approved' | 'recovery' | 'reproved' | 'in_progress' | 'pending' | null>(null);
 
   // Edit state
   const [editingStudent, setEditingStudent] = useState<string | null>(null);
@@ -76,44 +221,142 @@ export default function NotasPraticas() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [disciplinasData, turmasData, studentsData, enrollmentsData, enrollmentStatuses] = await Promise.all([
+      const [disciplinasData, turmasData, studentsData, enrollmentsData, enrollmentStatuses, coursesData, eventsData, settings] = await Promise.all([
         getDisciplinas(),
         getTurmas(),
         getStudents(),
         getAllEnrollments(),
         getEnrollmentStatuses(),
+        getCourses(),
+        getEvents(),
+        getSchoolSettings(),
       ]);
 
       const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
       setLaunchAllowedStatusIds(allowedIds);
       setAllEnrollments(enrollmentsData);
       
-      // Filtrar apenas disciplinas com nota prática
-      const withPractical = disciplinasData.filter((d: DisciplinaItem) => d.has_practical_grade);
+      // Disciplinas em que a nota prática faz sentido (prática ou mista; não só prova)
+      const withPractical = disciplinasData.filter(
+        (d: DisciplinaItem) =>
+          d.has_practical_grade && d.grade_composition !== 'prova_only'
+      );
       setDisciplinas(withPractical);
       setTurmas(turmasData);
       setStudents(studentsData);
-
-      // Auto-select first disciplina with practical grade
-      if (withPractical.length > 0 && !selectedDisciplina) {
-        setSelectedDisciplina(withPractical[0].id);
-      }
+      setCourses(coursesData);
+      setEvents(eventsData);
+      setMinAvg(settings?.min_average_approval ?? 7);
+      setMinFreq(settings?.min_frequency_approval ?? 75);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     } finally {
       setLoading(false);
     }
-  }, [selectedDisciplina]);
+  }, []);
+
+  const cursosComPratica = useMemo(() => {
+    const ids = new Set(
+      disciplinas.map((d) => d.course_id).filter((id): id is string => Boolean(id))
+    );
+    return courses
+      .filter((c) => c.status !== 'inactive' && ids.has(c.id))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }, [courses, disciplinas]);
+
+  const disciplinasOptions = useMemo(() => {
+    if (!selectedCurso) return disciplinas;
+    return disciplinas.filter((d) => d.course_id === selectedCurso);
+  }, [disciplinas, selectedCurso]);
+
+  const turmasOptions = useMemo(() => {
+    if (!selectedDisciplina) return [];
+    const byMeta = turmas.filter((t) => {
+      if (!turmaHasDisciplina(t, selectedDisciplina)) return false;
+      if (selectedCurso && t.course_id && t.course_id !== selectedCurso) return false;
+      return true;
+    });
+    if (byMeta.length > 0) {
+      return byMeta.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
+    }
+    const turmaIdsFromEnrollments = new Set<string>();
+    for (const e of allEnrollments) {
+      if (!enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, selectedCurso, '')) continue;
+      if (e.turma_id) turmaIdsFromEnrollments.add(e.turma_id);
+    }
+    for (const g of practicalGrades) {
+      if (g.disciplina_id !== selectedDisciplina || !g.turma_id) continue;
+      if (!gradeRowMatchesCursoTurma(g, selectedCurso, '', turmas)) continue;
+      turmaIdsFromEnrollments.add(g.turma_id);
+    }
+    return turmas
+      .filter((t) => turmaIdsFromEnrollments.has(t.id))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
+  }, [turmas, selectedDisciplina, selectedCurso, allEnrollments, practicalGrades]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  /** Primeira carga: como antes — todos os cursos + primeira disciplina com nota prática. */
+  useEffect(() => {
+    if (didApplyDefaultFilters.current || disciplinas.length === 0) return;
+    didApplyDefaultFilters.current = true;
+    setSelectedCurso('');
+    setSelectedDisciplina(disciplinas[0].id);
+  }, [disciplinas]);
+
+  const handleCursoChange = (cursoId: string) => {
+    setSelectedCurso(cursoId);
+    const opts = cursoId ? disciplinas.filter((d) => d.course_id === cursoId) : disciplinas;
+    setSelectedDisciplina((prev) =>
+      prev && opts.some((d) => d.id === prev) ? prev : opts[0]?.id || disciplinas[0]?.id || ''
+    );
+    setSelectedTurma('');
+  };
+
+  /** Turma selecionada deve existir nas turmas que oferecem a disciplina (e o curso, se filtrado). */
+  useEffect(() => {
+    setSelectedTurma((prev) => {
+      if (turmasOptions.some((t) => t.id === prev)) return prev;
+      return '';
+    });
+  }, [turmasOptions]);
 
   useEffect(() => {
     setStatsFilter(null);
-  }, [selectedDisciplina, selectedTurma]);
+  }, [selectedDisciplina, selectedTurma, selectedCurso]);
 
-  // Load practical grades when filters change
+  // ============= HELPERS =============
+  const getTurmaName = (id?: string) => turmas.find(t => t.id === id)?.name || '-';
+
+  const studentFilterCtx: NotasPraticasStudentFilterCtx = useMemo(
+    () => ({
+      selectedDisciplina,
+      selectedCurso,
+      selectedTurma,
+      allEnrollments,
+      turmas,
+      launchAllowedStatusIds,
+      filterText,
+    }),
+    [
+      selectedDisciplina,
+      selectedCurso,
+      selectedTurma,
+      allEnrollments,
+      turmas,
+      launchAllowedStatusIds,
+      filterText,
+    ]
+  );
+
+  const getFilteredStudents = useCallback(
+    () => filterNotasPraticasStudentsList(students, practicalGrades, studentFilterCtx),
+    [students, practicalGrades, studentFilterCtx]
+  );
+
+  // Load practical grades when filters change (depois de getFilteredStudents — usa a mesma base de alunos)
   useEffect(() => {
     const loadGrades = async () => {
       if (!selectedDisciplina) {
@@ -123,19 +366,17 @@ export default function NotasPraticas() {
 
       const grades = await getPracticalGrades({
         disciplina_id: selectedDisciplina,
-        turma_id: selectedTurma || undefined
+        turma_id: selectedTurma || undefined,
       });
       setPracticalGrades(grades);
       const allGrades = await getGrades();
       const turmaCourseId = turmas.find((t) => t.id === selectedTurma)?.course_id;
       const manualGradesForDisc = filterManualProvaGradesForDisciplina(allGrades, selectedDisciplina);
 
-      const filteredStudents = getFilteredStudents();
+      const filteredStudents = filterNotasPraticasStudentsList(students, grades, studentFilterCtx);
       const gradesMap = new Map<string, StudentGradeSummary>();
-      const studentIdsWithGrade = new Set(grades.map((g: PracticalGrade) => g.student_id));
 
       for (const student of filteredStudents) {
-        if (!studentIdsWithGrade.has(student.id)) continue;
         try {
           const calculated = await calculateStudentGrade(student.id, selectedDisciplina);
           if (calculated) {
@@ -152,39 +393,7 @@ export default function NotasPraticas() {
     };
 
     loadGrades();
-  }, [selectedDisciplina, selectedTurma, students, refreshGradesTrigger, allEnrollments, launchAllowedStatusIds, filterText]);
-
-  // ============= HELPERS =============
-  const getTurmaName = (id?: string) => turmas.find(t => t.id === id)?.name || '-';
-
-  const getFilteredStudents = useCallback(() => {
-    let filtered = students;
-
-    // Filter by turma
-    if (selectedTurma) {
-      filtered = filtered.filter(
-        (s) => s.turma_id === selectedTurma || (s.turma_ids && s.turma_ids.includes(selectedTurma))
-      );
-    }
-
-    if (launchAllowedStatusIds.size > 0) {
-      filtered = filtered.filter((s) =>
-        studentAllowedForNotasLaunch(s, allEnrollments, selectedTurma, launchAllowedStatusIds)
-      );
-    }
-
-    // Filter by text
-    if (filterText.trim()) {
-      const search = filterText.toLowerCase();
-      filtered = filtered.filter(s => 
-        s.name?.toLowerCase().includes(search) ||
-        s.cpf?.includes(search) ||
-        s.email?.toLowerCase().includes(search)
-      );
-    }
-
-    return filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [students, selectedTurma, filterText, allEnrollments, launchAllowedStatusIds]);
+  }, [students, refreshGradesTrigger, studentFilterCtx]);
 
   const baseFilteredStudents = getFilteredStudents();
 
@@ -200,46 +409,102 @@ export default function NotasPraticas() {
     return null;
   };
 
+  type PracticalStudentStatus = 'aprovado' | 'recuperacao' | 'reprovado' | 'em_andamento' | 'pendente';
+
+  const practicalStatusByStudent = useMemo(() => {
+    const out = new Map<string, PracticalStudentStatus>();
+    if (!selectedDisciplina) return out;
+
+    for (const student of baseFilteredStudents) {
+      const calc = calculatedGrades.get(student.id);
+      const notaFinal = calc?.media_final ?? null;
+      const hasEvidence = calc != null;
+
+      const mine = allEnrollments.filter((e) => enrollmentBelongsToStudent(e, student));
+      const enrolledCourseIds =
+        mine.length > 0
+          ? [...new Set(mine.map((e) => e.course_id).filter(Boolean))]
+          : [selectedCurso].filter(Boolean);
+      const enrolledTurmaIds =
+        mine.length > 0
+          ? new Set(mine.map((e) => e.turma_id).filter(Boolean))
+          : new Set([student.turma_id, ...(student.turma_ids || [])].filter(Boolean) as string[]);
+
+      const inScope = (ev: EventItem) => {
+        if (mine.length > 0) return eventMatchesStudentEnrollments(ev, mine);
+        if (enrolledTurmaIds.size > 0) return enrolledTurmaIds.has(ev.turma_id || '');
+        return enrolledCourseIds.includes(ev.course_id || '');
+      };
+      const disciplinaEvents = events.filter(
+        (e) => e.disciplina_id === selectedDisciplina && e.status === 'concluido' && inScope(e)
+      );
+      const hasConcludedClass = disciplinaEvents.length > 0;
+
+      let present = 0;
+      let absent = 0;
+      for (const ev of disciplinaEvents) {
+        const att = (ev.attendance_list || []).find(
+          (a: { studentId?: string }) => a.studentId === student.id || (student.user_id && a.studentId === student.user_id)
+        );
+        if (att?.present) present++;
+        else if (att?.present === false) absent++;
+      }
+      const totalCalls = present + absent;
+      const freqPct = totalCalls > 0 ? Math.round((present / totalCalls) * 100) : 100;
+
+      let status: PracticalStudentStatus = hasConcludedClass ? 'em_andamento' : 'pendente';
+      if (hasEvidence && notaFinal != null) {
+        if (notaFinal >= minAvg && freqPct >= minFreq) status = 'aprovado';
+        else if (notaFinal >= 5 && notaFinal < minAvg && freqPct >= minFreq) status = 'recuperacao';
+        else status = 'reprovado';
+      }
+      out.set(student.id, status);
+    }
+    return out;
+  }, [
+    selectedDisciplina,
+    baseFilteredStudents,
+    calculatedGrades,
+    allEnrollments,
+    selectedCurso,
+    events,
+    minAvg,
+    minFreq,
+  ]);
+
   const statsData = useMemo(() => {
-    const MEDIA = 7;
-    const RECUPERACAO_MIN = 5;
     let total = 0;
-    let comNota = 0;
     let aprovados = 0;
-    let abaixoMedia = 0;
     let recuperacao = 0;
     let reprovados = 0;
-    let semNota = 0;
+    let emAndamento = 0;
+    let pendentes = 0;
     for (const s of baseFilteredStudents) {
-      const nota = getNotaForStats(s.id);
+      const st = practicalStatusByStudent.get(s.id) || 'pendente';
       total++;
-      if (nota != null) {
-        comNota++;
-        if (nota >= MEDIA) aprovados++;
-        else abaixoMedia++;
-        if (nota >= RECUPERACAO_MIN && nota < MEDIA) recuperacao++;
-        else if (nota < RECUPERACAO_MIN) reprovados++;
-      } else {
-        semNota++;
-      }
+      if (st === 'aprovado') aprovados++;
+      else if (st === 'recuperacao') recuperacao++;
+      else if (st === 'reprovado') reprovados++;
+      else if (st === 'em_andamento') emAndamento++;
+      else pendentes++;
     }
-    return { total, comNota, aprovados, abaixoMedia, recuperacao, reprovados, semNota };
-  }, [baseFilteredStudents, calculatedGrades, practicalGrades, selectedDisciplina]);
+    return { total, aprovados, recuperacao, reprovados, emAndamento, pendentes };
+  }, [baseFilteredStudents, practicalStatusByStudent]);
 
   const displayedStudents = useMemo(() => {
     if (!statsFilter) return baseFilteredStudents;
     return baseFilteredStudents.filter(s => {
-      const nota = getNotaForStats(s.id);
+      const st = practicalStatusByStudent.get(s.id) || 'pendente';
       switch (statsFilter) {
-        case 'approved': return nota != null && nota >= 7;
-        case 'below_avg': return nota != null && nota < 7;
-        case 'recovery': return nota != null && nota >= 5 && nota < 7;
-        case 'reproved': return nota != null && nota < 5;
-        case 'no_grade': return nota == null;
+        case 'approved': return st === 'aprovado';
+        case 'recovery': return st === 'recuperacao';
+        case 'reproved': return st === 'reprovado';
+        case 'in_progress': return st === 'em_andamento';
+        case 'pending': return st === 'pendente';
         default: return true;
       }
     });
-  }, [baseFilteredStudents, calculatedGrades, practicalGrades, selectedDisciplina, statsFilter]);
+  }, [baseFilteredStudents, practicalStatusByStudent, statsFilter]);
 
   const handleStartEdit = (studentId: string) => {
     const existing = getStudentPracticalGrade(studentId);
@@ -383,10 +648,21 @@ export default function NotasPraticas() {
 
   const exportCSV = () => {
     const BOM = '\uFEFF';
-    const headers = ['Aluno', 'Email', 'Turma', 'Nota Prática', 'Nota Prova', 'Bônus', 'Nota Final', 'Observações'];
+    const headers = ['Aluno', 'Email', 'Turma', 'Nota Prática', 'Nota Prova', 'Bônus', 'Nota Final', 'Status', 'Observações'];
     const dataRows = displayedStudents.map((student) => {
       const practicalGrade = getStudentPracticalGrade(student.id);
       const calculated = calculatedGrades.get(student.id);
+      const st = practicalStatusByStudent.get(student.id) || 'pendente';
+      const statusLabel =
+        st === 'aprovado'
+          ? 'Aprovado'
+          : st === 'recuperacao'
+            ? 'Recuperação'
+            : st === 'reprovado'
+              ? 'Reprovado'
+              : st === 'em_andamento'
+                ? 'Em andamento'
+                : 'Pendente';
       return [
         student.name || '',
         student.email || '',
@@ -395,6 +671,7 @@ export default function NotasPraticas() {
         calculated?.nota_prova != null ? fmt.format(calculated.nota_prova) : '-',
         (calculated?.total_bonus ?? 0) > 0 ? `+${fmt.format(calculated!.total_bonus)}` : '-',
         calculated?.media_final != null ? fmt.format(calculated.media_final) : '-',
+        statusLabel,
         practicalGrade?.observations || '',
       ];
     });
@@ -452,6 +729,7 @@ export default function NotasPraticas() {
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     const filtrosLinha = [
+      selectedCurso ? `Curso: ${courses.find((c) => c.id === selectedCurso)?.name || selectedCurso}` : 'Curso: Todos',
       `Disciplina: ${currentDisciplina?.name || '—'}`,
       selectedTurma ? `Turma: ${turmas.find((t) => t.id === selectedTurma)?.name || selectedTurma}` : 'Turma: Todas',
       `Alunos: ${displayedStudents.length}`,
@@ -562,11 +840,11 @@ export default function NotasPraticas() {
 
   const currentDisciplina = disciplinas.find(d => d.id === selectedDisciplina);
   const chartData = [
-    { label: 'Aprovados (≥7)', value: statsData.aprovados, key: 'approved' as const, color: 'from-green-500 to-emerald-500' },
-    { label: 'Abaixo da média (<7)', value: statsData.abaixoMedia, key: 'below_avg' as const, color: 'from-amber-500 to-orange-500' },
-    { label: 'Recuperação (5-7)', value: statsData.recuperacao, key: 'recovery' as const, color: 'from-yellow-500 to-amber-500' },
-    { label: 'Reprovados (<5)', value: statsData.reprovados, key: 'reproved' as const, color: 'from-red-500 to-rose-500' },
-    { label: 'Sem nota', value: statsData.semNota, key: 'no_grade' as const, color: 'from-gray-400 to-gray-500' },
+    { label: 'Aprovados', value: statsData.aprovados, key: 'approved' as const, color: 'from-green-500 to-emerald-500' },
+    { label: 'Recuperação', value: statsData.recuperacao, key: 'recovery' as const, color: 'from-yellow-500 to-amber-500' },
+    { label: 'Reprovados', value: statsData.reprovados, key: 'reproved' as const, color: 'from-red-500 to-rose-500' },
+    { label: 'Em andamento', value: statsData.emAndamento, key: 'in_progress' as const, color: 'from-amber-500 to-orange-500' },
+    { label: 'Pendentes', value: statsData.pendentes, key: 'pending' as const, color: 'from-gray-400 to-gray-500' },
   ].filter(d => d.value > 0);
 
   if (loading) {
@@ -742,11 +1020,11 @@ export default function NotasPraticas() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStatsFilter('below_avg')}
-                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'below_avg' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-amber-200 bg-white hover:border-amber-100'}`}
+                  onClick={() => setStatsFilter('in_progress')}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'in_progress' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-amber-200 bg-white hover:border-amber-100'}`}
                 >
-                  <div className="text-2xl font-bold text-amber-600">{statsData.abaixoMedia}</div>
-                  <div className="text-xs text-gray-500">Abaixo da média</div>
+                  <div className="text-2xl font-bold text-amber-600">{statsData.emAndamento}</div>
+                  <div className="text-xs text-gray-500">Em andamento</div>
                 </button>
                 <button
                   type="button"
@@ -766,11 +1044,11 @@ export default function NotasPraticas() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStatsFilter('no_grade')}
-                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'no_grade' ? 'ring-2 ring-gray-500 border-gray-300 bg-gray-50' : 'border-gray-200 bg-white hover:border-gray-100'}`}
+                  onClick={() => setStatsFilter('pending')}
+                  className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${statsFilter === 'pending' ? 'ring-2 ring-gray-500 border-gray-300 bg-gray-50' : 'border-gray-200 bg-white hover:border-gray-100'}`}
                 >
-                  <div className="text-2xl font-bold text-gray-600">{statsData.semNota}</div>
-                  <div className="text-xs text-gray-500">Sem nota</div>
+                  <div className="text-2xl font-bold text-gray-600">{statsData.pendentes}</div>
+                  <div className="text-xs text-gray-500">Pendentes</div>
                 </button>
               </div>
 
@@ -811,35 +1089,63 @@ export default function NotasPraticas() {
             </div>
           )}
 
-          {/* Filters */}
+          {/* Filters (cascata: curso → disciplina → turma) */}
           <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-4">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <div>
+            <p className="text-xs text-gray-500 mb-3">
+              Filtro em cascata: o curso limita as disciplinas; a disciplina limita as turmas que a ministram.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Curso</label>
+                <select
+                  value={selectedCurso}
+                  onChange={(e) => handleCursoChange(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="">Todos os cursos</option>
+                  {cursosComPratica.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-3">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
                 <select
                   value={selectedDisciplina}
-                  onChange={e => setSelectedDisciplina(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  onChange={(e) => setSelectedDisciplina(e.target.value)}
+                  disabled={disciplinasOptions.length === 0}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
                 >
-                  {disciplinas.map(d => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
-                  ))}
+                  {disciplinasOptions.length === 0 ? (
+                    <option value="">Nenhuma disciplina neste curso</option>
+                  ) : (
+                    disciplinasOptions.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
-              <div>
+              <div className="md:col-span-3">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Turma</label>
                 <select
                   value={selectedTurma}
-                  onChange={e => setSelectedTurma(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                  onChange={(e) => setSelectedTurma(e.target.value)}
+                  disabled={!selectedDisciplina}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
                 >
-                  <option value="">Todas as turmas</option>
-                  {turmas.map(t => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
+                  <option value="">Todas as turmas (desta disciplina)</option>
+                  {turmasOptions.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
                   ))}
                 </select>
               </div>
-              <div className="md:col-span-2">
+              <div className="md:col-span-3">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Buscar aluno</label>
                 <div className="relative">
                   <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
@@ -879,13 +1185,14 @@ export default function NotasPraticas() {
                   <th className="text-center px-4 py-3 text-sm font-semibold text-gray-700">Nota Prova</th>
                   <th className="text-center px-4 py-3 text-sm font-semibold text-gray-700">Bônus</th>
                   <th className="text-center px-4 py-3 text-sm font-semibold text-gray-700">Nota Final</th>
+                  <th className="text-center px-4 py-3 text-sm font-semibold text-gray-700">Status</th>
                   <th className="text-left px-4 py-3 text-sm font-semibold text-gray-700">Observações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {displayedStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                       Nenhum aluno encontrado
                     </td>
                   </tr>
@@ -894,6 +1201,7 @@ export default function NotasPraticas() {
                     const practicalGrade = getStudentPracticalGrade(student.id);
                     const calculated = calculatedGrades.get(student.id);
                     const isEditing = editingStudent === student.id;
+                    const st = practicalStatusByStudent.get(student.id) || 'pendente';
 
                     return (
                       <tr key={student.id} className="hover:bg-gray-50">
@@ -917,15 +1225,24 @@ export default function NotasPraticas() {
                               autoFocus
                             />
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleStartEdit(student.id)}
-                              title="Clique para editar"
-                              className={`inline-flex items-center justify-center gap-1.5 min-w-[4rem] px-3 py-2 rounded-lg border-2 border-dashed border-orange-300 bg-orange-50/80 font-semibold ${getGradeColor(practicalGrade?.grade)} hover:bg-orange-100 hover:border-orange-400 transition-colors cursor-pointer`}
-                            >
-                              <PencilSquareIcon className="w-4 h-4 opacity-70" />
-                              {practicalGrade?.grade?.toFixed(1) || '-'}
-                            </button>
+                            (() => {
+                              const hasGrade = practicalGrade?.grade != null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEdit(student.id)}
+                                  title={hasGrade ? 'Clique para editar' : 'Clique para lançar a nota prática'}
+                                  className={`inline-flex items-center justify-center gap-1.5 min-w-[5rem] px-3 py-2 rounded-lg border-2 border-dashed font-semibold transition-colors cursor-pointer ${
+                                    hasGrade
+                                      ? `${getGradeColor(practicalGrade?.grade)} border-orange-300 bg-orange-50/80 hover:bg-orange-100 hover:border-orange-400`
+                                      : 'text-orange-700 border-orange-400 bg-orange-100 hover:bg-orange-200 hover:border-orange-500'
+                                  }`}
+                                >
+                                  <PencilSquareIcon className="w-4 h-4 opacity-70" />
+                                  {hasGrade ? practicalGrade.grade!.toFixed(1) : 'Lançar'}
+                                </button>
+                              );
+                            })()
                           )}
                         </td>
                         <td className={`px-4 py-3 text-center font-semibold ${getGradeColor(calculated?.nota_prova)}`}>
@@ -940,6 +1257,31 @@ export default function NotasPraticas() {
                         </td>
                         <td className={`px-4 py-3 text-center font-bold text-lg ${getGradeColor(calculated?.media_final)}`}>
                           {calculated?.media_final?.toFixed(1) || '-'}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium border ${
+                              st === 'aprovado'
+                                ? 'bg-green-100 text-green-800 border-green-200'
+                                : st === 'recuperacao'
+                                  ? 'bg-yellow-100 text-yellow-800 border-yellow-200'
+                                  : st === 'reprovado'
+                                    ? 'bg-red-100 text-red-800 border-red-200'
+                                    : st === 'em_andamento'
+                                      ? 'bg-amber-100 text-amber-900 border-amber-200'
+                                      : 'bg-gray-100 text-gray-700 border-gray-200'
+                            }`}
+                          >
+                            {st === 'aprovado'
+                              ? 'Aprovado'
+                              : st === 'recuperacao'
+                                ? 'Recuperação'
+                                : st === 'reprovado'
+                                  ? 'Reprovado'
+                                  : st === 'em_andamento'
+                                    ? 'Em andamento'
+                                    : 'Pendente'}
+                          </span>
                         </td>
                         <td className="px-4 py-3">
                           {isEditing ? (

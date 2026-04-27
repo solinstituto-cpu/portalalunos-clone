@@ -88,6 +88,7 @@ export default function WeekCalendar({
   weekStart,
   onPrev,
   onNext,
+  onJumpToDate,
   onAdd,
   onEdit,
   onDelete,
@@ -102,6 +103,7 @@ export default function WeekCalendar({
   weekStart?: Date;
   onPrev: () => void;
   onNext: () => void;
+  onJumpToDate?: (date: Date) => void;
   onAdd: (day: Date) => void;
   onEdit?: (event: CalendarEvent) => void;
   onDelete?: (id: string) => void;
@@ -121,6 +123,11 @@ export default function WeekCalendar({
   const [viewMode, setViewMode] = useState<'week' | 'list' | 'month'>('week');
   const [monthStart, setMonthStart] = useState<Date>(() => startOfMonth(weekStart || new Date()));
   const base = weekStart ? startOfWeek(weekStart) : startOfWeek(new Date());
+  const [jumpMonth, setJumpMonth] = useState<string>(() => {
+    const y = base.getFullYear();
+    const m = String(base.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+  });
   const days = Array.from({ length: 7 }, (_, i) => addDays(base, i));
   const length = Math.max(1, (endHour - startHour + 1) || 14);
   const hours = Array.from({ length }, (_, i) => (startHour + i).toString().padStart(2, '0') + ':00');
@@ -159,6 +166,32 @@ export default function WeekCalendar({
     return d.toDateString() === today.toDateString();
   }
 
+  function jumpToSelectedMonth() {
+    if (!jumpMonth) return;
+    const [yearStr, monthStr] = jumpMonth.split('-');
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return;
+
+    const targetDate = new Date(year, month - 1, 1);
+    const targetWeekStart = startOfWeek(targetDate);
+    setMonthStart(startOfMonth(targetDate));
+
+    if (onJumpToDate) {
+      onJumpToDate(targetWeekStart);
+      return;
+    }
+
+    // Fallback para telas antigas: navega semana a semana automaticamente.
+    const msPerWeek = 7 * 24 * 60 * 60 * 1000;
+    const diffWeeks = Math.round((targetWeekStart.getTime() - base.getTime()) / msPerWeek);
+    if (diffWeeks > 0) {
+      for (let i = 0; i < diffWeeks; i++) onNext();
+    } else if (diffWeeks < 0) {
+      for (let i = 0; i < Math.abs(diffWeeks); i++) onPrev();
+    }
+  }
+
   // View: Lista compacta
   if (viewMode === 'list') {
     const weekEvents = getWeekEvents();
@@ -173,6 +206,24 @@ export default function WeekCalendar({
             <span className="font-medium text-gray-800 text-sm">
               {days[0].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })} - {days[6].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}
             </span>
+            <div className="flex items-center gap-1">
+              <input
+                type="month"
+                value={jumpMonth}
+                onChange={(e) => setJumpMonth(e.target.value)}
+                className="px-2 py-1 text-xs border border-gray-300 rounded bg-white text-gray-700"
+                aria-label="Ir para mês e ano"
+                title="Ir direto para mês/ano"
+              />
+              <button
+                type="button"
+                onClick={jumpToSelectedMonth}
+                className="px-2 py-1 text-xs rounded bg-gray-700 text-white hover:bg-gray-800"
+                title="Ir para o mês selecionado"
+              >
+                Ir
+              </button>
+            </div>
             <div className="flex bg-gray-200 rounded p-0.5">
               <button onClick={() => setViewMode('week')} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Semana</button>
               <button onClick={() => { setViewMode('month'); setMonthStart(startOfMonth(base)); }} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Mês</button>
@@ -280,6 +331,24 @@ export default function WeekCalendar({
             <span className="font-medium text-gray-800 text-sm capitalize">
               {monthStart.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
             </span>
+            <div className="flex items-center gap-1">
+              <input
+                type="month"
+                value={jumpMonth}
+                onChange={(e) => setJumpMonth(e.target.value)}
+                className="px-2 py-1 text-xs border border-gray-300 rounded bg-white text-gray-700"
+                aria-label="Ir para mês e ano"
+                title="Ir direto para mês/ano"
+              />
+              <button
+                type="button"
+                onClick={jumpToSelectedMonth}
+                className="px-2 py-1 text-xs rounded bg-gray-700 text-white hover:bg-gray-800"
+                title="Ir para o mês selecionado"
+              >
+                Ir
+              </button>
+            </div>
             <div className="flex bg-gray-200 rounded p-0.5">
               <button onClick={() => setViewMode('week')} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Semana</button>
               <button className="px-2 py-1 text-xs rounded bg-white text-gray-800 shadow-sm">Mês</button>
@@ -373,6 +442,24 @@ export default function WeekCalendar({
           <span className="font-medium text-gray-800 text-sm">
             {days[0].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })} - {days[6].toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}
           </span>
+          <div className="flex items-center gap-1">
+            <input
+              type="month"
+              value={jumpMonth}
+              onChange={(e) => setJumpMonth(e.target.value)}
+              className="px-2 py-1 text-xs border border-gray-300 rounded bg-white text-gray-700"
+              aria-label="Ir para mês e ano"
+              title="Ir direto para mês/ano"
+            />
+            <button
+              type="button"
+              onClick={jumpToSelectedMonth}
+              className="px-2 py-1 text-xs rounded bg-gray-700 text-white hover:bg-gray-800"
+              title="Ir para o mês selecionado"
+            >
+              Ir
+            </button>
+          </div>
           <div className="flex bg-gray-200 rounded p-0.5">
             <button className="px-2 py-1 text-xs rounded bg-white text-gray-800 shadow-sm">Semana</button>
             <button onClick={() => { setViewMode('month'); setMonthStart(startOfMonth(base)); }} className="px-2 py-1 text-xs rounded text-gray-600 hover:bg-white">Mês</button>

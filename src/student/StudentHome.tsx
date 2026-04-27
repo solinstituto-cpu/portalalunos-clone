@@ -120,19 +120,34 @@ export default function StudentHome() {
       const course = enrollmentsWithData[0]?.course ?? courses.find((c) => c.id === currentUser.courseId);
       const turma = enrollmentsWithData[0]?.turma ?? turmas.find((t) => t.id === currentUser.turmaId);
       let turmaDisciplinas: DisciplinaItem[] = [];
-      if (turma?.disciplina_id) {
-        const disc = disciplinasData.find((d) => d.id === turma.disciplina_id);
-        if (disc) turmaDisciplinas = [disc];
-      }
-      const courseIds = enrollmentsWithData.length > 0
-        ? enrollmentsWithData.map((x) => x.course.id)
-        : (currentUser.courseId ? [currentUser.courseId] : []);
-      if (courseIds.length > 0) {
-        const courseDisciplinas = disciplinasData.filter((d) => d.course_id && courseIds.includes(d.course_id));
-        const existingIds = turmaDisciplinas.map((d) => d.id);
-        courseDisciplinas.forEach((d) => {
-          if (!existingIds.includes(d.id)) turmaDisciplinas.push(d);
-        });
+      if (enrollments.length > 0) {
+        const selectedIds = new Set<string>();
+        for (const e of enrollments) {
+          const discIds = Array.isArray(e.disciplina_ids) ? e.disciplina_ids.filter(Boolean) : [];
+          if (discIds.length > 0) {
+            discIds.forEach((id) => selectedIds.add(id));
+            continue;
+          }
+          if (!e.course_id) continue;
+          disciplinasData
+            .filter((d) => d.course_id === e.course_id)
+            .forEach((d) => selectedIds.add(d.id));
+        }
+        turmaDisciplinas = disciplinasData.filter((d) => selectedIds.has(d.id));
+      } else {
+        // Fallback legado sem matrículas formais: curso/turma do perfil.
+        if (turma?.disciplina_id) {
+          const disc = disciplinasData.find((d) => d.id === turma.disciplina_id);
+          if (disc) turmaDisciplinas = [disc];
+        }
+        const courseIds = currentUser.courseId ? [currentUser.courseId] : [];
+        if (courseIds.length > 0) {
+          const courseDisciplinas = disciplinasData.filter((d) => d.course_id && courseIds.includes(d.course_id));
+          const existingIds = turmaDisciplinas.map((d) => d.id);
+          courseDisciplinas.forEach((d) => {
+            if (!existingIds.includes(d.id)) turmaDisciplinas.push(d);
+          });
+        }
       }
       setStudentInfo({
         student: {

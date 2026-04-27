@@ -30,7 +30,7 @@ interface DisciplinaGrades {
   disciplina: DisciplinaItem;
   grades: (GradeItem & { examTitle?: string; examType?: string })[];
   average: number;
-  status: 'aprovado' | 'reprovado' | 'em_andamento';
+  status: 'aprovado' | 'reprovado' | 'em_andamento' | 'pendente';
   practicalGrade?: number;
   bonusTotal?: number;
   finalGrade?: number;
@@ -61,14 +61,15 @@ export default function StudentNotas() {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
   const pendingCount = useMemo(
-    () => disciplinaGrades.filter((d) => d.status === 'em_andamento').length,
+    () => disciplinaGrades.filter((d) => d.status === 'pendente').length,
     [disciplinaGrades]
   );
   const sortedDisciplinaGrades = useMemo(() => {
     const statusPriority: Record<DisciplinaGrades['status'], number> = {
       aprovado: 0,
       reprovado: 1,
-      em_andamento: 2
+      em_andamento: 2,
+      pendente: 3,
     };
 
     return [...disciplinaGrades].sort((a, b) => {
@@ -129,7 +130,34 @@ export default function StudentNotas() {
         : courses.find((c) => c.id === (isPreviewWithStudent ? currentStudent!.courseId : user!.courseId));
       setCourse(userCourse || null);
 
-      const courseDisciplinas = disciplinas.filter((d) => d.course_id && enrolledCourseIds.includes(d.course_id));
+      // Respeitar matrícula por disciplina:
+      // - enrollment.disciplina_ids preenchido => apenas essas disciplinas
+      // - enrollment.disciplina_ids vazio => matrícula completa no curso/turma (todas as disciplinas do curso)
+      const enrollmentScopedDisciplinaIds = new Set<string>();
+      const hasAnyRestrictiveEnrollment = enrollments.some(
+        (e) => Array.isArray(e.disciplina_ids) && e.disciplina_ids.length > 0
+      );
+      for (const e of enrollments) {
+        const discs = Array.isArray(e.disciplina_ids) ? e.disciplina_ids.filter(Boolean) : [];
+        if (discs.length > 0) {
+          discs.forEach((id) => enrollmentScopedDisciplinaIds.add(id));
+          continue;
+        }
+        if (!e.course_id) continue;
+        disciplinas
+          .filter((d) => d.course_id === e.course_id)
+          .forEach((d) => enrollmentScopedDisciplinaIds.add(d.id));
+      }
+
+      const courseDisciplinas =
+        enrollments.length > 0
+          ? disciplinas.filter((d) => {
+              // Se existe pelo menos uma matrícula por disciplina, aplica escopo estrito.
+              if (hasAnyRestrictiveEnrollment) return enrollmentScopedDisciplinaIds.has(d.id);
+              // Sem restrição por disciplina, mantém escopo dos cursos matriculados.
+              return !!d.course_id && enrolledCourseIds.includes(d.course_id);
+            })
+          : disciplinas.filter((d) => d.course_id && enrolledCourseIds.includes(d.course_id));
 
       // Filtrar notas do aluno (tabela grades) aceitando legado em user_id
       const gradeStudentIds = student
@@ -307,12 +335,15 @@ export default function StudentNotas() {
 
         const hasEvidence = disciplinaGradesList.length > 0 || gradeSummary != null;
 
-        let status: 'aprovado' | 'reprovado' | 'em_andamento' = 'em_andamento';
+        const hasConcludedClass = (attendanceData?.totalClasses || 0) > 0;
+        let status: DisciplinaGrades['status'] = hasConcludedClass ? 'em_andamento' : 'pendente';
         if (hasEvidence) {
           if (average >= minAvgPct && frequencyOk) {
             status = 'aprovado';
           } else if (average < minAvgPct || !frequencyOk) {
             status = 'reprovado';
+          } else {
+            status = 'em_andamento';
           }
         }
 
@@ -622,10 +653,12 @@ export default function StudentNotas() {
                     <span className={`px-3 py-1 rounded-full text-xs ${
                       dg.status === 'aprovado' ? (isDark ? 'bg-green-500/30 text-green-200' : 'bg-green-100 text-green-800') :
                       dg.status === 'reprovado' ? (isDark ? 'bg-red-500/30 text-red-200' : 'bg-red-100 text-red-800') :
+                      dg.status === 'pendente' ? (isDark ? 'bg-slate-500/30 text-slate-200' : 'bg-slate-100 text-slate-700') :
                       isDark ? 'bg-gray-500/30 text-gray-200' : 'bg-gray-100 text-gray-700'
                     }`}>
                       {dg.status === 'aprovado' ? 'Aprovado' :
                        dg.status === 'reprovado' ? 'Reprovado' :
+                       dg.status === 'pendente' ? 'Pendente' :
                        'Em andamento'}
                     </span>
                   </div>

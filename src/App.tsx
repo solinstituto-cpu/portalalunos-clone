@@ -36,6 +36,7 @@ import ProvasGestao from './staff/Provas';
 import ExerciciosGestao from './staff/Exercicios';
 import VitrineVideos from './staff/VitrineVideos';
 import NotasPraticas from './staff/NotasPraticas';
+import NotasGerais from './staff/NotasGerais';
 import Relatorios from './staff/Relatorios';
 import FrequenciaGestao from './staff/Frequencia';
 import Notificadores from './staff/Notificadores';
@@ -274,6 +275,7 @@ function App() {
             <Route path="exercicios" element={<GestaoPathGuard path="/gestao/exercicios"><ExerciciosGestao /></GestaoPathGuard>} />
             <Route path="vitrine-videos" element={<GestaoPathGuard path="/gestao/vitrine-videos"><VitrineVideos /></GestaoPathGuard>} />
             <Route path="notas-praticas" element={<GestaoPathGuard path="/gestao/notas-praticas"><NotasPraticas /></GestaoPathGuard>} />
+            <Route path="notas-gerais" element={<GestaoPathGuard path="/gestao/notas-gerais"><NotasGerais /></GestaoPathGuard>} />
             <Route path="relatorios" element={<GestaoPathGuard path="/gestao/relatorios"><Relatorios /></GestaoPathGuard>} />
             <Route path="notificadores" element={<GestaoPathGuard path="/gestao/notificadores"><Notificadores /></GestaoPathGuard>} />
             <Route path="recados" element={<GestaoPathGuard path="/gestao/recados"><Recados /></GestaoPathGuard>} />

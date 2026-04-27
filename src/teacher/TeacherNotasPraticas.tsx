@@ -297,18 +297,6 @@ export default function TeacherNotasPraticas() {
           <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-4">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
-                <select
-                  value={selectedDisciplina}
-                  onChange={(e) => setSelectedDisciplina(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
-                >
-                  {disciplinas.map((d) => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Turma</label>
                 <select
                   value={selectedTurma}
@@ -318,6 +306,18 @@ export default function TeacherNotasPraticas() {
                   <option value="">Todas as turmas</option>
                   {turmas.map((t) => (
                     <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
+                <select
+                  value={selectedDisciplina}
+                  onChange={(e) => setSelectedDisciplina(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                >
+                  {disciplinas.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
                   ))}
                 </select>
               </div>
@@ -397,12 +397,22 @@ export default function TeacherNotasPraticas() {
                               autoFocus
                             />
                           ) : (
+                            (() => {
+                              const hasGrade = practicalGrade?.grade != null;
+                              return (
                             <button
                               onClick={() => handleStartEdit(student.id)}
-                              className={`font-semibold ${getGradeColor(practicalGrade?.grade)} hover:underline`}
+                              title={hasGrade ? 'Clique para editar a nota prática' : 'Clique para lançar a nota prática'}
+                              className={`inline-flex items-center justify-center min-w-20 px-3 py-1.5 rounded-md border transition-colors ${
+                                hasGrade
+                                  ? `border-transparent ${getGradeColor(practicalGrade?.grade)} hover:underline`
+                                  : 'border-orange-300 bg-orange-50 text-orange-700 font-semibold hover:bg-orange-100'
+                              }`}
                             >
-                              {practicalGrade?.grade?.toFixed(1) ?? '-'}
+                              {practicalGrade?.grade?.toFixed(1) ?? 'Lançar'}
                             </button>
+                              );
+                            })()
                           )}
                         </td>
                         <td className={`px-4 py-3 text-center font-semibold ${getGradeColor(calculated?.nota_prova)}`}>

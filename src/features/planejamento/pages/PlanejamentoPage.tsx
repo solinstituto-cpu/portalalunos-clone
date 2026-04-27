@@ -1004,6 +1004,7 @@ const PlanejamentoPage: React.FC = () => {
               weekStart={calendarWeekStart}
               onPrev={() => setCalendarWeekStart(prev => addDays(prev, -7))}
               onNext={() => setCalendarWeekStart(prev => addDays(prev, 7))}
+              onJumpToDate={(date) => setCalendarWeekStart(startOfWeek(date))}
               onAdd={() => setShowCreateModal(true)}
               onEdit={(ev) => handleLessonClick(ev.id)}
               startHour={7}

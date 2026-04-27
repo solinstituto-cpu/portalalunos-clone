@@ -63,7 +63,8 @@ export function canAccessGestaoPath(path: string): boolean {
   if (
     p.startsWith('/gestao/provas') ||
     p.startsWith('/gestao/exercicios') ||
-    p.startsWith('/gestao/notas-praticas')
+    p.startsWith('/gestao/notas-praticas') ||
+    p.startsWith('/gestao/notas-gerais')
   ) {
     return hasAny('exams_manage', 'exams_view');
   }

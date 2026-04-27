@@ -152,6 +152,62 @@ export async function getAllRecados(): Promise<SchoolRecado[]> {
   return (data || []) as SchoolRecado[];
 }
 
+/** Busca um recado completo para edição (inclui `attachment_url`; pode ser pesado se for base64 grande). */
+export async function getRecadoForEdit(id: string): Promise<SchoolRecado | null> {
+  const { data, error } = await supabase
+    .from('school_recados')
+    .select(
+      'id, audience, title, body, created_at, created_by, valid_until, attachment_url, attachment_name, target_type, target_ids'
+    )
+    .eq('id', id)
+    .single();
+  if (error || !data) {
+    console.error('Erro ao buscar recado para edição:', error);
+    return null;
+  }
+  return data as SchoolRecado;
+}
+
+export async function updateRecado(
+  id: string,
+  payload: {
+    audience: RecadoAudience;
+    title: string;
+    body: string;
+    valid_until?: string | null;
+    target_type?: RecadoTargetType | null;
+    target_ids?: string[] | null;
+    /** Se false, não altera `attachment_url` / `attachment_name` no banco. */
+    patchAttachment: boolean;
+    attachment_url?: string | null;
+    attachment_name?: string | null;
+  }
+): Promise<SchoolRecado | null> {
+  const row: Record<string, unknown> = {
+    audience: payload.audience,
+    title: payload.title.trim(),
+    body: payload.body.trim(),
+    valid_until: payload.valid_until || null,
+    target_type: payload.target_type || (payload.audience === 'teacher' ? 'all_teachers' : 'all_students'),
+    target_ids: payload.target_ids || [],
+  };
+  if (payload.patchAttachment) {
+    row.attachment_url = payload.attachment_url ?? null;
+    row.attachment_name = payload.attachment_name ?? null;
+  }
+  const { data, error } = await supabase
+    .from('school_recados')
+    .update(row)
+    .eq('id', id)
+    .select(RECADOS_LIST_COLUMNS)
+    .single();
+  if (error) {
+    console.error('Erro ao atualizar recado:', error);
+    throw new Error(error.message || 'Falha ao atualizar recado no banco.');
+  }
+  return data as SchoolRecado;
+}
+
 export async function createRecado(payload: {
   audience: RecadoAudience;
   title: string;

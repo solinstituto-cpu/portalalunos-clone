@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
-  getAttendance, upsertAttendanceBatch, getEvents, getStudents, getTurmas,
+  getAttendance, upsertAttendanceBatch, deleteAttendanceByEventId, getEvents, getStudents, getTurmas,
   getDisciplinas, getCourses, getTeachers, getAllStudentUsers,
   getEnrollmentStatuses, getEnrollmentsByTurma,
   type AttendanceItem, type EventItem, type StudentItem, type TurmaItem,
@@ -18,6 +18,7 @@ import {
   runFrequenciaImport,
   type FrequenciaImportPreview,
   type FrequenciaImportOptions,
+  type FrequenciaImportResult,
 } from '../features/frequencia/importFrequenciaService';
 
 type AttendanceStatus = 'presente' | 'ausente' | 'justificado' | 'atrasado';
@@ -73,7 +74,7 @@ export default function Frequencia() {
     createEvents: true,
   });
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[]; created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number }; enrollments: number } | null>(null);
+  const [importResult, setImportResult] = useState<FrequenciaImportResult | null>(null);
   const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
   const [enrollmentStatusesList, setEnrollmentStatusesList] = useState<{ id: string; name: string }[]>([]);
 
@@ -278,13 +279,42 @@ export default function Frequencia() {
   const getTeacherName = (id?: string) => teachers.find(t => t.id === id)?.name || '—';
   const getCourseName = (id?: string) => courses.find(c => c.id === id)?.name || '—';
 
-  // Alunos da turma: mesma lógica do portal do professor (turma_id ou turma.student_ids)
+  // Alunos da turma via vínculo legado em students/turmas.
   const getStudentsForTurma = (turmaId: string): { id: string; name: string }[] => {
     const turma = turmas.find(t => t.id === turmaId);
     const turmaStudents = students.filter(
       s => s.turma_id === turmaId || (turma?.student_ids?.length && turma.student_ids?.includes(s.id))
     );
     return turmaStudents.map(s => ({ id: s.id, name: s.name }));
+  };
+
+  // Alunos da turma via matrículas formais (student_enrollments), incluindo migrações recentes.
+  const getStudentsForTurmaFromEnrollments = (
+    turmaId: string,
+    enrollments: { student_id?: string; user_id?: string }[]
+  ): { id: string; name: string }[] => {
+    const out = new Map<string, { id: string; name: string }>();
+    for (const e of enrollments) {
+      const sid = e.student_id || '';
+      if (sid) {
+        const stu = students.find((s) => s.id === sid);
+        if (stu?.name) {
+          out.set(stu.id, { id: stu.id, name: stu.name });
+          continue;
+        }
+      }
+      const uid = e.user_id || '';
+      if (uid) {
+        const byUserId = students.find((s) => s.user_id === uid);
+        if (byUserId?.name) {
+          out.set(byUserId.id, { id: byUserId.id, name: byUserId.name });
+          continue;
+        }
+        const user = studentUsers.find((u) => u.id === uid);
+        if (user?.name) out.set(uid, { id: uid, name: user.name });
+      }
+    }
+    return Array.from(out.values());
   };
 
   // Contar frequência de um evento
@@ -365,9 +395,14 @@ export default function Frequencia() {
     setSelectedEvent(event);
     
     // Matrícula + status + disciplina + data da aula (Concluído nunca; Transferido/Cancelado só antes de status_changed_at)
-    let turmaStudents = event.turma_id ? getStudentsForTurma(event.turma_id) : [];
+    let turmaStudents: { id: string; name: string }[] = [];
     if (event.turma_id) {
       const enrollments = await getEnrollmentsByTurma(event.turma_id);
+      const fromEnrollments = getStudentsForTurmaFromEnrollments(event.turma_id, enrollments);
+      const fromLegacy = getStudentsForTurma(event.turma_id);
+      const merged = new Map<string, { id: string; name: string }>();
+      for (const s of [...fromEnrollments, ...fromLegacy]) merged.set(s.id, s);
+      turmaStudents = Array.from(merged.values());
       const eventDate = new Date(event.start_time).toISOString().split('T')[0];
       const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
       turmaStudents = filterStudentsForTurmaFrequency(
@@ -440,6 +475,35 @@ export default function Frequencia() {
     }
     
     setSaving(false);
+  };
+
+  /** Apaga no banco todas as frequências desta aula (desfaz o lançamento). */
+  const removeAttendanceForThisEvent = async () => {
+    if (!selectedEvent) return;
+    if (
+      !window.confirm(
+        'Remover todo o lançamento de frequência desta aula?\n\n' +
+          'A lista volta ao estado “sem registro”. Depois você pode abrir de novo e lançar corretamente, se quiser.'
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const ok = await deleteAttendanceByEventId(selectedEvent.id);
+      if (ok) {
+        await loadData();
+        setModalOpen(false);
+        alert('Lançamento removido. A frequência desta aula foi apagada.');
+      } else {
+        alert('Não foi possível remover. Verifique sua conexão ou permissões no Supabase.');
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao remover frequência.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   // Atualizar status de um aluno
@@ -533,8 +597,15 @@ export default function Frequencia() {
       const result = await runFrequenciaImport(validRows, importOptions);
       setImportResult(result);
       await loadData();
-      if (result.imported > 0) {
-        alert(`Importação concluída! ${result.imported} registros importados.${result.errors.length ? `\n${result.errors.length} avisos.` : ''}`);
+      if (result.imported > 0 || result.skippedRows.length > 0) {
+        const partes = [`Importação concluída! ${result.imported} registro(s) importado(s).`];
+        if (result.skippedRows.length > 0) {
+          partes.push(`${result.skippedRows.length} linha(s) ignorada(s) — confira a lista abaixo na tela.`);
+        }
+        if (result.errors.length > 0) {
+          partes.push(`${result.errors.length} erro(s) ao salvar.`);
+        }
+        alert(partes.join('\n'));
       }
     } catch (err) {
       console.error(err);
@@ -669,22 +740,58 @@ export default function Frequencia() {
               )}
             </div>
             {importResult && (
-              <div className="p-4 bg-gray-50 rounded-lg text-sm">
-                <strong>Resultado:</strong> {importResult.imported} importados, {importResult.skipped} ignorados.
-                {(Object.values(importResult.created).some((v) => v > 0) || (importResult.enrollments ?? 0) > 0) && (
-                  <span className="ml-2">
-                    Criados: {importResult.created.courses} curso(s), {importResult.created.turmas} turma(s), {importResult.created.disciplinas} disciplina(s), {importResult.created.teachers} professor(es), {importResult.created.events} aula(s).
-                    {(importResult.enrollments ?? 0) > 0 && ` ${importResult.enrollments} vínculo(s) aluno-turma.`}
-                  </span>
+              <div className="p-4 bg-gray-50 rounded-lg text-sm space-y-3">
+                <div>
+                  <strong>Resultado:</strong> {importResult.imported} importados, {importResult.skipped} ignorados.
+                  {(Object.values(importResult.created).some((v) => v > 0) || (importResult.enrollments ?? 0) > 0) && (
+                    <span className="ml-2">
+                      Criados: {importResult.created.courses} curso(s), {importResult.created.turmas} turma(s), {importResult.created.disciplinas} disciplina(s), {importResult.created.teachers} professor(es), {importResult.created.events} aula(s).
+                      {(importResult.enrollments ?? 0) > 0 && ` ${importResult.enrollments} vínculo(s) aluno-turma.`}
+                    </span>
+                  )}
+                </div>
+                {importResult.skippedRows.length > 0 && (
+                  <div>
+                    <div className="font-medium text-gray-800 mb-1">
+                      Linhas ignoradas ({importResult.skippedRows.length})
+                    </div>
+                    <p className="text-xs text-gray-600 mb-2">
+                      Corrija o CSV ou o cadastro conforme o motivo de cada linha e importe de novo se precisar.
+                    </p>
+                    <div className="border border-amber-200 rounded-lg overflow-hidden max-h-56 overflow-y-auto bg-white">
+                      <table className="min-w-full text-xs">
+                        <thead className="bg-amber-50 sticky top-0">
+                          <tr>
+                            <th className="px-2 py-1.5 text-left font-semibold text-gray-800">Aluno</th>
+                            <th className="px-2 py-1.5 text-left font-semibold text-gray-800">Data</th>
+                            <th className="px-2 py-1.5 text-left font-semibold text-gray-800">Horário</th>
+                            <th className="px-2 py-1.5 text-left font-semibold text-gray-800">Turma</th>
+                            <th className="px-2 py-1.5 text-left font-semibold text-gray-800">Disciplina</th>
+                            <th className="px-2 py-1.5 text-left font-semibold text-gray-800">Motivo</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {importResult.skippedRows.map((s, i) => (
+                            <tr key={i} className="align-top">
+                              <td className="px-2 py-1.5 text-gray-900">{s.aluno || '—'}</td>
+                              <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{s.data_aula || '—'}</td>
+                              <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{s.horario || '—'}</td>
+                              <td className="px-2 py-1.5 text-gray-700 max-w-[140px] truncate" title={s.turma}>{s.turma || '—'}</td>
+                              <td className="px-2 py-1.5 text-gray-700 max-w-[140px] truncate" title={s.disciplina}>{s.disciplina || '—'}</td>
+                              <td className="px-2 py-1.5 text-amber-900">{s.motivo}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 )}
                 {importResult.errors.length > 0 && (
-                  <div className="mt-2 text-red-600 max-h-24 overflow-y-auto">
-                    {importResult.errors.slice(0, 5).map((e, i) => (
+                  <div className="text-red-600 max-h-24 overflow-y-auto">
+                    <div className="font-medium mb-1">Erros</div>
+                    {importResult.errors.map((e, i) => (
                       <div key={i}>{e}</div>
                     ))}
-                    {importResult.errors.length > 5 && (
-                      <div>... e mais {importResult.errors.length - 5} avisos</div>
-                    )}
                   </div>
                 )}
               </div>
@@ -976,7 +1083,12 @@ export default function Frequencia() {
                   </div>
                   <div>
                     <div className="font-semibold text-gray-800">
-                      {new Date(date + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}
+                      {new Date(date + 'T12:00:00').toLocaleDateString('pt-BR', {
+                        weekday: 'long',
+                        day: 'numeric',
+                        month: 'long',
+                        year: 'numeric',
+                      })}
                     </div>
                     <div className="text-xs text-gray-500">{dayEvents.length} aula(s)</div>
                   </div>
@@ -1078,9 +1190,19 @@ export default function Frequencia() {
                 .slice(listaPage * LISTA_PAGE_SIZE, (listaPage + 1) * LISTA_PAGE_SIZE)
                 .map(a => {
                   const ev = a.event_id ? eventById.get(a.event_id) : null;
+                  const canOpenEvent = Boolean(ev);
                   const aluno = students.find(s => s.id === a.student_id)?.name ?? studentUsers.find(u => u.id === a.student_id || u.id === a.user_id)?.name ?? '—';
                   return (
-                    <tr key={a.id} className="border-t border-gray-100 hover:bg-gray-50">
+                    <tr
+                      key={a.id}
+                      onClick={() => {
+                        if (ev) void openAttendanceModal(ev);
+                      }}
+                      className={`border-t border-gray-100 hover:bg-gray-50 ${
+                        canOpenEvent ? 'cursor-pointer' : ''
+                      }`}
+                      title={canOpenEvent ? 'Abrir chamada desta aula' : 'Registro sem evento vinculado'}
+                    >
                       <td className="px-3 py-2">{a.date ? new Date(a.date + 'T12:00:00').toLocaleDateString('pt-BR') : '—'}</td>
                       <td className="px-3 py-2">{aluno}</td>
                       <td className="px-3 py-2">{getTurmaName(a.turma_id || ev?.turma_id)}</td>
@@ -1114,30 +1236,43 @@ export default function Frequencia() {
         onClose={() => setModalOpen(false)}
         title={`Frequência - ${selectedEvent?.title || ''}`}
         footer={
-          <div className="flex justify-between items-center w-full">
-            <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center w-full gap-3">
+            <div className="flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={markAllPresent}
                 className="px-3 py-1 text-sm bg-green-100 text-green-700 rounded hover:bg-green-200"
               >
                 ✓ Todos Presentes
               </button>
               <button
+                type="button"
                 onClick={markAllAbsent}
                 className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200"
               >
                 ✗ Todos Ausentes
               </button>
-            </div>
-            <div className="flex gap-2">
               <button
+                type="button"
+                onClick={() => void removeAttendanceForThisEvent()}
+                disabled={saving || !selectedEvent?.id}
+                title="Apaga no sistema todos os registros de frequência desta aula."
+                className="px-3 py-1 text-sm border border-amber-400 text-amber-900 rounded hover:bg-amber-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Remover lançamento
+              </button>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button
+                type="button"
                 onClick={() => setModalOpen(false)}
                 className="px-4 py-2 border rounded-lg"
               >
                 Cancelar
               </button>
               <button
-                onClick={saveAttendance}
+                type="button"
+                onClick={() => void saveAttendance()}
                 disabled={saving}
                 className="px-6 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg font-medium disabled:opacity-50"
               >

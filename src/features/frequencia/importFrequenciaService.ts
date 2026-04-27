@@ -111,12 +111,37 @@ export interface FrequenciaImportOptions {
   createEvents?: boolean;
 }
 
+/** Linha ignorada na importação (para você corrigir no CSV ou no cadastro). */
+export interface FrequenciaImportSkippedRow {
+  aluno: string;
+  data_aula: string;
+  horario: string;
+  turma: string;
+  disciplina: string;
+  status: string;
+  motivo: string;
+}
+
 export interface FrequenciaImportResult {
   imported: number;
   skipped: number;
+  /** Detalhe de cada linha ignorada (mesmo contador que `skipped` quando preenchido aqui). */
+  skippedRows: FrequenciaImportSkippedRow[];
   errors: string[];
   created: { courses: number; turmas: number; disciplinas: number; teachers: number; events: number };
   enrollments: number;
+}
+
+function skippedFromRow(row: FrequenciaImportRow, motivo: string): FrequenciaImportSkippedRow {
+  return {
+    aluno: row.aluno,
+    data_aula: row.data_aula,
+    horario: row.horario || '',
+    turma: row.turma || '',
+    disciplina: row.disciplina || '',
+    status: row.status,
+    motivo,
+  };
 }
 
 function parseCSVLine(line: string, sep = ';'): string[] {
@@ -140,6 +165,26 @@ function parseCSVLine(line: string, sep = ';'): string[] {
   return result;
 }
 
+function cleanImportedText(value: string): string {
+  if (!value) return '';
+  let s = value.replace(/\u00A0/g, ' ').trim();
+  s = s.replace(/\s+/g, ' ');
+
+  // Remove rótulos que às vezes vêm junto no cabeçalho convertido.
+  s = s.replace(/^(disciplina|turma|curso|nome do curso|professor|prof|turno|unidade)\s*:\s*/i, '');
+
+  // Remove preenchimentos de planilha no final (___ ou --- repetidos).
+  s = s.replace(/\s*(?:[_-]\s*){4,}$/g, '');
+
+  // Remove sufixos de colunas vazias exportadas como " - - - -".
+  s = s.replace(/\s*(?:-\s*){4,}$/g, '');
+
+  // Remove separador final solto.
+  s = s.replace(/\s*-\s*$/g, '');
+
+  return s.trim();
+}
+
 export function parseFrequenciaCSV(text: string): FrequenciaImportRow[] {
   const lines = text.trim().split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
@@ -160,7 +205,7 @@ export function parseFrequenciaCSV(text: string): FrequenciaImportRow[] {
   const rows: FrequenciaImportRow[] = [];
   for (let i = 1; i < lines.length; i++) {
     const cells = parseCSVLine(lines[i], sep);
-    const aluno = (cells[alunoIdx] ?? '').trim();
+    const aluno = cleanImportedText((cells[alunoIdx] ?? '').trim());
     if (!aluno) continue;
 
     const statusRaw = (cells[statusIdx] ?? 'presente').toLowerCase();
@@ -175,11 +220,11 @@ export function parseFrequenciaCSV(text: string): FrequenciaImportRow[] {
       dataAula = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
     }
 
-    const horario = (cells[horarioIdx] ?? '').trim();
-    const professor = (cells[profIdx ?? -1] ?? '').trim();
-    const disciplina = (cells[discIdx ?? -1] ?? '').trim();
-    const turma = (cells[turmaIdx ?? -1] ?? '').trim();
-    const cursoRaw = cursoIdx >= 0 ? (cells[cursoIdx] ?? '').trim() : '';
+    const horario = cleanImportedText((cells[horarioIdx] ?? '').trim());
+    const professor = cleanImportedText((cells[profIdx ?? -1] ?? '').trim());
+    const disciplina = cleanImportedText((cells[discIdx ?? -1] ?? '').trim());
+    const turma = cleanImportedText((cells[turmaIdx ?? -1] ?? '').trim());
+    const cursoRaw = cursoIdx >= 0 ? cleanImportedText((cells[cursoIdx] ?? '').trim()) : '';
     const curso = cursoRaw || (turma ? turma.split(' - ')[0] || 'Curso Importado' : 'Curso Importado');
 
     rows.push({
@@ -320,6 +365,7 @@ export async function runFrequenciaImport(
   const result: FrequenciaImportResult = {
     imported: 0,
     skipped: 0,
+    skippedRows: [],
     errors: [],
     created: { courses: 0, turmas: 0, disciplinas: 0, teachers: 0, events: 0 },
     enrollments: 0,
@@ -471,6 +517,10 @@ export async function runFrequenciaImport(
     const endTime = `${date}T${end}:00`;
     const existing = await findEventByTurmaDisciplinaDateTime(turmaId, disciplinaId, startTime);
     if (existing) {
+      // Se a aula já existe, força como concluída para refletir no fluxo de frequência confirmada.
+      if (existing.status !== 'concluido') {
+        await upsertEvent({ id: existing.id, status: 'concluido' });
+      }
       eventByKey.set(key, existing.id);
       return existing.id;
     }
@@ -494,7 +544,9 @@ export async function runFrequenciaImport(
 
   for (const p of validPreviews) {
     if (!p.studentMatch) {
-      result.skipped++;
+      result.skippedRows.push(
+        skippedFromRow(p.row, 'Aluno não encontrado no cadastro (nome não bate com nenhum aluno).')
+      );
       continue;
     }
 
@@ -503,8 +555,14 @@ export async function runFrequenciaImport(
       ? await getOrCreateCourse(cursoNome)
       : null);
     if (!course && (p.row.disciplina || p.row.turma)) {
-      result.errors.push(`Curso não encontrado para: ${p.row.aluno} (${p.row.data_aula})`);
-      result.skipped++;
+      result.skippedRows.push(
+        skippedFromRow(
+          p.row,
+          options.createMissingCourse
+            ? `Curso "${cursoNome.trim()}" não pôde ser criado ou vinculado.`
+            : `Curso "${cursoNome.trim()}" não encontrado e a opção "Criar curso se não existir" está desmarcada.`
+        )
+      );
       continue;
     }
 
@@ -536,7 +594,7 @@ export async function runFrequenciaImport(
     const teacher = p.teacherMatch ?? (p.row.professor ? await getOrCreateTeacher(p.row.professor) : null);
 
     if (course?.id && turma?.id && disciplina?.id) {
-      const enrollKey = `${p.studentMatch.id}|${turma.id}`;
+      const enrollKey = `${p.studentMatch.id}|${turma.id}|${disciplina.id}`;
       if (!enrollmentsEnsured.has(enrollKey)) {
         const ok = await ensureStudentEnrolledInTurma(
           p.studentMatch.id,
@@ -564,9 +622,14 @@ export async function runFrequenciaImport(
       );
     }
 
-    const dedupeKey = `${p.studentMatch.id}_${p.row.data_aula}_${turma?.id ?? ''}_${disciplina?.id ?? ''}`;
+    const dedupeKey = `${p.studentMatch.id}_${p.row.data_aula}_${p.row.horario}_${turma?.id ?? ''}_${disciplina?.id ?? ''}`;
     if (seenKeys.has(dedupeKey)) {
-      result.skipped++;
+      result.skippedRows.push(
+        skippedFromRow(
+          p.row,
+          'Linha duplicada no arquivo (mesmo aluno, data, horário, turma e disciplina); foi mantido apenas o primeiro registro.'
+        )
+      );
       continue;
     }
     seenKeys.add(dedupeKey);
@@ -582,13 +645,43 @@ export async function runFrequenciaImport(
     });
   }
 
-  result.skipped += previews.filter((p) => p.error).length;
-  previews.filter((p) => p.error).forEach((p) => result.errors.push(p.error!));
+  for (const p of previews) {
+    if (p.error) {
+      result.skippedRows.push(skippedFromRow(p.row, p.error));
+    }
+  }
+
   result.enrollments = enrollmentsEnsured.size;
 
   const success = await upsertAttendanceBatch(attendances);
-  if (success) result.imported = attendances.length;
-  else result.errors.push('Erro ao salvar frequências no banco.');
+  if (success) {
+    result.imported = attendances.length;
+  } else {
+    result.errors.push('Erro ao salvar frequências no banco.');
+    const studentById = new Map(students.map((s) => [s.id, s]));
+    for (const a of attendances) {
+      const stu = a.student_id ? studentById.get(a.student_id) : undefined;
+      const turmaName = a.turma_id ? turmaById.get(a.turma_id)?.name ?? '' : '';
+      const discName = a.disciplina_id ? disciplinaById.get(a.disciplina_id)?.name ?? '' : '';
+      result.skippedRows.push(
+        skippedFromRow(
+          {
+            aluno: stu?.name || (a.student_id ? String(a.student_id) : '—'),
+            status: (a.status as FrequenciaImportRow['status']) || 'presente',
+            data_aula: String(a.date || ''),
+            horario: '',
+            professor: '',
+            disciplina: discName,
+            turma: turmaName,
+            curso: '',
+          },
+          'Falha ao gravar no banco (erro na operação em lote). Verifique permissões e conexão.'
+        )
+      );
+    }
+  }
+
+  result.skipped = result.skippedRows.length;
 
   return result;
 }

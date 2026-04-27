@@ -1373,6 +1373,7 @@ export default function Agenda() {
         endHour={agendaEndHour}
         onPrev={() => setWeekStart(prev => prev ? addDays(prev, -7) : startOfWeek(addDays(new Date(), -7)))}
         onNext={() => setWeekStart(prev => prev ? addDays(prev, 7) : startOfWeek(addDays(new Date(), 7)))}
+        onJumpToDate={(date) => setWeekStart(startOfWeek(date))}
         onAdd={(day: Date) => {
           const localDate = toLocalDateString(day);
           flushSync(() => {

@@ -3,6 +3,8 @@ import { getCurrentUser, logGestaoAuditoria } from '../lib/storage';
 import {
   getAllRecados,
   createRecado,
+  updateRecado,
+  getRecadoForEdit,
   deleteRecado,
   getRecadoAttachmentUrl,
   getTargetTypeLabel,
@@ -12,7 +14,7 @@ import {
 } from '../features/recados/recadosService';
 import RecadoTargetSelector from '../features/recados/RecadoTargetSelector';
 import RecadoReadStatusModal from '../features/recados/RecadoReadStatusModal';
-import { MegaphoneIcon, TrashIcon, UserGroupIcon, AcademicCapIcon, PaperClipIcon, CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon, EyeIcon } from '@heroicons/react/24/outline';
+import { MegaphoneIcon, TrashIcon, PencilSquareIcon, PaperClipIcon, CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon, EyeIcon } from '@heroicons/react/24/outline';
 
 const AUDIENCE_LABEL: Record<RecadoAudience, string> = {
   teacher: 'Professores',
@@ -39,6 +41,19 @@ function parseBodyAndLinks(body: string): { text: string; links: ParsedLink[] } 
     if (/^https?:\/\//i.test(url)) links.push({ label, url });
   }
   return { text, links };
+}
+
+function normalizeTargetIds(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw === 'string') {
+    try {
+      const p = JSON.parse(raw);
+      return Array.isArray(p) ? p.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
 }
 
 function renderTextWithLinks(text: string) {
@@ -96,6 +111,13 @@ export default function Recados() {
   // Modal de status de leitura
   const [readStatusModal, setReadStatusModal] = useState<{ recadoId: string; title: string } | null>(null);
 
+  /** Edição de recado já enviado */
+  const [editingId, setEditingId] = useState<string | null>(null);
+  /** Anexo principal era arquivo (data URL no banco); mantém-se até o usuário substituir ou remover. */
+  const [existingDataAttachment, setExistingDataAttachment] = useState<{ name: string } | null>(null);
+  const [removePrimaryAttachment, setRemovePrimaryAttachment] = useState(false);
+  const [loadingEdit, setLoadingEdit] = useState(false);
+
   const MAX_ATTACHMENT_MB = 30;
   const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
 
@@ -119,6 +141,37 @@ export default function Recados() {
     const list = await getAllRecados();
     setRecados(list);
     setLoading(false);
+  }
+
+  function resetComposeForm() {
+    setTitle('');
+    setBody('');
+    setValidUntil('');
+    setValidUntilInput('');
+    setAttachmentUrl('');
+    setAttachmentName('');
+    setLinkItems([{ url: '', name: '' }]);
+    setUploadedFile(null);
+    setTargetConfig({ targetType: 'all_teachers', targetIds: [] });
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setExistingDataAttachment(null);
+    setRemovePrimaryAttachment(false);
+    resetComposeForm();
+  }
+
+  function clearPrimaryAttachment() {
+    setRemovePrimaryAttachment(true);
+    setExistingDataAttachment(null);
+    setUploadedFile(null);
+    setAttachmentUrl('');
+    setAttachmentName('');
+    setLinkItems((prev) => {
+      const rest = prev.slice(1);
+      return rest.length ? rest : [{ url: '', name: '' }];
+    });
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -149,34 +202,59 @@ export default function Recados() {
       const finalBody = `${body.trim()}${linksBlock}`;
       // Determinar audience baseado no targetType
       const isTeacherTarget = ['all_teachers', 'teacher_disciplina', 'teacher_curso'].includes(targetConfig.targetType);
-      const created = await createRecado({
-        audience: isTeacherTarget ? 'teacher' : 'student',
-        title: title.trim(),
-        body: finalBody,
-        created_by: user?.id || null,
-        valid_until: validUntil.trim() || null,
-        attachment_url: finalUrl,
-        attachment_name: finalName,
-        target_type: targetConfig.targetType,
-        target_ids: targetConfig.targetIds,
-      });
-      if (created) {
-        logGestaoAuditoria(
-          'Criação',
-          'Recados',
-          `Enviou recado "${title.trim()}" · público: ${AUDIENCE_LABEL[isTeacherTarget ? 'teacher' : 'student']} · destino: ${getTargetTypeLabel(targetConfig.targetType)}${targetConfig.targetIds.length ? ` (${targetConfig.targetIds.length} selecionado(s))` : ''}`
-        );
-        setTitle('');
-        setBody('');
-        setValidUntil('');
-        setValidUntilInput('');
-        setAttachmentUrl('');
-        setAttachmentName('');
-        setLinkItems([{ url: '', name: '' }]);
-        setUploadedFile(null);
-        setTargetConfig({ targetType: 'all_teachers', targetIds: [] });
-        setRecados((prev) => [created, ...prev]);
-        alert('Recado enviado com sucesso.');
+      const audience = isTeacherTarget ? 'teacher' : 'student';
+
+      if (editingId) {
+        const wantPreserveDataFileAttachment =
+          !uploadedFile &&
+          !removePrimaryAttachment &&
+          existingDataAttachment !== null &&
+          !normalizedLinks[0]?.url;
+        const patchAttachment = !wantPreserveDataFileAttachment;
+        const updated = await updateRecado(editingId, {
+          audience,
+          title: title.trim(),
+          body: finalBody,
+          valid_until: validUntil.trim() || null,
+          target_type: targetConfig.targetType,
+          target_ids: targetConfig.targetIds,
+          patchAttachment,
+          ...(patchAttachment
+            ? { attachment_url: finalUrl ?? null, attachment_name: finalName ?? null }
+            : {}),
+        });
+        if (updated) {
+          logGestaoAuditoria(
+            'Edição',
+            'Recados',
+            `Editou recado "${title.trim()}" · público: ${AUDIENCE_LABEL[audience]} · destino: ${getTargetTypeLabel(targetConfig.targetType)}${targetConfig.targetIds.length ? ` (${targetConfig.targetIds.length} selecionado(s))` : ''}`
+          );
+          setRecados((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+          cancelEdit();
+          alert('Recado atualizado com sucesso.');
+        }
+      } else {
+        const created = await createRecado({
+          audience,
+          title: title.trim(),
+          body: finalBody,
+          created_by: user?.id || null,
+          valid_until: validUntil.trim() || null,
+          attachment_url: finalUrl,
+          attachment_name: finalName,
+          target_type: targetConfig.targetType,
+          target_ids: targetConfig.targetIds,
+        });
+        if (created) {
+          logGestaoAuditoria(
+            'Criação',
+            'Recados',
+            `Enviou recado "${title.trim()}" · público: ${AUDIENCE_LABEL[audience]} · destino: ${getTargetTypeLabel(targetConfig.targetType)}${targetConfig.targetIds.length ? ` (${targetConfig.targetIds.length} selecionado(s))` : ''}`
+          );
+          resetComposeForm();
+          setRecados((prev) => [created, ...prev]);
+          alert('Recado enviado com sucesso.');
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao enviar recado. Verifique o console (F12) e a tabela school_recados no Supabase.';
@@ -193,6 +271,7 @@ export default function Recados() {
     const ok = await deleteRecado(id);
     if (ok) {
       logGestaoAuditoria('Exclusão', 'Recados', `Excluiu recado "${rec?.title ?? id}"`);
+      if (editingId === id) cancelEdit();
       setRecados((prev) => prev.filter((r) => r.id !== id));
     }
   }
@@ -243,6 +322,59 @@ export default function Recados() {
     return `${y}-${m}-${d}`;
   }
 
+  async function startEdit(listRow: SchoolRecado) {
+    setLoadingEdit(true);
+    try {
+      const full = await getRecadoForEdit(listRow.id);
+      if (!full) {
+        alert('Não foi possível carregar o recado para edição.');
+        return;
+      }
+      setEditingId(full.id);
+      setRemovePrimaryAttachment(false);
+      setTitle(full.title);
+      const parsed = parseBodyAndLinks(full.body || '');
+      setBody(parsed.text);
+      const attUrl = (full.attachment_url || '').trim();
+      const isHttpPrimary = /^https?:\/\//i.test(attUrl);
+      if (isHttpPrimary) {
+        setExistingDataAttachment(null);
+        setLinkItems([
+          { url: attUrl, name: (full.attachment_name || '').trim() },
+          ...parsed.links.map((l) => ({ url: l.url, name: l.label })),
+        ]);
+      } else if (attUrl) {
+        setExistingDataAttachment({ name: full.attachment_name || 'Anexo' });
+        const fromBody = parsed.links.map((l) => ({ url: l.url, name: l.label }));
+        setLinkItems(fromBody.length ? fromBody : [{ url: '', name: '' }]);
+      } else {
+        setExistingDataAttachment(null);
+        const fromBody = parsed.links.map((l) => ({ url: l.url, name: l.label }));
+        setLinkItems(fromBody.length ? fromBody : [{ url: '', name: '' }]);
+      }
+      setUploadedFile(null);
+      setAttachmentUrl('');
+      setAttachmentName('');
+      if (full.valid_until) {
+        const iso = full.valid_until.slice(0, 10);
+        setValidUntil(iso);
+        setValidUntilInput(toPtBrDate(iso));
+      } else {
+        setValidUntil('');
+        setValidUntilInput('');
+      }
+      const tt = full.target_type || (full.audience === 'teacher' ? 'all_teachers' : 'all_students');
+      setTargetConfig({ targetType: tt, targetIds: normalizeTargetIds(full.target_ids) });
+    } catch (e) {
+      console.error(e);
+      alert(
+        'Erro ao carregar o recado. Se o anexo for muito grande, tente outra rede ou contate o suporte.'
+      );
+    } finally {
+      setLoadingEdit(false);
+    }
+  }
+
   function formatFileSize(bytes: number) {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -261,6 +393,8 @@ export default function Recados() {
     const reader = new FileReader();
     reader.onload = () => {
       setUploadedFile({ dataUrl: reader.result as string, name: file.name, size: file.size });
+      setRemovePrimaryAttachment(false);
+      setExistingDataAttachment(null);
       setUploading(false);
     };
     reader.onerror = () => {
@@ -282,8 +416,25 @@ export default function Recados() {
       </p>
 
       <form onSubmit={handleSubmit} className="mt-8 p-6 bg-white rounded-xl shadow border border-orange-100">
-        <h2 className="text-lg font-semibold text-gray-800 mb-4">Novo recado</h2>
-        <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 className="text-lg font-semibold text-gray-800">
+            {editingId ? 'Editar recado' : 'Novo recado'}
+          </h2>
+          <div className="flex items-center gap-2">
+            {loadingEdit && <span className="text-sm text-gray-500">Carregando…</span>}
+            {editingId && (
+              <button
+                type="button"
+                onClick={cancelEdit}
+                disabled={sending}
+                className="text-sm px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancelar edição
+              </button>
+            )}
+          </div>
+        </div>
+        <fieldset disabled={loadingEdit || sending} className="space-y-4 min-w-0 border-0 p-0 m-0 disabled:opacity-60">
           {/* Seletor de destinatários avançado */}
           <RecadoTargetSelector 
             value={targetConfig}
@@ -425,6 +576,12 @@ export default function Recados() {
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Anexo (opcional)</label>
             <div className="space-y-3 p-4 bg-gray-50 rounded-lg border border-gray-200">
+              {existingDataAttachment && (
+                <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  Este recado tem um <strong>anexo em arquivo</strong> ({existingDataAttachment.name}). Ele continua
+                  ativo até você enviar outro arquivo, definir um link principal ou usar o botão abaixo para remover.
+                </p>
+              )}
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Enviar arquivo</label>
                 <div className="flex flex-wrap items-center gap-2">
@@ -478,7 +635,10 @@ export default function Recados() {
                         onChange={(e) => {
                           const value = e.target.value;
                           setLinkItems((prev) => prev.map((x, i) => (i === idx ? { ...x, url: value } : x)));
-                          if (idx === 0) setAttachmentUrl(value);
+                          if (idx === 0) {
+                            setAttachmentUrl(value);
+                            if (value.trim()) setRemovePrimaryAttachment(false);
+                          }
                         }}
                         placeholder="https://..."
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
@@ -490,7 +650,10 @@ export default function Recados() {
                         onChange={(e) => {
                           const value = e.target.value;
                           setLinkItems((prev) => prev.map((x, i) => (i === idx ? { ...x, name: value } : x)));
-                          if (idx === 0) setAttachmentName(value);
+                          if (idx === 0) {
+                            setAttachmentName(value);
+                            if (item.url.trim()) setRemovePrimaryAttachment(false);
+                          }
                         }}
                         placeholder="Nome do link (ex: Conteúdo programático)"
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 focus:border-transparent"
@@ -515,14 +678,32 @@ export default function Recados() {
               </div>
             </div>
           </div>
+          {editingId &&
+            (existingDataAttachment !== null ||
+              !!linkItems[0]?.url?.trim() ||
+              !!uploadedFile) && (
+              <button
+                type="button"
+                onClick={clearPrimaryAttachment}
+                className="text-sm px-3 py-2 rounded-lg border border-amber-300 text-amber-900 hover:bg-amber-50"
+              >
+                Remover anexo / link principal
+              </button>
+            )}
           <button
             type="submit"
             disabled={sending}
             className="px-6 py-2.5 btn-primary-dynamic rounded-lg disabled:opacity-50 font-medium"
           >
-            {sending ? 'Enviando...' : 'Enviar recado'}
+            {sending
+              ? editingId
+                ? 'Salvando...'
+                : 'Enviando...'
+              : editingId
+                ? 'Salvar alterações'
+                : 'Enviar recado'}
           </button>
-        </div>
+        </fieldset>
       </form>
 
       <div className="mt-8">
@@ -538,7 +719,9 @@ export default function Recados() {
             {recados.map((r) => (
               <li
                 key={r.id}
-                className="p-4 bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"
+                className={`p-4 bg-white rounded-xl border shadow-sm flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 ${
+                  editingId === r.id ? 'border-orange-400 ring-1 ring-orange-200' : 'border-gray-200'
+                }`}
               >
                 <div className="min-w-0 flex-1">
                   {(() => {
@@ -594,6 +777,15 @@ export default function Recados() {
                   })()}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void startEdit(r)}
+                    disabled={sending || loadingEdit}
+                    className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-40"
+                    title="Editar"
+                  >
+                    <PencilSquareIcon className="w-5 h-5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => setReadStatusModal({ recadoId: r.id, title: r.title })}

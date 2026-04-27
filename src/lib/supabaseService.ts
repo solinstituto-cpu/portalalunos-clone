@@ -2136,6 +2136,17 @@ export async function deleteAttendance(id: string): Promise<boolean> {
   return true;
 }
 
+/** Remove todos os registros de frequência vinculados a um evento/aula (volta ao estado “sem registro”). */
+export async function deleteAttendanceByEventId(eventId: string): Promise<boolean> {
+  if (!eventId) return false;
+  const { error } = await supabase.from('attendance').delete().eq('event_id', eventId);
+  if (error) {
+    console.error('Erro ao remover frequências do evento:', error);
+    return false;
+  }
+  return true;
+}
+
 // Função para obter estatísticas de frequência de um aluno
 export async function getStudentAttendanceStats(studentId: string): Promise<{
   total: number;

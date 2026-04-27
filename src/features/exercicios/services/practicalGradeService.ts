@@ -304,9 +304,19 @@ export async function calculateStudentGrade(studentId: string, disciplinaId: str
   // sempre resolver pela mesma fonte usada no fallback.
   const notaProvaRaw = await getProvaGradeForStudentDisciplina(studentId, disciplinaId);
   const notaProvaEfetiva = notaProvaRaw ?? 0;
-  const notaPraticaEfetiva = result.nota_pratica || 0;
+  const { data: practicalRow } = await supabase
+    .from('practical_grades')
+    .select('id, grade')
+    .eq('student_id', studentId)
+    .eq('disciplina_id', disciplinaId)
+    .maybeSingle();
+  const notaPraticaEfetiva = Number((practicalRow as { grade?: number } | null)?.grade ?? 0);
   const bonusEfetivo = result.total_bonus || 0;
   const composition = result.grade_composition || 'prova_only';
+
+  // Sem prova, sem prática e sem bônus: disciplina ainda não iniciada/sem lançamentos.
+  const hasEvidence = notaProvaRaw != null || practicalRow != null || bonusEfetivo > 0;
+  if (!hasEvidence) return null;
 
   let mediaBase = notaProvaEfetiva;
   if (composition === 'pratica_only') mediaBase = notaPraticaEfetiva;
@@ -372,6 +382,10 @@ async function calculateStudentGradeFallback(studentId: string, disciplinaId: st
     set_id: b.exercise_set_id,
     exercise_id: b.exercise_id
   }));
+
+  // Sem evidência real de avaliação, não retornar resumo com zero (evita "reprovado" indevido).
+  const hasEvidence = notaProvaRaw != null || practicalGrade != null || totalBonus > 0;
+  if (!hasEvidence) return null;
 
   // Calcular média base
   const disc = disciplina as any;

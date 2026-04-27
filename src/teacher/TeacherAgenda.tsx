@@ -237,6 +237,7 @@ export default function TeacherAgenda() {
             weekStart={weekStart}
             onPrev={() => setWeekStart(prev => addDays(prev, -7))}
             onNext={() => setWeekStart(prev => addDays(prev, 7))}
+            onJumpToDate={(date) => setWeekStart(startOfWeek(date))}
             onAdd={() => {}}
             compact
           />

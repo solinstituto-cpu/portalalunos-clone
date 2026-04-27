@@ -1,10 +1,16 @@
 /**
  * Filtro de alunos para lançamento de frequência e notas:
  * apenas matrículas com estes status (nomes como cadastrados em Gestão → Status).
+ * Inclui Reposição para aparecer em chamadas, agenda (frequência no evento) e listagens de lançamento.
  */
 import type { StudentEnrollment, StudentItem } from './supabaseService';
 
-export const LAUNCH_ALLOWED_ENROLLMENT_STATUS_NAMES = ['Concluído', 'Curso rápido', 'Confirmado'] as const;
+export const LAUNCH_ALLOWED_ENROLLMENT_STATUS_NAMES = [
+  'Concluído',
+  'Curso rápido',
+  'Confirmado',
+  'Reposição',
+] as const;
 
 function normalizeStatusLabel(s: string): string {
   return s
@@ -22,8 +28,11 @@ export function buildEnrollmentStatusNameMap(statuses: { id: string; name: strin
  * Regras específicas de lista de chamada / frequência:
  * - Concluído: nunca entra na lista.
  * - Transferido / Cancelado: entra só para aulas com data **anterior** ao dia em que o status foi registrado (`status_changed_at`).
- * - Disciplina: se a aula tem `disciplina_id` e a matrícula tem `disciplina_ids` não vazio, o aluno só entra se a disciplina da aula estiver na lista (igual ao portal).
- * - Demais status: se `allowedStatusIds` estiver vazio, libera; senão exige status_id permitido (mesma regra de lançamento).
+ * - Tipo de matrícula: não restringe por `disciplina_ids` para não excluir alunos de matrícula por disciplina
+ *   em chamadas/frequência (pedido da escola: qualquer tipo de matrícula deve aparecer).
+ * - Reposição / Confirmado / Curso rápido: entram quando o `status_id` está em `allowedStatusIds` (whitelist LAUNCH).
+ * - Demais status: se `allowedStatusIds` estiver vazio, libera; senão exige status_id permitido.
+ * - Migração/legado: quando não há `status_id`, considera permitido para não sumir aluno válido em aulas antigas.
  */
 export function enrollmentRowPassesFrequencyAccess(
   e: StudentEnrollment,
@@ -34,11 +43,7 @@ export function enrollmentRowPassesFrequencyAccess(
     allowedStatusIds: Set<string>;
   }
 ): boolean {
-  const { eventDisciplinaId, eventDate, statusIdToName, allowedStatusIds } = opts;
-  const discs = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
-  if (eventDisciplinaId && discs.length > 0 && !discs.includes(eventDisciplinaId)) {
-    return false;
-  }
+  const { eventDate, statusIdToName, allowedStatusIds } = opts;
 
   const name = (e.status_id && statusIdToName.get(e.status_id)) || '';
   const n = normalizeStatusLabel(name);
@@ -57,7 +62,8 @@ export function enrollmentRowPassesFrequencyAccess(
   }
 
   if (allowedStatusIds.size === 0) return true;
-  return !!(e.status_id && allowedStatusIds.has(e.status_id));
+  if (!e.status_id) return true;
+  return allowedStatusIds.has(e.status_id);
 }
 
 export function filterStudentsForTurmaFrequency(
