@@ -273,7 +273,7 @@ export default function SistemaVendasPage() {
   const [alunosSimulador, setAlunosSimulador] = useState(150);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 antialiased overflow-x-hidden">
+    <div className="public-page-scroll-safe bg-slate-50 text-slate-800 antialiased overflow-x-hidden">
       {/* ========== 1. HERO ========== */}
       <header className="relative pt-12 pb-16 sm:pt-16 sm:pb-24 px-4 sm:px-6 lg:px-8 bg-gradient-to-b from-white to-slate-50">
         <div className="max-w-7xl mx-auto">

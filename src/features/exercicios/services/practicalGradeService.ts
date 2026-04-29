@@ -109,7 +109,10 @@ export async function getPracticalGrade(studentId: string, disciplinaId: string)
     `)
     .eq('student_id', studentId)
     .eq('disciplina_id', disciplinaId)
-    .single();
+    .order('updated_at', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
 
   if (error) {
     if (error.code === 'PGRST116') return null; // Not found
@@ -138,6 +141,26 @@ export async function upsertPracticalGrade(grade: {
   observations?: string;
   graded_by?: string;
 }): Promise<PracticalGrade | null> {
+  // Limpeza preventiva: se já existirem duplicatas para aluno+disciplina,
+  // preserva a mais recente e remove as demais antes do upsert.
+  const { data: existingRows, error: existingRowsError } = await supabase
+    .from('practical_grades')
+    .select('id, updated_at, created_at')
+    .eq('student_id', grade.student_id)
+    .eq('disciplina_id', grade.disciplina_id)
+    .order('updated_at', { ascending: false })
+    .order('created_at', { ascending: false });
+
+  if (existingRowsError) {
+    console.error('Erro ao listar notas práticas existentes:', existingRowsError);
+  } else if ((existingRows || []).length > 1) {
+    const duplicates = (existingRows || []).slice(1).map((r: { id: string }) => r.id);
+    if (duplicates.length > 0) {
+      const { error: dedupError } = await supabase.from('practical_grades').delete().in('id', duplicates);
+      if (dedupError) console.error('Erro ao remover duplicatas de nota prática:', dedupError);
+    }
+  }
+
   // Verificar se já existe
   const existing = await getPracticalGrade(grade.student_id, grade.disciplina_id);
 

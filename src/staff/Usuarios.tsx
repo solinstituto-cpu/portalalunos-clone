@@ -644,6 +644,32 @@ export default function Usuarios() {
             resp_financeiro_parentesco: formData.hasRespFinanceiro ? (formData.respFinanceiroParentesco.trim() || null) : null,
           });
           
+          // Remover do banco as matrículas que saíram do formulário.
+          // Sem isso, o botão "Remover esta matrícula" só some da UI e volta ao recarregar.
+          const persistedIds = valid
+            .map((e) => (typeof e.id === 'string' ? e.id.trim() : ''))
+            .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
+
+          if (persistedIds.length > 0) {
+            const idsList = `(${persistedIds.join(',')})`;
+            const { error: deleteRemovedErr } = await supabase
+              .from('student_enrollments')
+              .delete()
+              .eq('student_id', editingUser.id)
+              .not('id', 'in', idsList);
+            if (deleteRemovedErr) {
+              console.error('Erro ao remover matrículas excluídas do formulário:', deleteRemovedErr);
+            }
+          } else {
+            const { error: deleteAllErr } = await supabase
+              .from('student_enrollments')
+              .delete()
+              .eq('student_id', editingUser.id);
+            if (deleteAllErr) {
+              console.error('Erro ao remover todas as matrículas do aluno:', deleteAllErr);
+            }
+          }
+
           // Salvar dados financeiros de cada enrollment na tabela student_enrollments
           for (const enrollment of valid) {
             await upsertStudentEnrollment({

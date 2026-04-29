@@ -841,6 +841,36 @@ Algumas questões podem se repetir entre tentativas.`);
     };
   }, [gradesFilteredBySelectorsProva, gradesFilteredBySelectorsManual]);
 
+  const handleDeleteManualGrade = async (grade: GradeItem) => {
+    if (!grade.id) return;
+    const studentName = getStudentByUserIdOrId(grade.student_id || '')?.name || 'aluno';
+    const disciplinaName = (grade.disciplina_id && disciplinas.find((d) => d.id === grade.disciplina_id)?.name) || 'disciplina';
+    const ok = confirm(`Excluir este lançamento manual?\n\nAluno: ${studentName}\nDisciplina: ${disciplinaName}`);
+    if (!ok) return;
+
+    try {
+      const deleted = await deleteGrade(grade.id);
+      if (!deleted) {
+        alert('Não foi possível excluir a nota.');
+        return;
+      }
+      const allGrades = await getGrades();
+      setSupabaseGrades(allGrades || []);
+      if (manualGradeDisciplinaId) {
+        setSavedGrades((allGrades || []).filter((g: GradeItem) => g.disciplina_id === manualGradeDisciplinaId));
+      }
+      logGestaoAuditoria(
+        'Exclusão',
+        'Provas — notas manuais',
+        `Excluiu nota manual · aluno ${studentName} · ${disciplinaName}`
+      );
+      alert('Lançamento manual excluído com sucesso.');
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao excluir lançamento manual.');
+    }
+  };
+
   const gradeMatchesFilter = (grade: number | null | undefined, filter: typeof gradeStatsFilter): boolean => {
     if (!filter) return true;
     const g = grade ?? 0;
@@ -2004,6 +2034,7 @@ Algumas questões podem se repetir entre tentativas.`);
                           <th className="px-4 py-2 text-left text-xs font-medium">Nota</th>
                           <th className="px-4 py-2 text-left text-xs font-medium">Status</th>
                           <th className="px-4 py-2 text-left text-xs font-medium">Data</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium">Ações</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-200">
@@ -2024,6 +2055,15 @@ Algumas questões podem se repetir entre tentativas.`);
                               </td>
                               <td className="px-4 py-2 text-sm text-gray-600">{g.status || '—'}</td>
                               <td className="px-4 py-2 text-sm text-gray-700">{dateStr}</td>
+                              <td className="px-4 py-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteManualGrade(g)}
+                                  className="px-2 py-1 text-xs bg-red-100 text-red-700 rounded hover:bg-red-200"
+                                >
+                                  Excluir
+                                </button>
+                              </td>
                             </tr>
                           );
                         })}

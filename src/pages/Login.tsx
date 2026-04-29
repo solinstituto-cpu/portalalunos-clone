@@ -227,7 +227,7 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
   };
 
   return (
-    <div className="min-h-screen w-full flex">
+    <div className="public-page-scroll-safe w-full flex">
       {/* Painel esquerdo: marca e atmosfera */}
       <div
         className="hidden lg:flex lg:w-[50%] flex-col p-12 text-white relative overflow-hidden"
@@ -281,8 +281,8 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
       </div>
 
       {/* Painel direito: formulário */}
-      <div className="w-full lg:w-[50%] flex items-center justify-center p-6 sm:p-10 bg-stone-50/80">
-        <div className="w-full max-w-md">
+      <div className="w-full lg:w-[50%] flex items-start lg:items-center justify-center p-6 sm:p-10 bg-stone-50/80 overflow-y-auto">
+        <div className="w-full max-w-md my-2 lg:my-0">
           <div className="lg:hidden mb-6 text-center">
             {loginBranding.logo_url ? (
               <img
@@ -311,7 +311,7 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
             </div>
           )}
 
-          <div className="bg-white rounded-2xl shadow-xl shadow-stone-200/50 border border-stone-200/80 p-8 sm:p-10">
+          <div className="login-form-safe bg-white rounded-2xl shadow-xl shadow-stone-200/50 border border-stone-200/80 p-8 sm:p-10 [color-scheme:light]">
             <h2 className="text-xl font-semibold text-stone-800 mb-1">Entrar</h2>
             <p className="text-stone-500 text-sm mb-8">Digite seu email e senha para acessar.</p>
 
@@ -330,7 +330,7 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
                     placeholder="seu@email.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 border border-stone-200 rounded-xl bg-stone-50/50 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-all"
+                    className="w-full pl-10 pr-4 py-3 border border-stone-200 rounded-xl bg-stone-50/50 text-stone-800 caret-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-all"
                     required
                   />
                 </div>
@@ -350,7 +350,7 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full pl-10 pr-12 py-3 border border-stone-200 rounded-xl bg-stone-50/50 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-all"
+                    className="w-full pl-10 pr-12 py-3 border border-stone-200 rounded-xl bg-stone-50/50 text-stone-800 caret-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-all"
                     required
                   />
                   <button

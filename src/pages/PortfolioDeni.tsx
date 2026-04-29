@@ -42,7 +42,7 @@ export default function PortfolioDeni() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0c0c14] text-gray-100 antialiased overflow-x-hidden w-full max-w-full">
+    <div className="public-page-scroll-safe bg-[#0c0c14] text-gray-100 antialiased overflow-x-hidden w-full max-w-full">
       {/* Background: grid sutil + gradientes suaves (sem blobs pesados) */}
       <div className="fixed inset-0 pointer-events-none" aria-hidden>
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_120%_80%_at_50%_0%,rgba(99,102,241,0.12),transparent_50%)]" />

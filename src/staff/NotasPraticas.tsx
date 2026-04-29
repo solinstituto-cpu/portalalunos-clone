@@ -1228,19 +1228,32 @@ export default function NotasPraticas() {
                             (() => {
                               const hasGrade = practicalGrade?.grade != null;
                               return (
-                                <button
-                                  type="button"
-                                  onClick={() => handleStartEdit(student.id)}
-                                  title={hasGrade ? 'Clique para editar' : 'Clique para lançar a nota prática'}
-                                  className={`inline-flex items-center justify-center gap-1.5 min-w-[5rem] px-3 py-2 rounded-lg border-2 border-dashed font-semibold transition-colors cursor-pointer ${
-                                    hasGrade
-                                      ? `${getGradeColor(practicalGrade?.grade)} border-orange-300 bg-orange-50/80 hover:bg-orange-100 hover:border-orange-400`
-                                      : 'text-orange-700 border-orange-400 bg-orange-100 hover:bg-orange-200 hover:border-orange-500'
-                                  }`}
-                                >
-                                  <PencilSquareIcon className="w-4 h-4 opacity-70" />
-                                  {hasGrade ? practicalGrade.grade!.toFixed(1) : 'Lançar'}
-                                </button>
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEdit(student.id)}
+                                    title={hasGrade ? 'Clique para editar' : 'Clique para lançar a nota prática'}
+                                    className={`inline-flex items-center justify-center gap-1.5 min-w-[5rem] px-3 py-2 rounded-lg border-2 border-dashed font-semibold transition-colors cursor-pointer ${
+                                      hasGrade
+                                        ? `${getGradeColor(practicalGrade?.grade)} border-orange-300 bg-orange-50/80 hover:bg-orange-100 hover:border-orange-400`
+                                        : 'text-orange-700 border-orange-400 bg-orange-100 hover:bg-orange-200 hover:border-orange-500'
+                                    }`}
+                                  >
+                                    <PencilSquareIcon className="w-4 h-4 opacity-70" />
+                                    {hasGrade ? practicalGrade.grade!.toFixed(1) : 'Lançar'}
+                                  </button>
+                                  {practicalGrade?.id && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveGrade(student.id)}
+                                      disabled={saving === student.id}
+                                      title="Excluir lançamento desta nota prática"
+                                      className="inline-flex items-center justify-center p-2 rounded-lg bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50"
+                                    >
+                                      <TrashIcon className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
                               );
                             })()
                           )}
