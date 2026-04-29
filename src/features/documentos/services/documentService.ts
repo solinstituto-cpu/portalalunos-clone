@@ -64,6 +64,10 @@ interface SupabaseCourse {
   name: string;
   duration_months?: number;
   workload_hours?: number | null;
+  semester_count?: number | null;
+  numero_semestres?: number | null;
+  total_classes?: number | null;
+  quantidade_aulas?: number | null;
 }
 
 interface SupabaseTurma {
@@ -396,56 +400,87 @@ export interface StudentForDocument {
 }
 
 export async function getStudentsForDocuments(): Promise<StudentForDocument[]> {
-  // Fonte única: tabela students
+  // Fonte principal: users com perfil aluno; complemento: tabela students.
+  const { data: users, error: usersError } = await supabase
+    .from('users')
+    .select('id, name, email, role, status, photo_url, course_id, turma_id, created_at')
+    .in('role', ['student', 'aluno'])
+    .order('name');
+  if (usersError) {
+    console.error('Erro ao buscar alunos (users):', usersError);
+    return [];
+  }
+
   const { data: students, error: studentsError } = await supabase
     .from('students')
     .select('*')
     .order('name');
   if (studentsError) {
     console.error('Erro ao buscar alunos (students):', studentsError);
-    return [];
   }
-  const studentIds = (students || []).map((s: { id: string; user_id?: string }) => s.user_id || s.id);
-  const { data: users } = studentIds.length > 0
-    ? await supabase.from('users').select('id, photo_url').in('id', studentIds)
-    : { data: [] };
-  const userPhoto: Record<string, string> = {};
-  (users || []).forEach((u: { id: string; photo_url?: string }) => { if (u.photo_url) userPhoto[u.id] = u.photo_url; });
+
+  const studentRows = (students || []) as (SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] })[];
+  const usersList = (users || []) as SupabaseUser[];
+  const studentsByUserId = new Map<string, SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }>();
+  studentRows.forEach((s) => {
+    const uid = s.user_id || s.id;
+    if (uid) studentsByUserId.set(uid, s);
+  });
 
   const { data: courses } = await supabase.from('courses').select('*');
   const { data: turmas } = await supabase.from('turmas').select('*');
   const { data: extraData } = await supabase.from('student_extra_data').select('*');
+  const { data: enrollments } = await supabase
+    .from('student_enrollments')
+    .select('user_id, student_id, course_id, turma_id');
   const coursesList = (courses as SupabaseCourse[] | null) || [];
   const turmasList = (turmas as SupabaseTurma[] | null) || [];
 
-  return (students || []).map((s: SupabaseUser & { course_ids?: string[]; turma_ids?: string[]; user_id?: string }) => {
-    const uid = s.user_id || s.id;
-    const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
-    const tids = Array.isArray(s.turma_ids) ? s.turma_ids : [];
+  return usersList.map((u: SupabaseUser) => {
+    const s = studentsByUserId.get(u.id);
+    const uid = u.id;
+    const cids = Array.isArray(s?.course_ids) ? s!.course_ids! : [];
+    const tids = Array.isArray(s?.turma_ids) ? s!.turma_ids! : [];
     const fromArrays: EnrollmentOption[] = cids.slice(0, tids.length).map((course_id, i) => ({
       course_id,
       course_name: coursesList.find((c: SupabaseCourse) => c.id === course_id)?.name || '-',
       turma_id: tids[i] || '',
       turma_name: turmasList.find((t: SupabaseTurma) => t.id === tids[i])?.name || '-'
     }));
-    const course = coursesList.find((c: SupabaseCourse) => c.id === s.course_id);
-    const turma = turmasList.find((t: SupabaseTurma) => t.id === s.turma_id);
-    const hasFirst = s.course_id && s.turma_id && fromArrays.some((e) => e.course_id === s.course_id && e.turma_id === s.turma_id);
-    const enrollments: EnrollmentOption[] = hasFirst || !s.course_id
-      ? fromArrays
-      : [{ course_id: s.course_id!, course_name: course?.name || '-', turma_id: s.turma_id!, turma_name: turma?.name || '-' }, ...fromArrays];
+    const primaryCourseId = s?.course_id || u.course_id;
+    const primaryTurmaId = s?.turma_id || u.turma_id;
+    const course = coursesList.find((c: SupabaseCourse) => c.id === primaryCourseId);
+    const turma = turmasList.find((t: SupabaseTurma) => t.id === primaryTurmaId);
+    const hasPrimary = primaryCourseId && primaryTurmaId && fromArrays.some((e) => e.course_id === primaryCourseId && e.turma_id === primaryTurmaId);
+    const fromPrimary: EnrollmentOption[] = hasPrimary || !primaryCourseId || !primaryTurmaId
+      ? []
+      : [{ course_id: primaryCourseId, course_name: course?.name || '-', turma_id: primaryTurmaId, turma_name: turma?.name || '-' }];
+    const fromEnrollments: EnrollmentOption[] = (enrollments || [])
+      .filter((e: { user_id?: string | null; student_id?: string | null; course_id?: string | null; turma_id?: string | null }) =>
+        e.course_id && e.turma_id && (e.user_id === uid || e.student_id === (s?.id || uid))
+      )
+      .map((e: { course_id: string; turma_id: string }) => ({
+        course_id: e.course_id,
+        course_name: coursesList.find((c: SupabaseCourse) => c.id === e.course_id)?.name || '-',
+        turma_id: e.turma_id,
+        turma_name: turmasList.find((t: SupabaseTurma) => t.id === e.turma_id)?.name || '-',
+      }));
+    const mergedEnrollments = [...fromPrimary, ...fromArrays, ...fromEnrollments]
+      .filter((e) => e.course_id && e.turma_id)
+      .filter((e, index, arr) => arr.findIndex((x) => x.course_id === e.course_id && x.turma_id === e.turma_id) === index);
+
     const extra = (extraData as StudentExtraData[] | null)?.find((e: StudentExtraData) => e.user_id === uid);
     return {
       id: uid,
-      name: s.name,
-      email: s.email,
-      photo_url: userPhoto[uid],
-      course_id: s.course_id,
+      name: u.name,
+      email: u.email,
+      photo_url: u.photo_url,
+      course_id: primaryCourseId,
       course_name: course?.name,
-      turma_id: s.turma_id,
+      turma_id: primaryTurmaId,
       turma_name: turma?.name,
-      matricula: extra?.matricula || generateMatricula(uid, (s as { created_at?: string }).created_at || ''),
-      enrollments: enrollments.length > 0 ? enrollments : undefined
+      matricula: extra?.matricula || generateMatricula(uid, u.created_at || (s as { created_at?: string })?.created_at || ''),
+      enrollments: mergedEnrollments.length > 0 ? mergedEnrollments : undefined
     };
   });
 }
@@ -462,6 +497,13 @@ function resolveCourseWorkloadHours(courseWorkload: number | null | undefined, f
     return courseWorkload;
   }
   return fallbackWorkload;
+}
+
+function resolvePositiveInt(...values: Array<number | null | undefined>): number | undefined {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.trunc(value);
+  }
+  return undefined;
 }
 
 function buildStudentFullAddress(extraData: StudentExtraData | null, user: Record<string, unknown>): string {
@@ -1063,13 +1105,16 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     valor_sem_desconto?: number;
     valor_com_desconto?: number;
     valor_matricula?: number;
+    duracao_meses?: number;
+    numero_semestres?: number;
+    quantidade_aulas?: number;
     vendido_por?: string;
   } | null = null;
   
   if (courseId && turmaId) {
     const { data: enrollmentData } = await supabase
       .from('student_enrollments')
-      .select('num_parcelas, data_inicio_prevista, data_vencimento, dia_vencimento_parcelas, enrollment_program_type, enrollment_attendance_type, valor_sem_desconto, valor_com_desconto, valor_matricula, vendido_por')
+      .select('num_parcelas, data_inicio_prevista, data_vencimento, dia_vencimento_parcelas, enrollment_program_type, enrollment_attendance_type, valor_sem_desconto, valor_com_desconto, valor_matricula, duracao_meses, numero_semestres, quantidade_aulas, vendido_por')
       .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
       .eq('course_id', courseId)
       .eq('turma_id', turmaId)
@@ -1088,6 +1133,9 @@ export async function buildContratoData(studentId: string, modalidade: string, c
   const disciplinaNames = courseDisciplinas.map((d: { name: string }) => d.name).join(', ');
   const cargaHoraria = courseDisciplinas.reduce((s: number, d: { hours?: number }) => s + (d.hours || 0), 0);
   const courseWorkloadHours = resolveCourseWorkloadHours(course?.workload_hours, cargaHoraria);
+  const enrollmentSemesters = resolvePositiveInt(enrollment?.numero_semestres);
+  const enrollmentTotalClasses = resolvePositiveInt(enrollment?.quantidade_aulas);
+  const enrollmentDurationMonths = resolvePositiveInt(enrollment?.duracao_meses);
 
   const now = new Date();
   
@@ -1142,7 +1190,11 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     guardian_cpf: extraData?.guardian_cpf,
     guardian_phone: extraData?.guardian_phone,
     course_name: course?.name || 'Não informado',
-    course_duration: course?.duration_months ? `${course.duration_months} meses` : undefined,
+    course_duration: enrollmentDurationMonths
+      ? `${enrollmentDurationMonths} meses`
+      : (course?.duration_months ? `${course.duration_months} meses` : undefined),
+    numero_semestres: enrollmentSemesters,
+    quantidade_aulas: enrollmentTotalClasses,
     turma_name: turma?.name || 'Não informado',
     shift: turma?.shift === 'manha' ? 'Manhã' : turma?.shift === 'tarde' ? 'Tarde' : turma?.shift === 'noite' ? 'Noite' : undefined,
     modalidade: composedModalidade || modalidade || 'Pós-Graduação',

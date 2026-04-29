@@ -617,7 +617,7 @@ export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUs
     return [];
   }
   const list = (data || []) as (StudentItem & { user_id?: string; course_ids?: string[]; turma_ids?: string[] })[];
-  return list.filter(
+  const mapped = list.filter(
     (s) => (s as { turma_id?: string }).turma_id === turmaId || (Array.isArray(s.turma_ids) && s.turma_ids.includes(turmaId))
   ).map((s) => {
     const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
@@ -640,6 +640,22 @@ export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUs
       status: s.status
     };
   });
+
+  const userIds = mapped.map((m) => m.id).filter(Boolean);
+  if (userIds.length === 0) return mapped;
+  const { data: usersData } = await supabase
+    .from('users')
+    .select('id, cpf, phone')
+    .in('id', userIds);
+  const userById = new Map((usersData || []).map((u: { id: string; cpf?: string | null; phone?: string | null }) => [u.id, u]));
+  return mapped.map((m) => {
+    const u = userById.get(m.id);
+    return {
+      ...m,
+      cpf: m.cpf ?? u?.cpf ?? null,
+      phone: m.phone ?? u?.phone ?? null,
+    };
+  });
 }
 
 /** Todos os alunos — fonte única: tabela students. Busca com paginação para listar todos (acima de 1000). */
@@ -650,7 +666,7 @@ export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
     'name',
     true
   );
-  return list.map((s) => {
+  const mapped = list.map((s) => {
     const cids = Array.isArray(s.course_ids) ? s.course_ids : [];
     const tids = Array.isArray(s.turma_ids) ? s.turma_ids : [];
     const legacy = s as { course_id?: string; turma_id?: string };
@@ -669,6 +685,22 @@ export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
         ? ((s as { enrollments_extra?: StudentUserItem['enrollments_extra'] }).enrollments_extra ?? null)
         : null,
       status: s.status
+    };
+  });
+
+  const userIds = mapped.map((m) => m.id).filter(Boolean);
+  if (userIds.length === 0) return mapped;
+  const { data: usersData } = await supabase
+    .from('users')
+    .select('id, cpf, phone')
+    .in('id', userIds);
+  const userById = new Map((usersData || []).map((u: { id: string; cpf?: string | null; phone?: string | null }) => [u.id, u]));
+  return mapped.map((m) => {
+    const u = userById.get(m.id);
+    return {
+      ...m,
+      cpf: m.cpf ?? u?.cpf ?? null,
+      phone: m.phone ?? u?.phone ?? null,
     };
   });
 }
@@ -2213,6 +2245,9 @@ export interface StudentEnrollment {
   valor_sem_desconto?: number | null;
   valor_com_desconto?: number | null;
   valor_matricula?: number | null;
+  duracao_meses?: number | null;
+  numero_semestres?: number | null;
+  quantidade_aulas?: number | null;
   vendido_por?: string | null;
   created_at?: string;
   updated_at?: string;
@@ -2314,6 +2349,9 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
   if (enrollment.valor_sem_desconto !== undefined) row.valor_sem_desconto = enrollment.valor_sem_desconto;
   if (enrollment.valor_com_desconto !== undefined) row.valor_com_desconto = enrollment.valor_com_desconto;
   if (enrollment.valor_matricula !== undefined) row.valor_matricula = enrollment.valor_matricula;
+  if (enrollment.duracao_meses !== undefined) row.duracao_meses = enrollment.duracao_meses;
+  if (enrollment.numero_semestres !== undefined) row.numero_semestres = enrollment.numero_semestres;
+  if (enrollment.quantidade_aulas !== undefined) row.quantidade_aulas = enrollment.quantidade_aulas;
   if (enrollment.vendido_por !== undefined) row.vendido_por = enrollment.vendido_por;
   
   // Verificar se o ID é um UUID válido (não aceita IDs sintéticos como "st-uuid-1")
@@ -2858,6 +2896,10 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
     dia_vencimento_parcelas: row.dia_vencimento_parcelas,
     valor_sem_desconto: row.valor_sem_desconto,
     valor_com_desconto: row.valor_com_desconto,
+    valor_matricula: row.valor_matricula,
+    duracao_meses: row.duracao_meses,
+    numero_semestres: row.numero_semestres,
+    quantidade_aulas: row.quantidade_aulas,
     vendido_por: row.vendido_por,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -2900,6 +2942,9 @@ export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
     valor_sem_desconto: row.valor_sem_desconto,
     valor_com_desconto: row.valor_com_desconto,
     valor_matricula: row.valor_matricula,
+    duracao_meses: row.duracao_meses,
+    numero_semestres: row.numero_semestres,
+    quantidade_aulas: row.quantidade_aulas,
     vendido_por: row.vendido_por,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -2944,6 +2989,10 @@ export async function getEnrollmentById(enrollmentId: string): Promise<StudentEn
     dia_vencimento_parcelas: data.dia_vencimento_parcelas,
     valor_sem_desconto: data.valor_sem_desconto,
     valor_com_desconto: data.valor_com_desconto,
+    valor_matricula: data.valor_matricula,
+    duracao_meses: data.duracao_meses,
+    numero_semestres: data.numero_semestres,
+    quantidade_aulas: data.quantidade_aulas,
     vendido_por: data.vendido_por,
     created_at: data.created_at,
     updated_at: data.updated_at,

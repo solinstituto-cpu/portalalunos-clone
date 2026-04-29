@@ -373,6 +373,10 @@ export interface ContratoData {
   // Acadêmico / Informações gerais
   course_name: string;
   course_duration?: string;
+  /** Número de semestres/períodos do curso. */
+  numero_semestres?: number;
+  /** Quantidade total de aulas/encontros do curso. */
+  quantidade_aulas?: number;
   turma_name: string;
   shift?: string;
   modalidade: string;

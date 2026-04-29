@@ -189,6 +189,9 @@ export default function Usuarios() {
     valorSemDesconto: number | '';
     valorComDesconto: number | '';
     valorMatricula: number | '';
+    duracaoMeses: number | '';
+    numeroSemestres: number | '';
+    quantidadeAulas: number | '';
     vendidoPor: string;
   }>>([]);
   const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
@@ -375,6 +378,9 @@ export default function Usuarios() {
               valorSemDesconto: e.valor_sem_desconto ?? '',
               valorComDesconto: e.valor_com_desconto ?? '',
               valorMatricula: e.valor_matricula ?? '',
+              duracaoMeses: e.duracao_meses ?? '',
+              numeroSemestres: e.numero_semestres ?? '',
+              quantidadeAulas: e.quantidade_aulas ?? '',
               vendidoPor: e.vendido_por ?? ''
             })));
             if (student) {
@@ -688,6 +694,9 @@ export default function Usuarios() {
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
               valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
+              duracao_meses: enrollment.duracaoMeses === '' ? null : Number(enrollment.duracaoMeses),
+                              numero_semestres: enrollment.numeroSemestres === '' ? null : Number(enrollment.numeroSemestres),
+                              quantidade_aulas: enrollment.quantidadeAulas === '' ? null : Number(enrollment.quantidadeAulas),
               vendido_por: enrollment.vendidoPor || null,
             });
           }
@@ -845,6 +854,9 @@ export default function Usuarios() {
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
               valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
+              duracao_meses: enrollment.duracaoMeses === '' ? null : Number(enrollment.duracaoMeses),
+              numero_semestres: enrollment.numeroSemestres === '' ? null : Number(enrollment.numeroSemestres),
+              quantidade_aulas: enrollment.quantidadeAulas === '' ? null : Number(enrollment.quantidadeAulas),
               vendido_por: enrollment.vendidoPor || null,
             });
           }
@@ -999,6 +1011,9 @@ export default function Usuarios() {
         valorSemDesconto: e.valor_sem_desconto ?? '',
         valorComDesconto: e.valor_com_desconto ?? '',
         valorMatricula: e.valor_matricula ?? '',
+        duracaoMeses: e.duracao_meses ?? '',
+        numeroSemestres: e.numero_semestres ?? '',
+        quantidadeAulas: e.quantidade_aulas ?? '',
         vendidoPor: e.vendido_por ?? ''
       })));
       setFormData(prev => ({
@@ -1674,6 +1689,9 @@ export default function Usuarios() {
                               valorSemDesconto: '',
                               valorComDesconto: '',
                               valorMatricula: '',
+                              duracaoMeses: '',
+                              numeroSemestres: '',
+                              quantidadeAulas: '',
                               vendidoPor: ''
                             }]);
                           }}
@@ -1978,6 +1996,51 @@ export default function Usuarios() {
                                     }}
                                     className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
                                     placeholder="Ex: 10"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Duração (meses)</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={enrollment.duracaoMeses === '' ? '' : enrollment.duracaoMeses}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].duracaoMeses = e.target.value === '' ? '' : parseInt(e.target.value, 10);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Ex: 18"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Nº semestres</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={enrollment.numeroSemestres === '' ? '' : enrollment.numeroSemestres}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].numeroSemestres = e.target.value === '' ? '' : parseInt(e.target.value, 10);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Ex: 4"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Qtd. aulas</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={enrollment.quantidadeAulas === '' ? '' : enrollment.quantidadeAulas}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].quantidadeAulas = e.target.value === '' ? '' : parseInt(e.target.value, 10);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Ex: 48"
                                   />
                                 </div>
                                 <div>
