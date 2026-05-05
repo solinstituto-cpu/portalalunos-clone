@@ -20,6 +20,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { getBasePath } from '../../lib/basePath';
 import { getAuthToken } from '../../lib/authToken';
+import { getCurrentUser } from '../../lib/storage';
 
 export type ParcelaStatus = 'pago' | 'pendente' | 'em_atraso';
 
@@ -576,6 +577,7 @@ export async function darBaixaEnrollmentViaApi(
     valorPago,
     dataPagamento: dataPagamento.slice(0, 10),
     valorParcela,
+    requesterUserId: getCurrentUser()?.id || null,
   };
 
   const primaryToken = await getApiAuthToken();

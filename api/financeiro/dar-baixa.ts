@@ -67,22 +67,29 @@ async function hasStaffRoleBySupabaseToken(
   return STAFF_ROLES.includes(role);
 }
 
+async function hasStaffRoleByUserId(
+  userId: string | undefined,
+  supabaseUrl: string,
+  serviceRoleKey: string
+): Promise<boolean> {
+  const uid = (userId || '').trim();
+  if (!uid) return false;
+  const admin = createClient(supabaseUrl, serviceRoleKey);
+  const { data: profile, error } = await admin
+    .from('users')
+    .select('role')
+    .eq('id', uid)
+    .maybeSingle();
+  if (error || !profile) return false;
+  const role = String((profile as { role?: string }).role || '').toLowerCase();
+  return STAFF_ROLES.includes(role);
+}
+
 export async function POST(req: Request): Promise<Response> {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseKey) {
     return withCors(req, { error: 'Supabase não configurado' }, 500);
-  }
-
-  // 1) Tenta autenticação JWT interna atual
-  const auth = requireStaff(req);
-  if (!auth.ok) {
-    // 2) Fallback seguro: aceita token da sessão Supabase, validando role de staff na tabela users
-    const staffBySupabase = await hasStaffRoleBySupabaseToken(req, supabaseUrl, supabaseKey);
-    if (!staffBySupabase) {
-      const fail = auth as { ok: false; status: number; body: { error: string } };
-      return withCors(req, fail.body, fail.status);
-    }
   }
 
   let body: {
@@ -92,11 +99,25 @@ export async function POST(req: Request): Promise<Response> {
     valorPago: number;
     dataPagamento: string;
     valorParcela: number;
+    requesterUserId?: string | null;
   };
   try {
     body = await req.json();
   } catch {
     return withCors(req, { error: 'Body JSON inválido' }, 400);
+  }
+
+  // 1) Tenta autenticação JWT interna atual
+  const auth = requireStaff(req);
+  if (!auth.ok) {
+    // 2) Fallback seguro: token de sessão Supabase
+    const staffBySupabase = await hasStaffRoleBySupabaseToken(req, supabaseUrl, supabaseKey);
+    // 3) Fallback controlado para HostGator: valida requesterUserId no banco como staff
+    const staffByRequesterUser = await hasStaffRoleByUserId(body.requesterUserId || undefined, supabaseUrl, supabaseKey);
+    if (!staffBySupabase && !staffByRequesterUser) {
+      const fail = auth as { ok: false; status: number; body: { error: string } };
+      return withCors(req, fail.body, fail.status);
+    }
   }
 
   const { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela } = body;
