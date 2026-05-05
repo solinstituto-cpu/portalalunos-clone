@@ -64,6 +64,41 @@ const CONTRACT_PLACEHOLDERS: Array<{ key: string; description: string }> = [
   { key: 'DATA_CONTRATO', description: 'Data do contrato' }
 ];
 
+const DEFAULT_SECTION_INFORMACOES_GERAIS = [
+  'Matrícula: {{CODIGO_MATRICULA_ALUNO}}',
+  'Data prevista de início: {{DATA_INICIO_ALUNO_TURMA}}',
+  'Curso matriculado: {{CURSO_MATRICULADO}}',
+  'Modalidade: {{MODALIDADE}}',
+  'Valor da parcela (sem desconto): {{VALOR_PARCELA_SEM_DESCONTO}}',
+  'Valor da parcela (com desconto): {{VALOR_PARCELA_COM_DESCONTO}}',
+  'Valor da matrícula: {{VALOR_MATRICULA}}',
+  'Nº de parcelas: {{NUM_PARCELAS}}',
+  'Data de vencimento da 1ª parcela: {{DATA_VENCIMENTO}}',
+  'Valor total do curso (sem desconto): {{VALOR_TOTAL_CURSO_SEM_DESCONTO}}',
+  'Valor total do curso (com desconto): {{VALOR_TOTAL_CURSO_COM_DESCONTO}}',
+  'Carga horária: {{CARGA_HORARIA}}',
+  'Vendido por: {{VENDIDO_POR}}',
+  'Disciplinas: {{DISCIPLINAS}}',
+].join('\n');
+
+const DEFAULT_SECTION_CONTRATADO = [
+  'Razão social: {{RAZAO_SOCIAL}}',
+  'Telefone: {{TELEFONE_ESCOLA}}',
+  'CNPJ: {{CNPJ_ESCOLA}}',
+  'Endereço: {{ENDERECO_ESCOLA}}',
+].join('\n');
+
+const DEFAULT_SECTION_CONTRATANTE = [
+  'Nome completo: {{NOME_ALUNO}}',
+  'Endereço: {{ENDERECO_ALUNO}}',
+  'CEP: {{ENDERECO_ALUNO_CEP}}',
+  'Celular: {{TELEFONE_CELULAR_ALUNO}}',
+  'E-mail: {{EMAIL_ALUNO}}',
+  'Data de nascimento: {{DATA_NASCIMENTO_ALUNO}}',
+  'CPF: {{CPF_ALUNO}}',
+  'RG: {{RG_ALUNO}}',
+].join('\n');
+
 function generateId() {
   return `clause_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -79,6 +114,8 @@ export default function ContratoModelosPage() {
   const [saved, setSaved] = useState(false);
   const [copiedPlaceholder, setCopiedPlaceholder] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showDuplicateModal, setShowDuplicateModal] = useState(false);
+  const [duplicateSourceModalidade, setDuplicateSourceModalidade] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -101,10 +138,22 @@ export default function ContratoModelosPage() {
 
   useEffect(() => {
     const t = allTemplates[selectedModalidade];
-    if (t?.clauses?.length) {
-      setTemplate(t);
+    if (t) {
+      setTemplate({
+        modality: selectedModalidade,
+        sectionInformacoesGerais: t.sectionInformacoesGerais || DEFAULT_SECTION_INFORMACOES_GERAIS,
+        sectionContratado: t.sectionContratado || DEFAULT_SECTION_CONTRATADO,
+        sectionContratante: t.sectionContratante || DEFAULT_SECTION_CONTRATANTE,
+        clauses: t.clauses || [],
+      });
     } else {
-      setTemplate({ modality: selectedModalidade, clauses: [] });
+      setTemplate({
+        modality: selectedModalidade,
+        sectionInformacoesGerais: DEFAULT_SECTION_INFORMACOES_GERAIS,
+        sectionContratado: DEFAULT_SECTION_CONTRATADO,
+        sectionContratante: DEFAULT_SECTION_CONTRATANTE,
+        clauses: [],
+      });
     }
     const firstClauseId = (t?.clauses?.[0]?.id ?? null);
     setSelectedClauseId(firstClauseId);
@@ -155,7 +204,7 @@ export default function ContratoModelosPage() {
     logGestaoAuditoria(
       'Edição',
       'Documentos — modelos de contrato',
-      `Salvou modelo da modalidade "${selectedModalidade}" (${template.clauses?.length ?? 0} cláusula(s))`
+      `Salvou modelo da modalidade "${selectedModalidade}" (texto principal + ${template.clauses?.length ?? 0} cláusula(s))`
     );
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -170,7 +219,50 @@ export default function ContratoModelosPage() {
     }
     setModalidades(prev => [...prev, name.trim()]);
     setSelectedModalidade(name.trim());
-    setTemplate({ modality: name.trim(), clauses: [] });
+    setTemplate({
+      modality: name.trim(),
+      sectionInformacoesGerais: DEFAULT_SECTION_INFORMACOES_GERAIS,
+      sectionContratado: DEFAULT_SECTION_CONTRATADO,
+      sectionContratante: DEFAULT_SECTION_CONTRATANTE,
+      clauses: [],
+    });
+  };
+
+  const handleDuplicateFromModalidade = () => {
+    if (!selectedModalidade) return;
+    const options = modalidades.filter((m) => m !== selectedModalidade);
+    if (options.length === 0) {
+      alert('Não há outra modalidade para copiar.');
+      return;
+    }
+    setDuplicateSourceModalidade(options[0]);
+    setShowDuplicateModal(true);
+  };
+
+  const handleConfirmDuplicate = () => {
+    const source = duplicateSourceModalidade.trim();
+    if (!source) return;
+    const sourceTemplate = allTemplates[source];
+    if (!sourceTemplate) {
+      alert('A modalidade de origem ainda não possui modelo salvo para duplicar.');
+      return;
+    }
+
+    const copiedClauses = (sourceTemplate.clauses || []).map((c) => ({
+      id: generateId(),
+      title: c.title,
+      body: c.body,
+    }));
+    setTemplate({
+      modality: selectedModalidade,
+      sectionInformacoesGerais: sourceTemplate.sectionInformacoesGerais || '',
+      sectionContratado: sourceTemplate.sectionContratado || '',
+      sectionContratante: sourceTemplate.sectionContratante || '',
+      clauses: copiedClauses,
+    });
+    setSelectedClauseId(copiedClauses[0]?.id ?? null);
+    setClauseSearch('');
+    setShowDuplicateModal(false);
   };
 
   const handleRemoveModalidade = async (m: string) => {
@@ -218,6 +310,7 @@ export default function ContratoModelosPage() {
   const filteredModalidades = modalidades.filter((m) =>
     m.toLowerCase().includes(modalidadeSearch.trim().toLowerCase())
   );
+  const duplicateSourceOptions = modalidades.filter((m) => m !== selectedModalidade);
   const clauses = template?.clauses ?? [];
   const filteredClauses = clauses.filter((c) =>
     `${c.title} ${c.body}`.toLowerCase().includes(clauseSearch.trim().toLowerCase())
@@ -227,6 +320,47 @@ export default function ContratoModelosPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-6">
       <div className="max-w-4xl mx-auto">
+        {showDuplicateModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-md rounded-xl bg-white shadow-xl border border-gray-200">
+              <div className="px-5 py-4 border-b border-gray-200">
+                <h2 className="text-lg font-semibold text-gray-800">Duplicar modelo de contrato</h2>
+                <p className="text-sm text-gray-500 mt-1">
+                  Copiar texto principal + cláusulas para <strong>{selectedModalidade}</strong>.
+                </p>
+              </div>
+              <div className="px-5 py-4">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Modalidade de origem</label>
+                <select
+                  value={duplicateSourceModalidade}
+                  onChange={(e) => setDuplicateSourceModalidade(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                >
+                  {duplicateSourceOptions.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="px-5 py-4 border-t border-gray-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDuplicateModal(false)}
+                  className="px-3 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-sm"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDuplicate}
+                  className="px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm"
+                >
+                  Duplicar agora
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {loading && (
           <p className="text-gray-500 text-sm mb-4">Carregando modelos...</p>
         )}
@@ -262,12 +396,21 @@ export default function ContratoModelosPage() {
           <div className="border-b border-gray-200 bg-gray-50 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <span className="text-sm font-medium text-gray-600">Modalidades</span>
-              <button
-                onClick={addNewModalidade}
-                className="px-3 py-2 text-green-600 hover:bg-green-50 rounded-lg text-sm flex items-center gap-1"
-              >
-                <PlusIcon className="w-4 h-4" /> Nova modalidade
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={handleDuplicateFromModalidade}
+                  className="px-3 py-2 text-blue-600 hover:bg-blue-50 rounded-lg text-sm flex items-center gap-1"
+                  title="Duplica texto principal + cláusulas de outra modalidade para a atual"
+                >
+                  <DocumentDuplicateIcon className="w-4 h-4" /> Duplicar modelo
+                </button>
+                <button
+                  onClick={addNewModalidade}
+                  className="px-3 py-2 text-green-600 hover:bg-green-50 rounded-lg text-sm flex items-center gap-1"
+                >
+                  <PlusIcon className="w-4 h-4" /> Nova modalidade
+                </button>
+              </div>
             </div>
             <div className="relative mb-3 max-w-sm">
               <MagnifyingGlassIcon className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -317,6 +460,90 @@ export default function ContratoModelosPage() {
             <p className="text-sm text-gray-500 mb-4">
               Cláusulas do contrato para <strong>{selectedModalidade}</strong>. Use placeholders nos textos: {'{{NOME_ALUNO}}'}, {'{{VALOR_COM_DESCONTO}}'}, {'{{DATA_VENCIMENTO}}'}, {'{{VENDIDO_POR}}'}, {'{{CURSO_MATRICULADO}}'}, {'{{MODALIDADE}}'}, etc.
             </p>
+
+            <div className="mb-5 border border-gray-200 rounded-lg p-4 bg-gray-50 space-y-4">
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Seção: Informações gerais (customizável)
+                </label>
+                <p className="text-xs text-gray-500 mb-2">
+                  Se preencher, substitui as linhas padrão desta seção na tabela.
+                </p>
+                <textarea
+                  value={template?.sectionInformacoesGerais || ''}
+                  onChange={(e) =>
+                    setTemplate((prev) =>
+                      prev
+                        ? { ...prev, sectionInformacoesGerais: e.target.value }
+                        : {
+                            modality: selectedModalidade,
+                            sectionInformacoesGerais: e.target.value,
+                            sectionContratado: DEFAULT_SECTION_CONTRATADO,
+                            sectionContratante: DEFAULT_SECTION_CONTRATANTE,
+                            clauses: [],
+                          }
+                    )
+                  }
+                  rows={5}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
+                  placeholder="Ex.: Matrícula: {{CODIGO_MATRICULA_ALUNO}}"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Seção: Contratado (customizável)
+                </label>
+                <p className="text-xs text-gray-500 mb-2">
+                  Se preencher, substitui as linhas padrão de contratado.
+                </p>
+                <textarea
+                  value={template?.sectionContratado || ''}
+                  onChange={(e) =>
+                    setTemplate((prev) =>
+                      prev
+                        ? { ...prev, sectionContratado: e.target.value }
+                        : {
+                            modality: selectedModalidade,
+                            sectionInformacoesGerais: DEFAULT_SECTION_INFORMACOES_GERAIS,
+                            sectionContratado: e.target.value,
+                            sectionContratante: DEFAULT_SECTION_CONTRATANTE,
+                            clauses: [],
+                          }
+                    )
+                  }
+                  rows={4}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
+                  placeholder="Ex.: Razão social: {{RAZAO_SOCIAL}}"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Seção: Contratante (customizável)
+                </label>
+                <p className="text-xs text-gray-500 mb-2">
+                  Se preencher, substitui as linhas padrão de contratante.
+                </p>
+                <textarea
+                  value={template?.sectionContratante || ''}
+                  onChange={(e) =>
+                    setTemplate((prev) =>
+                      prev
+                        ? { ...prev, sectionContratante: e.target.value }
+                        : {
+                            modality: selectedModalidade,
+                            sectionInformacoesGerais: DEFAULT_SECTION_INFORMACOES_GERAIS,
+                            sectionContratado: DEFAULT_SECTION_CONTRATADO,
+                            sectionContratante: e.target.value,
+                            clauses: [],
+                          }
+                    )
+                  }
+                  rows={4}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
+                  placeholder="Ex.: Nome completo: {{NOME_ALUNO}}"
+                />
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className="lg:col-span-1 border border-gray-200 rounded-lg bg-gray-50 p-3">

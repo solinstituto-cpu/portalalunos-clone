@@ -600,7 +600,9 @@ export async function runFrequenciaImport(
           p.studentMatch.id,
           course.id,
           turma.id,
-          disciplina.id
+          disciplina.id,
+          undefined,
+          { appendDisciplina: false }
         );
         if (ok) {
           enrollmentsEnsured.add(enrollKey);

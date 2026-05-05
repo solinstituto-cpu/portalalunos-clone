@@ -4,7 +4,7 @@
  * Requer: Authorization Bearer (JWT) com role de staff (admin, funcionario, coordenador, etc.).
  */
 import { createClient } from '@supabase/supabase-js';
-import { requireStaff, jsonResponse } from '../../server/lib/requireAuth.js';
+import { requireStaff } from '../../server/lib/requireAuth.js';
 
 function addMonths(dateStr: string, months: number): string {
   const d = new Date(dateStr + 'T12:00:00');
@@ -12,21 +12,77 @@ function addMonths(dateStr: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
+const ALLOWED_ORIGINS = (
+  process.env.ALLOWED_ORIGINS ||
+  'https://drmschool.com.br,https://portalalunos.vercel.app,https://solinstituto.com.br,https://www.solinstituto.com.br,http://localhost:5173,http://localhost:3000'
+)
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+function resolveCorsOrigin(req: Request): string {
+  const origin = req.headers.get('origin');
+  if (!origin) return ALLOWED_ORIGINS[0] || '*';
+  return ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0] || '*';
+}
+
+function withCors(req: Request, body: object, status = 200): Response {
+  const allowedOrigin = resolveCorsOrigin(req);
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': allowedOrigin,
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      Vary: 'Origin',
+    },
+  });
+}
+
+async function hasStaffRoleBySupabaseToken(
+  req: Request,
+  supabaseUrl: string,
+  serviceRoleKey: string
+): Promise<boolean> {
+  const authHeader = req.headers.get('authorization') || '';
+  if (!authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!token) return false;
+
+  const admin = createClient(supabaseUrl, serviceRoleKey);
+  const { data: userData, error: userErr } = await admin.auth.getUser(token);
+  const authUser = userData?.user;
+  if (userErr || !authUser?.id) return false;
+
+  const { data: profile, error: profileErr } = await admin
+    .from('users')
+    .select('role')
+    .eq('id', authUser.id)
+    .maybeSingle();
+  if (profileErr) return false;
+
+  const role = String((profile as { role?: string } | null)?.role || '').toLowerCase();
+  return STAFF_ROLES.includes(role);
+}
+
 export async function POST(req: Request): Promise<Response> {
-  if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Método não permitido' }, 405);
-  }
-
-  const auth = requireStaff(req);
-  if (!auth.ok) {
-    const fail = auth as { ok: false; status: number; body: { error: string } };
-    return jsonResponse(fail.body, fail.status);
-  }
-
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseKey) {
-    return jsonResponse({ error: 'Supabase não configurado' }, 500);
+    return withCors(req, { error: 'Supabase não configurado' }, 500);
+  }
+
+  // 1) Tenta autenticação JWT interna atual
+  const auth = requireStaff(req);
+  if (!auth.ok) {
+    // 2) Fallback seguro: aceita token da sessão Supabase, validando role de staff na tabela users
+    const staffBySupabase = await hasStaffRoleBySupabaseToken(req, supabaseUrl, supabaseKey);
+    if (!staffBySupabase) {
+      const fail = auth as { ok: false; status: number; body: { error: string } };
+      return withCors(req, fail.body, fail.status);
+    }
   }
 
   let body: {
@@ -40,12 +96,12 @@ export async function POST(req: Request): Promise<Response> {
   try {
     body = await req.json();
   } catch {
-    return jsonResponse({ error: 'Body JSON inválido' }, 400);
+    return withCors(req, { error: 'Body JSON inválido' }, 400);
   }
 
   const { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela } = body;
   if (!studentId || parcelaNumero == null || valorPago == null || !dataPagamento || valorParcela == null) {
-    return jsonResponse({
+    return withCors(req, {
       error: 'Campos obrigatórios: studentId, parcelaNumero, valorPago, dataPagamento, valorParcela',
     }, 400);
   }
@@ -60,7 +116,7 @@ export async function POST(req: Request): Promise<Response> {
       .eq('id', enrollmentId)
       .maybeSingle();
     if (enErr || !enrollment?.data_vencimento) {
-      return jsonResponse({ error: 'Matrícula não encontrada' }, 404);
+      return withCors(req, { error: 'Matrícula não encontrada' }, 404);
     }
     const primeiraData = String(enrollment.data_vencimento).slice(0, 10);
     dataVencimento = addMonths(primeiraData, parcelaNumero - 1);
@@ -71,7 +127,7 @@ export async function POST(req: Request): Promise<Response> {
       .eq('id', studentId)
       .maybeSingle();
     if (stErr || !student?.data_vencimento) {
-      return jsonResponse({ error: 'Aluno não encontrado' }, 404);
+      return withCors(req, { error: 'Aluno não encontrado' }, 404);
     }
     const primeiraData = String(student.data_vencimento).slice(0, 10);
     dataVencimento = addMonths(primeiraData, parcelaNumero - 1);
@@ -89,12 +145,26 @@ export async function POST(req: Request): Promise<Response> {
 
   const { data, error } = await supabase
     .from('student_finance_payments')
-    .insert(insertPayload)
+    .upsert(insertPayload, { onConflict: 'student_id,parcela_numero' })
     .select()
     .single();
 
   if (error) {
-    return jsonResponse({ error: error.message || 'Erro ao registrar baixa' }, 500);
+    return withCors(req, { error: error.message || 'Erro ao registrar baixa' }, 500);
   }
-  return jsonResponse({ ok: true, payment: data });
+  return withCors(req, { ok: true, payment: data });
+}
+
+export async function OPTIONS(req: Request): Promise<Response> {
+  const allowedOrigin = resolveCorsOrigin(req);
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': allowedOrigin,
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Max-Age': '86400',
+      Vary: 'Origin',
+    },
+  });
 }

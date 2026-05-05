@@ -66,13 +66,13 @@ function findStudentMatch(
 ): { id: string; name: string; type: 'exact' | 'normalized' } | null {
   const exact = students.find((s) => (s.name || '').trim() === alunoNome);
   if (exact) {
-    return { id: exact.id, name: exact.name || alunoNome, type: 'exact' };
+    return { id: exact.user_id || exact.id, name: exact.name || alunoNome, type: 'exact' };
   }
   const norm = normalizeForMatch(alunoNome);
   if (!norm) return null;
   const normalized = students.find((s) => normalizeForMatch(s.name || '') === norm);
   if (normalized) {
-    return { id: normalized.id, name: normalized.name || alunoNome, type: 'normalized' };
+    return { id: normalized.user_id || normalized.id, name: normalized.name || alunoNome, type: 'normalized' };
   }
   return null;
 }
@@ -367,7 +367,14 @@ export async function runNotasImport(
     if (course?.id && turma?.id && disciplina?.id) {
       const enrollKey = `${p.studentMatch.id}|${turma.id}`;
       if (!enrollmentsEnsured.has(enrollKey)) {
-        const ok = await ensureStudentEnrolledInTurma(p.studentMatch.id, course.id, turma.id, disciplina.id);
+        const ok = await ensureStudentEnrolledInTurma(
+          p.studentMatch.id,
+          course.id,
+          turma.id,
+          disciplina.id,
+          undefined,
+          { appendDisciplina: false }
+        );
         if (ok) enrollmentsEnsured.add(enrollKey);
       }
     }

@@ -45,6 +45,7 @@ import type {
 import { DEFAULT_ENROLLMENT_ATTENDANCE_TYPES, DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
 
 const CONTRACT_TEMPLATES_KEY = 'contract_templates';
+const SUPABASE_PAGE_SIZE = 1000;
 
 // Interfaces auxiliares para Supabase
 interface SupabaseUser {
@@ -400,89 +401,125 @@ export interface StudentForDocument {
 }
 
 export async function getStudentsForDocuments(): Promise<StudentForDocument[]> {
-  // Fonte principal: users com perfil aluno; complemento: tabela students.
-  const { data: users, error: usersError } = await supabase
-    .from('users')
-    .select('id, name, email, role, status, photo_url, course_id, turma_id, created_at')
-    .in('role', ['student', 'aluno'])
-    .order('name');
-  if (usersError) {
-    console.error('Erro ao buscar alunos (users):', usersError);
+  try {
+    async function fetchAllUsersForDocuments(): Promise<SupabaseUser[]> {
+      const all: SupabaseUser[] = [];
+      let from = 0;
+      while (true) {
+        const to = from + SUPABASE_PAGE_SIZE - 1;
+        const { data, error } = await supabase
+          .from('users')
+          .select('id, name, email, role, status, photo_url, course_id, turma_id, created_at')
+          .order('name')
+          .range(from, to);
+        if (error) {
+          console.error('Erro ao buscar alunos (users):', error);
+          return all;
+        }
+        const page = (data || []) as SupabaseUser[];
+        all.push(...page);
+        if (page.length < SUPABASE_PAGE_SIZE) break;
+        from += SUPABASE_PAGE_SIZE;
+      }
+      return all;
+    }
+
+    async function fetchAllStudentsForDocuments(): Promise<Array<SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }>> {
+      const all: Array<SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }> = [];
+      let from = 0;
+      while (true) {
+        const to = from + SUPABASE_PAGE_SIZE - 1;
+        const { data, error } = await supabase
+          .from('students')
+          .select('*')
+          .order('name')
+          .range(from, to);
+        if (error) {
+          console.error('Erro ao buscar alunos (students):', error);
+          return all;
+        }
+        const page = (data || []) as Array<SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }>;
+        all.push(...page);
+        if (page.length < SUPABASE_PAGE_SIZE) break;
+        from += SUPABASE_PAGE_SIZE;
+      }
+      return all;
+    }
+
+    // Fonte principal: users com perfil aluno; complemento: tabela students.
+    const usersAll = await fetchAllUsersForDocuments();
+    const studentRows = await fetchAllStudentsForDocuments();
+    const studentsByUserId = new Map<string, SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }>();
+    studentRows.forEach((s) => {
+      const uid = s.user_id || s.id;
+      if (uid) studentsByUserId.set(uid, s);
+    });
+    const usersList = usersAll.filter((u) => {
+      const role = String(u.role || '').toLowerCase().trim();
+      const hasStudentRow = studentsByUserId.has(u.id);
+      return hasStudentRow || role === 'student' || role === 'aluno';
+    });
+
+    const { data: courses } = await supabase.from('courses').select('*');
+    const { data: turmas } = await supabase.from('turmas').select('*');
+    const { data: extraData } = await supabase.from('student_extra_data').select('*');
+    const { data: enrollments } = await supabase
+      .from('student_enrollments')
+      .select('user_id, student_id, course_id, turma_id');
+    const coursesList = (courses as SupabaseCourse[] | null) || [];
+    const turmasList = (turmas as SupabaseTurma[] | null) || [];
+
+    return usersList.map((u: SupabaseUser) => {
+      const s = studentsByUserId.get(u.id);
+      const uid = u.id;
+      const cids = Array.isArray(s?.course_ids) ? s!.course_ids! : [];
+      const tids = Array.isArray(s?.turma_ids) ? s!.turma_ids! : [];
+      const fromArrays: EnrollmentOption[] = cids.slice(0, tids.length).map((course_id, i) => ({
+        course_id,
+        course_name: coursesList.find((c: SupabaseCourse) => c.id === course_id)?.name || '-',
+        turma_id: tids[i] || '',
+        turma_name: turmasList.find((t: SupabaseTurma) => t.id === tids[i])?.name || '-'
+      }));
+      const primaryCourseId = s?.course_id || u.course_id;
+      const primaryTurmaId = s?.turma_id || u.turma_id;
+      const course = coursesList.find((c: SupabaseCourse) => c.id === primaryCourseId);
+      const turma = turmasList.find((t: SupabaseTurma) => t.id === primaryTurmaId);
+      const hasPrimary = primaryCourseId && primaryTurmaId && fromArrays.some((e) => e.course_id === primaryCourseId && e.turma_id === primaryTurmaId);
+      const fromPrimary: EnrollmentOption[] = hasPrimary || !primaryCourseId || !primaryTurmaId
+        ? []
+        : [{ course_id: primaryCourseId, course_name: course?.name || '-', turma_id: primaryTurmaId, turma_name: turma?.name || '-' }];
+      const fromEnrollments: EnrollmentOption[] = (enrollments || [])
+        .filter((e: { user_id?: string | null; student_id?: string | null; course_id?: string | null; turma_id?: string | null }) =>
+          e.course_id && e.turma_id && (e.user_id === uid || e.student_id === (s?.id || uid))
+        )
+        .map((e: { course_id: string; turma_id: string }) => ({
+          course_id: e.course_id,
+          course_name: coursesList.find((c: SupabaseCourse) => c.id === e.course_id)?.name || '-',
+          turma_id: e.turma_id,
+          turma_name: turmasList.find((t: SupabaseTurma) => t.id === e.turma_id)?.name || '-',
+        }));
+      const mergedEnrollments = [...fromPrimary, ...fromArrays, ...fromEnrollments]
+        .filter((e) => e.course_id && e.turma_id)
+        .filter((e, index, arr) => arr.findIndex((x) => x.course_id === e.course_id && x.turma_id === e.turma_id) === index);
+
+      const extra = (extraData as StudentExtraData[] | null)?.find((e: StudentExtraData) => e.user_id === uid);
+      return {
+        id: uid,
+        name: u.name,
+        email: u.email,
+        photo_url: u.photo_url,
+        course_id: primaryCourseId,
+        course_name: course?.name,
+        turma_id: primaryTurmaId,
+        turma_name: turma?.name,
+        matricula: extra?.matricula || generateMatricula(uid, u.created_at || (s as { created_at?: string })?.created_at || ''),
+        enrollments: mergedEnrollments.length > 0 ? mergedEnrollments : undefined
+      };
+    });
+  } catch (error) {
+    console.error('Erro inesperado ao montar alunos para documentos:', error);
     return [];
   }
-
-  const { data: students, error: studentsError } = await supabase
-    .from('students')
-    .select('*')
-    .order('name');
-  if (studentsError) {
-    console.error('Erro ao buscar alunos (students):', studentsError);
-  }
-
-  const studentRows = (students || []) as (SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] })[];
-  const usersList = (users || []) as SupabaseUser[];
-  const studentsByUserId = new Map<string, SupabaseUser & { user_id?: string; course_ids?: string[]; turma_ids?: string[] }>();
-  studentRows.forEach((s) => {
-    const uid = s.user_id || s.id;
-    if (uid) studentsByUserId.set(uid, s);
-  });
-
-  const { data: courses } = await supabase.from('courses').select('*');
-  const { data: turmas } = await supabase.from('turmas').select('*');
-  const { data: extraData } = await supabase.from('student_extra_data').select('*');
-  const { data: enrollments } = await supabase
-    .from('student_enrollments')
-    .select('user_id, student_id, course_id, turma_id');
-  const coursesList = (courses as SupabaseCourse[] | null) || [];
-  const turmasList = (turmas as SupabaseTurma[] | null) || [];
-
-  return usersList.map((u: SupabaseUser) => {
-    const s = studentsByUserId.get(u.id);
-    const uid = u.id;
-    const cids = Array.isArray(s?.course_ids) ? s!.course_ids! : [];
-    const tids = Array.isArray(s?.turma_ids) ? s!.turma_ids! : [];
-    const fromArrays: EnrollmentOption[] = cids.slice(0, tids.length).map((course_id, i) => ({
-      course_id,
-      course_name: coursesList.find((c: SupabaseCourse) => c.id === course_id)?.name || '-',
-      turma_id: tids[i] || '',
-      turma_name: turmasList.find((t: SupabaseTurma) => t.id === tids[i])?.name || '-'
-    }));
-    const primaryCourseId = s?.course_id || u.course_id;
-    const primaryTurmaId = s?.turma_id || u.turma_id;
-    const course = coursesList.find((c: SupabaseCourse) => c.id === primaryCourseId);
-    const turma = turmasList.find((t: SupabaseTurma) => t.id === primaryTurmaId);
-    const hasPrimary = primaryCourseId && primaryTurmaId && fromArrays.some((e) => e.course_id === primaryCourseId && e.turma_id === primaryTurmaId);
-    const fromPrimary: EnrollmentOption[] = hasPrimary || !primaryCourseId || !primaryTurmaId
-      ? []
-      : [{ course_id: primaryCourseId, course_name: course?.name || '-', turma_id: primaryTurmaId, turma_name: turma?.name || '-' }];
-    const fromEnrollments: EnrollmentOption[] = (enrollments || [])
-      .filter((e: { user_id?: string | null; student_id?: string | null; course_id?: string | null; turma_id?: string | null }) =>
-        e.course_id && e.turma_id && (e.user_id === uid || e.student_id === (s?.id || uid))
-      )
-      .map((e: { course_id: string; turma_id: string }) => ({
-        course_id: e.course_id,
-        course_name: coursesList.find((c: SupabaseCourse) => c.id === e.course_id)?.name || '-',
-        turma_id: e.turma_id,
-        turma_name: turmasList.find((t: SupabaseTurma) => t.id === e.turma_id)?.name || '-',
-      }));
-    const mergedEnrollments = [...fromPrimary, ...fromArrays, ...fromEnrollments]
-      .filter((e) => e.course_id && e.turma_id)
-      .filter((e, index, arr) => arr.findIndex((x) => x.course_id === e.course_id && x.turma_id === e.turma_id) === index);
-
-    const extra = (extraData as StudentExtraData[] | null)?.find((e: StudentExtraData) => e.user_id === uid);
-    return {
-      id: uid,
-      name: u.name,
-      email: u.email,
-      photo_url: u.photo_url,
-      course_id: primaryCourseId,
-      course_name: course?.name,
-      turma_id: primaryTurmaId,
-      turma_name: turma?.name,
-      matricula: extra?.matricula || generateMatricula(uid, u.created_at || (s as { created_at?: string })?.created_at || ''),
-      enrollments: mergedEnrollments.length > 0 ? mergedEnrollments : undefined
-    };
-  });
 }
 
 // Gerar matrícula automática
@@ -1014,7 +1051,13 @@ export async function getContractTemplates(): Promise<Record<string, ContractTem
 export function getContractTemplateSync(all: Record<string, ContractTemplate>, modalidade: string): ContractTemplate | null {
   const t = all[modalidade];
   if (!t || !t.clauses) return null;
-  return { modality: modalidade, clauses: t.clauses };
+  return {
+    modality: modalidade,
+    sectionInformacoesGerais: t.sectionInformacoesGerais || '',
+    sectionContratado: t.sectionContratado || '',
+    sectionContratante: t.sectionContratante || '',
+    clauses: t.clauses,
+  };
 }
 
 /** Sincrono: lê apenas do localStorage. Prefira carregar com getContractTemplates() e usar o objeto em estado. */
@@ -1025,7 +1068,13 @@ export function getContractTemplate(modalidade: string): ContractTemplate | null
     const all = JSON.parse(raw) as Record<string, ContractTemplate>;
     const t = all[modalidade];
     if (!t || !t.clauses) return null;
-    return { modality: modalidade, clauses: t.clauses };
+    return {
+      modality: modalidade,
+      sectionInformacoesGerais: t.sectionInformacoesGerais || '',
+      sectionContratado: t.sectionContratado || '',
+      sectionContratante: t.sectionContratante || '',
+      clauses: t.clauses,
+    };
   } catch {
     return null;
   }
@@ -1033,7 +1082,13 @@ export function getContractTemplate(modalidade: string): ContractTemplate | null
 
 export async function saveContractTemplate(modalidade: string, template: ContractTemplate): Promise<void> {
   const all = await getContractTemplates();
-  all[modalidade] = { ...template, modality: modalidade };
+  all[modalidade] = {
+    ...template,
+    modality: modalidade,
+    sectionInformacoesGerais: template.sectionInformacoesGerais || '',
+    sectionContratado: template.sectionContratado || '',
+    sectionContratante: template.sectionContratante || '',
+  };
   try {
     localStorage.setItem(CONTRACT_TEMPLATES_KEY, JSON.stringify(all));
   } catch (_) {}

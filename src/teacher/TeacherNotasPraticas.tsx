@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   AcademicCapIcon,
   MagnifyingGlassIcon,
@@ -44,6 +44,10 @@ export default function TeacherNotasPraticas() {
   const [editingStudent, setEditingStudent] = useState<string | null>(null);
   const [editGrade, setEditGrade] = useState('');
   const [editObservations, setEditObservations] = useState('');
+
+  const getGradeStudentId = useCallback((student: StudentItem): string => {
+    return student.user_id || student.id;
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -113,7 +117,7 @@ export default function TeacherNotasPraticas() {
 
       for (const student of filteredStudents) {
         try {
-          const calculated = await calculateStudentGrade(student.id, selectedDisciplina);
+          const calculated = await calculateStudentGrade(getGradeStudentId(student), selectedDisciplina);
           if (calculated) {
             const manualProva = pickManualProvaScoreFromLoadedGrades(manualGradesForDisc, student, {
               turmaCourseId: turmaCourseId || null,
@@ -128,7 +132,7 @@ export default function TeacherNotasPraticas() {
     };
 
     loadGrades();
-  }, [selectedDisciplina, selectedTurma, students, allEnrollments, launchAllowedStatusIds, filterText, turmas, refreshGradesTrigger]);
+  }, [selectedDisciplina, selectedTurma, students, allEnrollments, launchAllowedStatusIds, filterText, turmas, refreshGradesTrigger, getGradeStudentId]);
 
   const getTurmaName = (id?: string) => turmas.find((t) => t.id === id)?.name || '-';
 
@@ -160,11 +164,30 @@ export default function TeacherNotasPraticas() {
     return filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [students, selectedTurma, filterText, allEnrollments, launchAllowedStatusIds]);
 
-  const getStudentPracticalGrade = (studentId: string): PracticalGrade | undefined =>
-    practicalGrades.find((g) => g.student_id === studentId && g.disciplina_id === selectedDisciplina);
+  // Se houver turma selecionada, restringe disciplinas ao curso da turma.
+  const availableDisciplinas = useMemo(() => {
+    if (!selectedTurma) return disciplinas;
+    const turma = turmas.find((t) => t.id === selectedTurma);
+    const turmaCourseId = turma?.course_id;
+    if (!turmaCourseId) return disciplinas;
+    return disciplinas.filter((d) => d.course_id === turmaCourseId);
+  }, [disciplinas, turmas, selectedTurma]);
+
+  useEffect(() => {
+    if (availableDisciplinas.length === 0) return;
+    const selectedStillAvailable = availableDisciplinas.some((d) => d.id === selectedDisciplina);
+    if (!selectedStillAvailable) setSelectedDisciplina(availableDisciplinas[0].id);
+  }, [availableDisciplinas, selectedDisciplina]);
+
+  const getStudentPracticalGrade = useCallback((student: StudentItem): PracticalGrade | undefined => {
+    const gradeStudentId = getGradeStudentId(student);
+    return practicalGrades.find((g) => g.student_id === gradeStudentId && g.disciplina_id === selectedDisciplina);
+  }, [getGradeStudentId, practicalGrades, selectedDisciplina]);
 
   const handleStartEdit = (studentId: string) => {
-    const existing = getStudentPracticalGrade(studentId);
+    const student = students.find((s) => s.id === studentId);
+    if (!student) return;
+    const existing = getStudentPracticalGrade(student);
     setEditGrade(existing?.grade?.toString() || '');
     setEditObservations(existing?.observations || '');
     setEditingStudent(studentId);
@@ -172,6 +195,9 @@ export default function TeacherNotasPraticas() {
 
   const handleSaveGrade = async (studentId: string) => {
     if (!selectedDisciplina) return;
+    const student = students.find((s) => s.id === studentId);
+    if (!student) return;
+    const gradeStudentId = getGradeStudentId(student);
 
     setSaving(studentId);
     try {
@@ -179,7 +205,7 @@ export default function TeacherNotasPraticas() {
       let ok = false;
       if (!trimmed) {
         // Permite salvar sem valor removendo a nota prática atual.
-        const existing = getStudentPracticalGrade(studentId);
+        const existing = getStudentPracticalGrade(student);
         ok = existing ? await deletePracticalGrade(existing.id) : true;
       } else {
         const gradeValue = parseFloat(trimmed);
@@ -188,7 +214,7 @@ export default function TeacherNotasPraticas() {
           return;
         }
         const result = await upsertPracticalGrade({
-          student_id: studentId,
+          student_id: gradeStudentId,
           disciplina_id: selectedDisciplina,
           turma_id: selectedTurma || undefined,
           grade: gradeValue,
@@ -221,7 +247,9 @@ export default function TeacherNotasPraticas() {
 
   const handleRemoveGrade = async (studentId: string) => {
     if (!selectedDisciplina) return;
-    const existing = getStudentPracticalGrade(studentId);
+    const student = students.find((s) => s.id === studentId);
+    if (!student) return;
+    const existing = getStudentPracticalGrade(student);
     if (!existing?.id) {
       setEditGrade('');
       setEditingStudent(null);
@@ -316,7 +344,7 @@ export default function TeacherNotasPraticas() {
                   onChange={(e) => setSelectedDisciplina(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                 >
-                  {disciplinas.map((d) => (
+                  {availableDisciplinas.map((d) => (
                     <option key={d.id} value={d.id}>{d.name}</option>
                   ))}
                 </select>
@@ -372,7 +400,7 @@ export default function TeacherNotasPraticas() {
                   </tr>
                 ) : (
                   filteredStudents.map((student) => {
-                    const practicalGrade = getStudentPracticalGrade(student.id);
+                    const practicalGrade = getStudentPracticalGrade(student);
                     const calculated = calculatedGrades.get(student.id);
                     const isEditing = editingStudent === student.id;
                     const turmaId = student.turma_id || (student.turma_ids && student.turma_ids[0]);

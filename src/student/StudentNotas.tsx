@@ -52,7 +52,6 @@ export default function StudentNotas() {
   const [studentName, setStudentName] = useState('');
   const [loading, setLoading] = useState(true);
   const [attendanceStats, setAttendanceStats] = useState<AttendanceStats[]>([]);
-  const [overallAverage, setOverallAverage] = useState(0);
   const [generating, setGenerating] = useState(false);
   const [approvalCriteria, setApprovalCriteria] = useState({
     minAverage: 60, // Por padrão em percentual 0-100
@@ -237,8 +236,6 @@ export default function StudentNotas() {
 
       // Organizar notas por disciplina
       const gradesByDisciplina: DisciplinaGrades[] = [];
-      let totalAverage = 0;
-      let disciplinasWithGrades = 0;
 
       // Buscar notas práticas e bônus do aluno
       const practicalGrades = student ? await getPracticalGrades({ student_id: student.id }) : [];
@@ -333,7 +330,15 @@ export default function StudentNotas() {
         const attendanceData = attendance.find((a) => a.disciplinaId === disciplina.id);
         const frequencyOk = (attendanceData?.percentage || 100) >= minFrequency;
 
-        const hasEvidence = disciplinaGradesList.length > 0 || gradeSummary != null;
+        const hasEvidenceFromSummary =
+          gradeSummary != null &&
+          (
+            gradeSummary.nota_prova > 0 ||
+            gradeSummary.nota_pratica > 0 ||
+            gradeSummary.media_final > 0 ||
+            gradeSummary.total_bonus > 0
+          );
+        const hasEvidence = disciplinaGradesList.length > 0 || hasEvidenceFromSummary;
 
         const hasConcludedClass = (attendanceData?.totalClasses || 0) > 0;
         let status: DisciplinaGrades['status'] = hasConcludedClass ? 'em_andamento' : 'pendente';
@@ -345,11 +350,6 @@ export default function StudentNotas() {
           } else {
             status = 'em_andamento';
           }
-        }
-
-        if (average > 0) {
-          totalAverage += average;
-          disciplinasWithGrades++;
         }
 
         gradesByDisciplina.push({
@@ -365,7 +365,6 @@ export default function StudentNotas() {
       }
 
       setDisciplinaGrades(gradesByDisciplina);
-      setOverallAverage(disciplinasWithGrades > 0 ? Math.round(totalAverage / disciplinasWithGrades) : 0);
 
     } catch (error) {
       console.error('Erro ao carregar notas:', error);
@@ -499,30 +498,6 @@ export default function StudentNotas() {
         doc.setTextColor(0, 0, 0);
         yPos += 8;
       }
-      
-      // Resumo
-      yPos += 10;
-      doc.setFillColor(240, 249, 255);
-      doc.rect(14, yPos, pageWidth - 28, 20, 'F');
-      doc.setDrawColor(...secondaryColor);
-      doc.rect(14, yPos, pageWidth - 28, 20, 'S');
-      
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text('MÉDIA GERAL:', 18, yPos + 8);
-      
-      const avgColor = overallAverage >= approvalCriteria.minAverage ? [22, 163, 74] : [220, 38, 38];
-      doc.setTextColor(...avgColor as [number, number, number]);
-      doc.setFontSize(14);
-      doc.text(`${overallAverage}%`, 60, yPos + 8);
-      
-      doc.setTextColor(0, 0, 0);
-      doc.setFontSize(11);
-      doc.text('SITUAÇÃO FINAL:', 100, yPos + 8);
-      
-      const finalStatus = overallAverage >= approvalCriteria.minAverage ? 'APROVADO' : 'EM ANÁLISE';
-      doc.setTextColor(...(overallAverage >= approvalCriteria.minAverage ? [22, 163, 74] : [107, 114, 128]) as [number, number, number]);
-      doc.text(finalStatus, 148, yPos + 8);
       
       // Rodapé
       doc.setTextColor(107, 114, 128);

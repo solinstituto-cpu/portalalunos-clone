@@ -3,6 +3,7 @@ import { supabase } from './supabase';
 
 /** Tamanho da página para evitar limite padrão de 1000 do PostgREST/Supabase */
 const SUPABASE_PAGE_SIZE = 1000;
+const SUPABASE_IN_BATCH_SIZE = 200;
 
 /** Busca todos os registros de uma tabela com paginação (evita limite de 1000). */
 async function fetchAllWithPagination<T>(
@@ -30,6 +31,25 @@ async function fetchAllWithPagination<T>(
     from += SUPABASE_PAGE_SIZE;
   }
   return all;
+}
+
+async function getUsersByIdsInBatches(userIds: string[]): Promise<Array<{ id: string; cpf?: string | null; phone?: string | null }>> {
+  if (!userIds.length) return [];
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  const allUsers: Array<{ id: string; cpf?: string | null; phone?: string | null }> = [];
+  for (let i = 0; i < uniqueIds.length; i += SUPABASE_IN_BATCH_SIZE) {
+    const batch = uniqueIds.slice(i, i + SUPABASE_IN_BATCH_SIZE);
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, cpf, phone')
+      .in('id', batch);
+    if (error) {
+      console.error(`Erro ao carregar users em lote (offset ${i}):`, error);
+      continue;
+    }
+    allUsers.push(...((data || []) as Array<{ id: string; cpf?: string | null; phone?: string | null }>));
+  }
+  return allUsers;
 }
 
 // =============================================================================
@@ -410,9 +430,13 @@ function buildTurmaRow(turma: Partial<TurmaItem>): Record<string, unknown> {
     row.max_students = Number.isNaN(n) ? null : n;
   }
   if (turma.status !== undefined) row.status = turma.status || null;
-  // Só envia start_date/end_date se tiver valor (evita erro se a tabela ainda não tiver essas colunas)
-  if (turma.start_date && String(turma.start_date).trim()) row.start_date = turma.start_date;
-  if (turma.end_date && String(turma.end_date).trim()) row.end_date = turma.end_date;
+  // Permite salvar e também limpar datas na edição.
+  if (turma.start_date !== undefined) {
+    row.start_date = turma.start_date && String(turma.start_date).trim() ? turma.start_date : null;
+  }
+  if (turma.end_date !== undefined) {
+    row.end_date = turma.end_date && String(turma.end_date).trim() ? turma.end_date : null;
+  }
   // IDs dos alunos matriculados na turma (lista gravada na própria turma)
   if (turma.student_ids !== undefined && Array.isArray(turma.student_ids)) row.student_ids = turma.student_ids;
   if (turma.portal_inscricao_ativa !== undefined) row.portal_inscricao_ativa = Boolean(turma.portal_inscricao_ativa);
@@ -643,10 +667,7 @@ export async function getStudentUsersByTurma(turmaId: string): Promise<StudentUs
 
   const userIds = mapped.map((m) => m.id).filter(Boolean);
   if (userIds.length === 0) return mapped;
-  const { data: usersData } = await supabase
-    .from('users')
-    .select('id, cpf, phone')
-    .in('id', userIds);
+  const usersData = await getUsersByIdsInBatches(userIds);
   const userById = new Map((usersData || []).map((u: { id: string; cpf?: string | null; phone?: string | null }) => [u.id, u]));
   return mapped.map((m) => {
     const u = userById.get(m.id);
@@ -690,10 +711,7 @@ export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
 
   const userIds = mapped.map((m) => m.id).filter(Boolean);
   if (userIds.length === 0) return mapped;
-  const { data: usersData } = await supabase
-    .from('users')
-    .select('id, cpf, phone')
-    .in('id', userIds);
+  const usersData = await getUsersByIdsInBatches(userIds);
   const userById = new Map((usersData || []).map((u: { id: string; cpf?: string | null; phone?: string | null }) => [u.id, u]));
   return mapped.map((m) => {
     const u = userById.get(m.id);
@@ -797,7 +815,7 @@ export async function getFinancePaymentsForEnrollments(enrollmentIds: string[]):
 export async function insertFinancePayment(payment: Omit<StudentFinancePaymentRow, 'id' | 'created_at'>): Promise<StudentFinancePaymentRow | null> {
   const { data, error } = await supabase
     .from('student_finance_payments')
-    .insert({
+    .upsert({
       student_id: payment.student_id,
       ...(payment.enrollment_id != null && { enrollment_id: payment.enrollment_id }),
       parcela_numero: payment.parcela_numero,
@@ -805,7 +823,7 @@ export async function insertFinancePayment(payment: Omit<StudentFinancePaymentRo
       valor_pago: payment.valor_pago,
       data_vencimento: payment.data_vencimento,
       data_pagamento: payment.data_pagamento,
-    })
+    }, { onConflict: 'student_id,parcela_numero' })
     .select()
     .single();
   if (error) {
@@ -1777,10 +1795,23 @@ export async function getGradesByStudent(studentId: string): Promise<GradeItem[]
 }
 
 export async function upsertGrade(grade: Partial<GradeItem>): Promise<GradeItem | null> {
+  const payload: Partial<GradeItem> = {
+    student_id: grade.student_id,
+    exam_id: grade.exam_id,
+    disciplina_id: grade.disciplina_id,
+    course_id: grade.course_id,
+    score: grade.score,
+    max_score: grade.max_score,
+    percentage: grade.percentage,
+    status: grade.status,
+    feedback: grade.feedback,
+    graded_at: grade.graded_at,
+    graded_by: grade.graded_by,
+  };
   if (grade.id) {
     const { data, error } = await supabase
       .from('grades')
-      .update(grade)
+      .update(payload)
       .eq('id', grade.id)
       .select()
       .single();
@@ -1789,12 +1820,41 @@ export async function upsertGrade(grade: Partial<GradeItem>): Promise<GradeItem 
   } else {
     const { data, error } = await supabase
       .from('grades')
-      .insert(grade)
+      .insert(payload)
       .select()
       .single();
     if (error) { console.error('Erro ao criar nota:', error); return null; }
     return data;
   }
+}
+
+async function getLatestManualGradeScore(validStudentIds: string[], disciplinaId: string, courseIds?: string[]): Promise<number | null> {
+  const readScore = (rows: unknown[] | null | undefined): number | null => {
+    const row = rows?.[0] as { score?: number | null } | undefined;
+    if (row?.score == null) return null;
+    const score = Number(row.score);
+    return Number.isFinite(score) ? Math.round(score * 100) / 100 : null;
+  };
+
+  let query = supabase
+    .from('grades')
+    .select('score, created_at')
+    .in('student_id', validStudentIds)
+    .eq('disciplina_id', disciplinaId)
+    .is('exam_id', null)
+    .order('created_at', { ascending: false, nullsFirst: false })
+    .limit(1);
+
+  if (courseIds && courseIds.length > 0) {
+    query = query.in('course_id', courseIds);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    console.warn('getLatestManualGradeScore:', error);
+    return null;
+  }
+  return readScore(data as unknown[] | null | undefined);
 }
 
 export async function deleteGrade(id: string): Promise<boolean> {
@@ -1875,48 +1935,12 @@ export async function getManualProvaGradeScore(studentId: string, disciplinaId: 
     }
   }
 
-  const readScore = (rows: unknown[] | null | undefined): number | null => {
-    const row = rows?.[0] as { score?: number | null } | undefined;
-    if (row?.score == null) return null;
-    const score = Number(row.score);
-    return Number.isFinite(score) ? Math.round(score * 100) / 100 : null;
-  };
-
   if (courseIds.size > 0) {
-    const { data: courseScoped, error: courseScopedError } = await supabase
-      .from('grades')
-      .select('score, updated_at, created_at')
-      .in('student_id', validStudentIds)
-      .eq('disciplina_id', disciplinaId)
-      .in('course_id', Array.from(courseIds))
-      .is('exam_id', null)
-      .order('updated_at', { ascending: false, nullsFirst: false })
-      .order('created_at', { ascending: false, nullsFirst: false })
-      .limit(1);
-
-    if (!courseScopedError) {
-      const scopedScore = readScore(courseScoped as unknown[] | null | undefined);
-      if (scopedScore != null) return scopedScore;
-    } else {
-      console.warn('getManualProvaGradeScore (course scoped):', courseScopedError);
-    }
+    const scopedScore = await getLatestManualGradeScore(validStudentIds, disciplinaId, Array.from(courseIds));
+    if (scopedScore != null) return scopedScore;
   }
 
-  const { data, error } = await supabase
-    .from('grades')
-    .select('score, updated_at, created_at')
-    .in('student_id', validStudentIds)
-    .eq('disciplina_id', disciplinaId)
-    .is('exam_id', null)
-    .order('updated_at', { ascending: false, nullsFirst: false })
-    .order('created_at', { ascending: false, nullsFirst: false })
-    .limit(1);
-
-  if (error) {
-    console.warn('getManualProvaGradeScore:', error);
-    return null;
-  }
-  return readScore(data as unknown[] | null | undefined);
+  return getLatestManualGradeScore(validStudentIds, disciplinaId);
 }
 
 /** Nota de prova (0–10) do aluno na disciplina, a partir das tentativas em provas por turma. Retorna null se não houver tentativa. */
@@ -2423,8 +2447,10 @@ export async function ensureStudentEnrolledInTurma(
   courseId: string,
   turmaId: string,
   disciplinaId: string,
-  userId?: string
+  userId?: string,
+  options?: { appendDisciplina?: boolean }
 ): Promise<boolean> {
+  const appendDisciplina = options?.appendDisciplina !== false;
   const { data: student } = await supabase.from('students').select('id, user_id, course_ids, turma_ids, enrollments_extra, course_id, turma_id').eq('id', studentId).single();
   if (!student) return false;
 
@@ -2440,14 +2466,14 @@ export async function ensureStudentEnrolledInTurma(
 
   if (idx >= 0) {
     const discIds = Array.isArray(extra[idx]?.disciplina_ids) ? extra[idx].disciplina_ids : [];
-    if (!discIds.includes(disciplinaId)) {
+    if (appendDisciplina && !discIds.includes(disciplinaId)) {
       newExtra = [...extra];
       newExtra[idx] = { ...(typeof extra[idx] === 'object' && extra[idx] ? extra[idx] : {}), disciplina_ids: [...discIds, disciplinaId] };
     }
   } else {
     newCids = [...cids, courseId];
     newTids = [...tids, turmaId];
-    newExtra = [...extra, { disciplina_ids: [disciplinaId] }];
+    newExtra = [...extra, { disciplina_ids: appendDisciplina ? [disciplinaId] : [] }];
   }
 
   const { data: existingEnrollment } = await supabase
@@ -2459,7 +2485,7 @@ export async function ensureStudentEnrolledInTurma(
 
   if (existingEnrollment) {
     const discIds = Array.isArray(existingEnrollment.disciplina_ids) ? existingEnrollment.disciplina_ids : [];
-    if (!discIds.includes(disciplinaId)) {
+    if (appendDisciplina && !discIds.includes(disciplinaId)) {
       await supabase
         .from('student_enrollments')
         .update({ disciplina_ids: [...discIds, disciplinaId] })
@@ -2471,7 +2497,7 @@ export async function ensureStudentEnrolledInTurma(
       user_id: userId || student.user_id,
       course_id: courseId,
       turma_id: turmaId,
-      disciplina_ids: [disciplinaId],
+      disciplina_ids: appendDisciplina ? [disciplinaId] : [],
       enrollment_program_type: parseEnrollmentProgramType(
         idx >= 0 ? (extra[idx] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type : undefined
       ),
@@ -3213,6 +3239,196 @@ export async function updateEnrollmentStatus(
   if (historyError) {
     console.error('Erro ao registrar histórico de status:', historyError);
     // Não retorna false pois a atualização principal funcionou
+  }
+
+  // 4. Se foi transferência, mover vínculo ativo para a turma destino
+  if (transferredToTurmaId && enrollment?.student_id) {
+    try {
+      const { data: targetTurma, error: targetTurmaError } = await supabase
+        .from('turmas')
+        .select('id, course_id, disciplina_id, disciplina_ids')
+        .eq('id', transferredToTurmaId)
+        .maybeSingle();
+      if (targetTurmaError || !targetTurma) {
+        console.error('Erro ao buscar turma destino da transferência:', targetTurmaError);
+        return false;
+      }
+
+      const targetCourseId = (targetTurma as { course_id?: string | null }).course_id || enrollment.course_id || null;
+      const targetDisciplinaIdsRaw = (targetTurma as { disciplina_ids?: string[] | null }).disciplina_ids;
+      const targetDisciplinaIdLegacy = (targetTurma as { disciplina_id?: string | null }).disciplina_id;
+      const targetDisciplinaIds = Array.from(
+        new Set([
+          ...(Array.isArray(targetDisciplinaIdsRaw) ? targetDisciplinaIdsRaw : []),
+          ...(targetDisciplinaIdLegacy ? [targetDisciplinaIdLegacy] : []),
+        ].filter(Boolean))
+      );
+
+      // Garante matrícula na turma de destino (mantém a antiga para histórico)
+      const { data: existingTargetEnrollment } = await supabase
+        .from('student_enrollments')
+        .select('id')
+        .eq('student_id', enrollment.student_id)
+        .eq('turma_id', transferredToTurmaId)
+        .maybeSingle();
+
+      if (existingTargetEnrollment?.id) {
+        const { error: updateTargetEnrollmentError } = await supabase
+          .from('student_enrollments')
+          .update({
+            course_id: targetCourseId,
+            disciplina_ids: targetDisciplinaIds,
+            // Ao transferir, a matrícula destino deve ficar ativa com status anterior do aluno.
+            status_id: enrollment.status_id || null,
+            status_changed_at: new Date().toISOString(),
+            status_reason: null,
+            transferred_to_turma_id: null,
+            enrollment_program_type: parseEnrollmentProgramType(enrollment.enrollment_program_type),
+            enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(enrollment.enrollment_attendance_type),
+          })
+          .eq('id', existingTargetEnrollment.id);
+        if (updateTargetEnrollmentError) {
+          console.error('Erro ao atualizar matrícula de destino:', updateTargetEnrollmentError);
+          return false;
+        }
+      } else {
+        const { error: insertTargetEnrollmentError } = await supabase
+          .from('student_enrollments')
+          .insert({
+            student_id: enrollment.student_id,
+            user_id: enrollment.user_id || null,
+            course_id: targetCourseId,
+            turma_id: transferredToTurmaId,
+            disciplina_ids: targetDisciplinaIds,
+            status_id: enrollment.status_id || null,
+            status_changed_at: new Date().toISOString(),
+            status_reason: null,
+            transferred_to_turma_id: null,
+            enrollment_program_type: parseEnrollmentProgramType(enrollment.enrollment_program_type),
+            enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(enrollment.enrollment_attendance_type),
+          });
+        if (insertTargetEnrollmentError) {
+          console.error('Erro ao inserir matrícula de destino:', insertTargetEnrollmentError);
+          return false;
+        }
+      }
+
+      // Sincroniza vínculo principal no cadastro do aluno para refletir no portal.
+      const { data: studentRow, error: studentRowError } = await supabase
+        .from('students')
+        .select('id, user_id, course_ids, turma_ids, enrollments_extra, course_id, turma_id')
+        .eq('id', enrollment.student_id)
+        .maybeSingle();
+      if (studentRowError || !studentRow) {
+        console.error('Erro ao carregar aluno para sincronizar transferência:', studentRowError);
+        return false;
+      }
+
+      const studentData = studentRow as {
+        id: string;
+        user_id?: string | null;
+        course_ids?: string[] | null;
+        turma_ids?: string[] | null;
+        enrollments_extra?: Array<{
+          disciplina_ids?: string[];
+          enrollment_type?: 'complete' | 'by_disciplina';
+          enrollment_program_type?: string;
+          enrollment_attendance_type?: string;
+        }> | null;
+        course_id?: string | null;
+        turma_id?: string | null;
+      };
+
+      let cids =
+        Array.isArray(studentData.course_ids) && studentData.course_ids.length > 0
+          ? [...studentData.course_ids]
+          : studentData.course_id
+            ? [studentData.course_id]
+            : [];
+      let tids =
+        Array.isArray(studentData.turma_ids) && studentData.turma_ids.length > 0
+          ? [...studentData.turma_ids]
+          : studentData.turma_id
+            ? [studentData.turma_id]
+            : [];
+      const ex =
+        Array.isArray(studentData.enrollments_extra) && studentData.enrollments_extra.length > 0
+          ? studentData.enrollments_extra.map((e) => ({
+              ...(e || {}),
+              disciplina_ids: Array.isArray(e?.disciplina_ids) ? [...e.disciplina_ids] : [],
+            }))
+          : [];
+      while (ex.length < tids.length) {
+        ex.push({ disciplina_ids: [] });
+      }
+
+      const oldIndex = tids.indexOf(enrollment.turma_id);
+      if (oldIndex >= 0) {
+        tids[oldIndex] = transferredToTurmaId;
+        cids[oldIndex] = targetCourseId || cids[oldIndex] || '';
+        ex[oldIndex] = {
+          ...(ex[oldIndex] || {}),
+          disciplina_ids: targetDisciplinaIds,
+          enrollment_program_type: parseEnrollmentProgramType(
+            (ex[oldIndex] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type ||
+            enrollment.enrollment_program_type
+          ),
+          enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+            (ex[oldIndex] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type ||
+            enrollment.enrollment_attendance_type
+          ),
+        };
+      } else {
+        cids.push(targetCourseId || '');
+        tids.push(transferredToTurmaId);
+        ex.push({
+          disciplina_ids: targetDisciplinaIds,
+          enrollment_program_type: parseEnrollmentProgramType(enrollment.enrollment_program_type),
+          enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(enrollment.enrollment_attendance_type),
+        });
+      }
+
+      // Remove entradas vazias de course_ids mantendo alinhamento com turma_ids.
+      const zipped = tids.map((tid, i) => ({ tid, cid: cids[i] || '', ex: ex[i] || { disciplina_ids: [] } }));
+      const normalized = zipped.filter((z) => !!z.tid);
+      const newTids = normalized.map((z) => z.tid);
+      const newCids = normalized.map((z) => z.cid);
+      const newEx = normalized.map((z) => z.ex);
+
+      const { error: updateStudentError } = await supabase
+        .from('students')
+        .update({
+          turma_ids: newTids,
+          course_ids: newCids,
+          enrollments_extra: newEx,
+          turma_id: newTids[0] || null,
+          course_id: newCids[0] || null,
+        })
+        .eq('id', studentData.id);
+      if (updateStudentError) {
+        console.error('Erro ao sincronizar turma do aluno após transferência:', updateStudentError);
+        return false;
+      }
+
+      const uid = studentData.user_id || enrollment.user_id || null;
+      if (uid) {
+        const { error: updateUserError } = await supabase
+          .from('users')
+          .update({
+            turma_id: newTids[0] || transferredToTurmaId,
+            course_id: newCids[0] || targetCourseId,
+            enrolled_disciplinas: targetDisciplinaIds,
+          })
+          .eq('id', uid);
+        if (updateUserError) {
+          console.error('Erro ao sincronizar users após transferência:', updateUserError);
+          return false;
+        }
+      }
+    } catch (transferError) {
+      console.error('Erro inesperado ao aplicar transferência de turma:', transferError);
+      return false;
+    }
   }
 
   return true;

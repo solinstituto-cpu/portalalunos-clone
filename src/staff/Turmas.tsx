@@ -195,7 +195,11 @@ export default function Turmas() {
         : [],
     };
 
-    await upsertTurma(turma);
+    const savedTurma = await upsertTurma(turma);
+    if (!savedTurma) {
+      alert('Não foi possível salvar a turma. Verifique o turno e as datas informadas e tente novamente.');
+      return;
+    }
     const courseName = courses.find((c) => c.id === formData.courseId)?.name || formData.courseId;
     if (editingTurma) {
       logGestaoAuditoria(

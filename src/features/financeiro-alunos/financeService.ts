@@ -429,6 +429,138 @@ export async function cancelarCobrancaViaApi(type: 'pix' | 'boleto', chargeId: s
 /**
  * Lança baixa via API (requer JWT de staff). Retorna true se sucesso.
  */
+export interface DarBaixaApiResult {
+  ok: boolean;
+  error?: string;
+  status?: number;
+}
+
+async function getApiAuthToken(): Promise<string | null> {
+  const customToken = getAuthToken();
+  if (customToken) return customToken;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function getSupabaseSessionToken(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function joinApiBaseWithEndpoint(apiBase: string, endpoint: string): string {
+  const base = apiBase.replace(/\/+$/, '');
+  const ep = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  if (base.endsWith('/api') && ep.startsWith('/api/')) {
+    return `${base}${ep.slice(4)}`;
+  }
+  return `${base}${ep}`;
+}
+
+function getFinanceApiCandidates(endpoint: string): string[] {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const basePath = getBasePath();
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const runtimeApiBase =
+    typeof window !== 'undefined' && typeof (window as { __API_BASE_URL__?: unknown }).__API_BASE_URL__ === 'string'
+      ? String((window as { __API_BASE_URL__?: string }).__API_BASE_URL__ || '').trim()
+      : '';
+  const envApiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  const candidates = new Set<string>();
+
+  if (runtimeApiBase) {
+    candidates.add(joinApiBaseWithEndpoint(runtimeApiBase, endpoint));
+  }
+  if (envApiBase) {
+    candidates.add(joinApiBaseWithEndpoint(envApiBase, endpoint));
+  }
+  // Fallback explícito para produção HostGator do Sol:
+  // quando não houver API base configurada, tenta o backend Vercel conhecido.
+  if (
+    (hostname === 'solinstituto.com.br' || hostname === 'www.solinstituto.com.br') &&
+    !runtimeApiBase &&
+    !envApiBase
+  ) {
+    candidates.add(joinApiBaseWithEndpoint('https://portalalunos.vercel.app', endpoint));
+  }
+  if (origin) {
+    candidates.add(`${origin}${basePath || ''}${endpoint}`);
+    candidates.add(`${origin}${endpoint}`);
+  } else {
+    candidates.add(endpoint);
+  }
+  return Array.from(candidates);
+}
+
+async function postFinanceApiWithFallback(
+  endpoint: string,
+  payload: unknown,
+  token?: string
+): Promise<{ ok: boolean; status: number; data: { ok?: boolean; error?: string; payment?: unknown }; url?: string }> {
+  const urls = getFinanceApiCandidates(endpoint);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  let lastStatus = 0;
+  let lastError = 'Erro ao acessar API.';
+
+  for (let i = 0; i < urls.length; i++) {
+    const url = urls[i];
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+      let data: { ok?: boolean; error?: string; payment?: unknown } = {};
+      const rawText = await res.text().catch(() => '');
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      try {
+        data = rawText ? (JSON.parse(rawText) as { ok?: boolean; error?: string }) : {};
+      } catch {
+        data = {};
+      }
+
+      // Em alguns ambientes a rota inexistente devolve HTML com 200.
+      // Só tratamos como sucesso se a resposta for JSON.
+      if (res.ok && contentType.includes('application/json')) return { ok: true, status: res.status, data, url };
+      if (res.ok && !contentType.includes('application/json')) {
+        const rawPreview = rawText ? rawText.slice(0, 220).replace(/\s+/g, ' ').trim() : '';
+        return {
+          ok: false,
+          status: res.status,
+          url,
+          data: {
+            error: rawPreview
+              ? `Resposta inesperada da API (status ${res.status}): ${rawPreview}`
+              : `Resposta inesperada da API (status ${res.status}).`,
+          },
+        };
+      }
+
+      lastStatus = res.status;
+      const rawPreview = rawText ? rawText.slice(0, 220).replace(/\s+/g, ' ').trim() : '';
+      lastError = data?.error || (rawPreview ? `HTTP ${res.status}: ${rawPreview}` : `Erro HTTP ${res.status}`);
+
+      // Em 404 tentamos a próxima URL de fallback.
+      if (res.status === 404 && i < urls.length - 1) continue;
+      return { ok: false, status: res.status, data: { error: lastError }, url };
+    } catch {
+      if (i < urls.length - 1) continue;
+      return { ok: false, status: lastStatus || 0, data: { error: lastError }, url };
+    }
+  }
+
+  return { ok: false, status: lastStatus || 0, data: { error: lastError } };
+}
+
 export async function darBaixaEnrollmentViaApi(
   enrollmentId: string,
   studentId: string,
@@ -436,26 +568,50 @@ export async function darBaixaEnrollmentViaApi(
   valorPago: number,
   dataPagamento: string,
   valorParcela: number
-): Promise<boolean> {
-  const base = getBasePath();
-  const prefix = typeof window !== 'undefined' ? window.location.origin + (base || '') : '';
-  const token = getAuthToken();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  const res = await fetch(`${prefix}/api/financeiro/dar-baixa`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      enrollmentId,
-      studentId,
-      parcelaNumero,
-      valorPago,
-      dataPagamento: dataPagamento.slice(0, 10),
-      valorParcela,
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  return res.ok && !!data.ok;
+): Promise<DarBaixaApiResult> {
+  const payload = {
+    enrollmentId,
+    studentId,
+    parcelaNumero,
+    valorPago,
+    dataPagamento: dataPagamento.slice(0, 10),
+    valorParcela,
+  };
+
+  const primaryToken = await getApiAuthToken();
+  const supabaseToken = await getSupabaseSessionToken();
+  const tokenCandidates = Array.from(new Set([primaryToken, supabaseToken].filter(Boolean))) as string[];
+
+  let lastResult: { ok: boolean; status: number; data: { ok?: boolean; error?: string; payment?: unknown } } | null = null;
+
+  // Tenta com todos os tokens disponíveis para cobrir cenários de sessão mista.
+  for (const token of tokenCandidates) {
+    const result = await postFinanceApiWithFallback('/api/financeiro/dar-baixa', payload, token);
+    lastResult = result;
+    if (result.ok && (result.data.ok === true || !!result.data.payment)) return { ok: true };
+    if (result.status !== 401 && result.status !== 403) {
+      return {
+        ok: false,
+        status: result.status,
+        error: result.data?.error
+          ? `${result.data.error}${result.url ? ` [URL: ${result.url}]` : ''}`
+          : `Erro ao lançar baixa via API.${result.url ? ` [URL: ${result.url}]` : ''}`,
+      };
+    }
+  }
+
+  // Última tentativa sem token (para ambientes com auth de cookie/proxy).
+  const noTokenResult = await postFinanceApiWithFallback('/api/financeiro/dar-baixa', payload, undefined);
+  if (noTokenResult.ok && (noTokenResult.data.ok === true || !!noTokenResult.data.payment)) return { ok: true };
+  lastResult = noTokenResult;
+
+  return {
+    ok: false,
+    status: lastResult.status,
+    error: lastResult.data?.error
+      ? `${lastResult.data.error}${lastResult.url ? ` [URL: ${lastResult.url}]` : ''}`
+      : `Erro ao lançar baixa via API (status ${lastResult.status || 0}).${lastResult.url ? ` [URL: ${lastResult.url}]` : ''}`,
+  };
 }
 
 /** Lança baixa em uma parcela de um enrollment específico. */

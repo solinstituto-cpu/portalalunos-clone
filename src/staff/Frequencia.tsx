@@ -47,6 +47,7 @@ export default function Frequencia() {
   const [filterDisciplina, setFilterDisciplina] = useState('');
   const [filterCourse, setFilterCourse] = useState('');
   const [filterProfessor, setFilterProfessor] = useState('');
+  const [filterAluno, setFilterAluno] = useState('');
   const [filterDateStart, setFilterDateStart] = useState('');
   const [filterDateEnd, setFilterDateEnd] = useState('');
 
@@ -85,7 +86,7 @@ export default function Frequencia() {
   useEffect(() => {
     setEventsPage(0);
     setListaPage(0);
-  }, [filterCourse, filterTurma, filterDisciplina, filterProfessor, filterDateStart, filterDateEnd]);
+  }, [filterCourse, filterTurma, filterDisciplina, filterProfessor, filterAluno, filterDateStart, filterDateEnd]);
 
   const loadData = async () => {
     setLoading(true);
@@ -125,6 +126,32 @@ export default function Frequencia() {
 
   const eventById = useMemo(() => new Map(events.map(e => [e.id, e])), [events]);
 
+  const filteredAlunoIds = useMemo(() => {
+    const q = filterAluno.trim().toLowerCase();
+    if (!q) return new Set<string>();
+    const ids = new Set<string>();
+    students.forEach((s) => {
+      if (String(s.name || '').toLowerCase().includes(q)) {
+        ids.add(s.id);
+        if (s.user_id) ids.add(s.user_id);
+      }
+    });
+    studentUsers.forEach((u) => {
+      if (String(u.name || '').toLowerCase().includes(q)) ids.add(u.id);
+    });
+    return ids;
+  }, [filterAluno, students, studentUsers]);
+
+  const filteredEventIdsByAluno = useMemo(() => {
+    if (!filterAluno.trim()) return new Set<string>();
+    const evIds = new Set<string>();
+    attendance.forEach((a) => {
+      const sid = a.student_id || a.user_id || '';
+      if (sid && filteredAlunoIds.has(sid) && a.event_id) evIds.add(a.event_id);
+    });
+    return evIds;
+  }, [filterAluno, filteredAlunoIds, attendance]);
+
   const matchesFilter = (a: AttendanceItem) => {
     const ev = a.event_id ? eventById.get(a.event_id) : null;
     const tid = a.turma_id || ev?.turma_id;
@@ -136,6 +163,10 @@ export default function Frequencia() {
     if (filterTurma && tid !== filterTurma) return false;
     if (filterDisciplina && did !== filterDisciplina) return false;
     if (filterProfessor && (!teacherId || teacherId !== filterProfessor)) return false;
+    if (filterAluno.trim()) {
+      const sid = a.student_id || a.user_id || '';
+      if (!sid || !filteredAlunoIds.has(sid)) return false;
+    }
     if (filterDateStart && a.date < filterDateStart) return false;
     if (filterDateEnd && a.date > filterDateEnd) return false;
     return true;
@@ -143,7 +174,7 @@ export default function Frequencia() {
 
   const filteredAttendance = useMemo(
     () => attendance.filter(matchesFilter),
-    [attendance, filterCourse, filterTurma, filterDisciplina, filterProfessor, filterDateStart, filterDateEnd, eventById, turmas]
+    [attendance, filterCourse, filterTurma, filterDisciplina, filterProfessor, filterAluno, filterDateStart, filterDateEnd, eventById, turmas, filteredAlunoIds]
   );
 
   /** Turmas do curso (ou todas ativas/concluídas) — cascata */
@@ -207,6 +238,7 @@ export default function Frequencia() {
       if (filterTurma && e.turma_id !== filterTurma) return false;
       if (filterDisciplina && e.disciplina_id !== filterDisciplina) return false;
       if (filterProfessor && e.teacher_id !== filterProfessor) return false;
+      if (filterAluno.trim() && !filteredEventIdsByAluno.has(e.id)) return false;
       if (filterCourse) {
         const turma = turmas.find((t) => t.id === e.turma_id);
         const courseOk = turma?.course_id === filterCourse || e.course_id === filterCourse;
@@ -217,7 +249,7 @@ export default function Frequencia() {
       if (filterDateEnd && eventDate > filterDateEnd) return false;
       return true;
     });
-  }, [events, filterTurma, filterDisciplina, filterProfessor, filterCourse, filterDateStart, filterDateEnd, turmas]);
+  }, [events, filterTurma, filterDisciplina, filterProfessor, filterAluno, filterCourse, filterDateStart, filterDateEnd, turmas, filteredEventIdsByAluno]);
 
   const filteredEventIds = useMemo(() => new Set(filteredEventsAll.map(e => e.id)), [filteredEventsAll]);
 
@@ -366,6 +398,7 @@ export default function Frequencia() {
     if (filterTurma) filterParts.push(`Turma: ${getTurmaName(filterTurma)}`);
     if (filterDisciplina) filterParts.push(`Disciplina: ${getDisciplinaName(filterDisciplina)}`);
     if (filterProfessor) filterParts.push(`Professor: ${getTeacherName(filterProfessor)}`);
+    if (filterAluno.trim()) filterParts.push(`Aluno: ${filterAluno.trim()}`);
     if (filterDateStart) filterParts.push(`Data de: ${new Date(filterDateStart + 'T12:00:00').toLocaleDateString('pt-BR')}`);
     if (filterDateEnd) filterParts.push(`Data até: ${new Date(filterDateEnd + 'T12:00:00').toLocaleDateString('pt-BR')}`);
     const filterLine = filterParts.length > 0 ? filterParts.join(' | ') : 'Todos os filtros';
@@ -1000,6 +1033,16 @@ export default function Frequencia() {
             </select>
           </div>
           <div>
+            <label className="text-xs text-gray-500">Aluno</label>
+            <input
+              type="text"
+              value={filterAluno}
+              onChange={(e) => setFilterAluno(e.target.value)}
+              placeholder="Nome do aluno"
+              className="w-full border rounded-lg p-2 text-sm"
+            />
+          </div>
+          <div>
             <label className="text-xs text-gray-500">Data Início</label>
             <input
               type="date"
@@ -1025,6 +1068,7 @@ export default function Frequencia() {
                 setFilterTurma('');
                 setFilterDisciplina('');
                 setFilterProfessor('');
+                setFilterAluno('');
                 setFilterDateStart('');
                 setFilterDateEnd('');
               }}

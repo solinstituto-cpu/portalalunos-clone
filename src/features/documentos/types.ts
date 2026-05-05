@@ -350,6 +350,12 @@ export interface ContractClause {
 // Modelo de contrato por modalidade (cláusulas editáveis)
 export interface ContractTemplate {
   modality: string;
+  /** Conteúdo customizado da seção "Informações gerais" (mantém tabela, substitui linhas padrão). */
+  sectionInformacoesGerais?: string;
+  /** Conteúdo customizado da seção "Contratado" (mantém tabela, substitui linhas padrão). */
+  sectionContratado?: string;
+  /** Conteúdo customizado da seção "Contratante" (mantém tabela, substitui linhas padrão). */
+  sectionContratante?: string;
   clauses: ContractClause[];
 }
 

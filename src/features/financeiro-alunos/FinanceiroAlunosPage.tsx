@@ -8,7 +8,6 @@ import { useTheme } from '../../hooks/useTheme';
 import {
   getStudentsWithContract,
   getParcelasWithStatusByEnrollment,
-  darBaixaEnrollment,
   darBaixaEnrollmentViaApi,
   removerBaixa,
   buildExportRows,
@@ -356,24 +355,25 @@ export default function FinanceiroAlunosPage() {
       alert('Informe um valor válido.');
       return;
     }
-    const useApi = !!getAuthToken();
-    const ok = useApi
-      ? await darBaixaEnrollmentViaApi(
-          selectedEnrollment.id,
-          selectedStudent.id,
-          baixaModal.parcela.numero,
-          valor,
-          dataPagamento,
-          baixaModal.parcela.valor_parcela
-        )
-      : await darBaixaEnrollment(
-          selectedEnrollment.id,
-          selectedStudent.id,
-          baixaModal.parcela.numero,
-          valor,
-          dataPagamento,
-          baixaModal.parcela.valor_parcela
-        );
+    let ok = false;
+    const apiResult = await darBaixaEnrollmentViaApi(
+      selectedEnrollment.id,
+      selectedStudent.id,
+      baixaModal.parcela.numero,
+      valor,
+      dataPagamento,
+      baixaModal.parcela.valor_parcela
+    );
+    ok = apiResult.ok;
+    if (!ok) {
+      const isAuthError = apiResult.status === 401 || apiResult.status === 403;
+      if (isAuthError) {
+        alert(apiResult.error || `Sessão expirada ou sem permissão (status ${apiResult.status}). Faça login novamente para lançar a baixa.`);
+        return;
+      }
+      alert(apiResult.error || `Erro ao lançar baixa via API (status ${apiResult.status || 0}).`);
+      return;
+    }
     if (ok) {
       logGestaoAuditoria(
         'Edição',

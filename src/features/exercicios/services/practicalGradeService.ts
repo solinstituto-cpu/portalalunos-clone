@@ -120,13 +120,14 @@ export async function getPracticalGrade(studentId: string, disciplinaId: string)
     return null;
   }
 
+  if (!data) return null;
   const row = data as any;
   return {
     ...row,
-    student_name: row.users?.name,
-    student_email: row.users?.email,
-    disciplina_name: row.disciplinas?.name,
-    turma_name: row.turmas?.name,
+    student_name: row?.users?.name,
+    student_email: row?.users?.email,
+    disciplina_name: row?.disciplinas?.name,
+    turma_name: row?.turmas?.name,
     users: undefined,
     disciplinas: undefined,
     turmas: undefined

@@ -60,7 +60,8 @@ import {
   type DeclaracaoConclusaoData,
   type CertificadoConclusaoData,
   type PlanoEstudosData,
-  type FichaCadastralData
+  type FichaCadastralData,
+  type ContractTemplate
 } from '../types';
 
 import {
@@ -133,12 +134,15 @@ export default function DocumentosPage() {
     type: DocumentType;
     data: CarteirinhaData | BoletimData | HistoricoData | DeclaracaoData | AtestadoFrequenciaData | ContratoData | FichaMatriculaData | TermoQuitacaoData | AutorizacaoImagemData | DeclaracaoConclusaoData | CertificadoConclusaoData | PlanoEstudosData | FichaCadastralData;
     clauses?: { id: string; title: string; body: string }[];
+    sectionInformacoesGerais?: string;
+    sectionContratado?: string;
+    sectionContratante?: string;
   } | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [contratoModalidade, setContratoModalidade] = useState<string>(DEFAULT_MODALIDADES[0]);
   const [showContratoModal, setShowContratoModal] = useState(false);
   /** Modelos de contrato (Supabase ou localStorage) para dropdown e cláusulas */
-  const [contractTemplates, setContractTemplates] = useState<Record<string, { modality: string; clauses: Array<{ id: string; title: string; body: string }> }>>({});
+  const [contractTemplates, setContractTemplates] = useState<Record<string, ContractTemplate>>({});
   /** Curso/turma escolhido para o documento quando o aluno tem múltiplas matrículas */
   const [selectedEnrollment, setSelectedEnrollment] = useState<EnrollmentOption | null>(null);
   /** Controlador de upload do contrato para o aluno */
@@ -172,17 +176,25 @@ export default function DocumentosPage() {
 
   async function loadStudents() {
     setLoading(true);
-    const data = await getStudentsForDocuments();
-    setStudents(data);
-    setLoading(false);
+    try {
+      const data = await getStudentsForDocuments();
+      setStudents(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error('Erro ao carregar alunos em Documentos:', error);
+      setStudents([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   // Filtrar alunos
-  const filteredStudents = students.filter(s => 
-    s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.matricula?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredStudents = students.filter((s) => {
+    const q = searchQuery.toLowerCase();
+    const name = String(s.name || '').toLowerCase();
+    const email = String(s.email || '').toLowerCase();
+    const matricula = String(s.matricula || '').toLowerCase();
+    return name.includes(q) || email.includes(q) || matricula.includes(q);
+  });
 
   const docContext: DocumentContext | undefined = selectedEnrollment
     ? { course_id: selectedEnrollment.course_id, turma_id: selectedEnrollment.turma_id }
@@ -275,7 +287,10 @@ export default function DocumentosPage() {
         setPreviewData({
           type: 'contrato',
           data,
-          clauses: template?.clauses || []
+          clauses: template?.clauses || [],
+          sectionInformacoesGerais: template?.sectionInformacoesGerais || '',
+          sectionContratado: template?.sectionContratado || '',
+          sectionContratante: template?.sectionContratante || '',
         });
         setShowPreview(true);
       } else {
@@ -454,6 +469,9 @@ export default function DocumentosPage() {
           <ContratoTemplate
             data={previewData.data as ContratoData}
             clauses={previewData.clauses || []}
+            sectionInformacoesGerais={previewData.sectionInformacoesGerais || ''}
+            sectionContratado={previewData.sectionContratado || ''}
+            sectionContratante={previewData.sectionContratante || ''}
           />
         );
       case 'ficha_matricula':

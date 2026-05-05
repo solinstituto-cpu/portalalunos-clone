@@ -6,5 +6,8 @@
   if (h === 'solinstituto.com.br' || h === 'www.solinstituto.com.br') {
     window.__SUPABASE_URL__ = 'https://jfbduyvqrrtxymbjocdf.supabase.co';
     window.__SUPABASE_ANON_KEY__ = 'sb_publishable_SS3GMlLldIjUvyBykDrxUw_7vfj90pb';
+    // Backend das rotas /api (Vercel/Node).
+    // Aceita com ou sem /api no final.
+    window.__API_BASE_URL__ = 'https://portalalunos.vercel.app';
   }
 })();

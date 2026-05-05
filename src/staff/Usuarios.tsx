@@ -2002,7 +2002,7 @@ export default function Usuarios() {
                                   <label className="block text-xs font-medium text-gray-700 mb-0.5">Duração (meses)</label>
                                   <input
                                     type="number"
-                                    min={1}
+                                    min={0}
                                     value={enrollment.duracaoMeses === '' ? '' : enrollment.duracaoMeses}
                                     onChange={(e) => {
                                       const updated = [...enrollments];
@@ -2017,7 +2017,7 @@ export default function Usuarios() {
                                   <label className="block text-xs font-medium text-gray-700 mb-0.5">Nº semestres</label>
                                   <input
                                     type="number"
-                                    min={1}
+                                    min={0}
                                     value={enrollment.numeroSemestres === '' ? '' : enrollment.numeroSemestres}
                                     onChange={(e) => {
                                       const updated = [...enrollments];
@@ -2032,7 +2032,7 @@ export default function Usuarios() {
                                   <label className="block text-xs font-medium text-gray-700 mb-0.5">Qtd. aulas</label>
                                   <input
                                     type="number"
-                                    min={1}
+                                    min={0}
                                     value={enrollment.quantidadeAulas === '' ? '' : enrollment.quantidadeAulas}
                                     onChange={(e) => {
                                       const updated = [...enrollments];

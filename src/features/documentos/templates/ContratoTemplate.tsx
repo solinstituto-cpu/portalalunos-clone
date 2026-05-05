@@ -9,6 +9,9 @@ import type { ContratoData, ContractClause } from '../types';
 interface Props {
   data: ContratoData;
   clauses: ContractClause[];
+  sectionInformacoesGerais?: string;
+  sectionContratado?: string;
+  sectionContratante?: string;
 }
 
 function replacePlaceholders(text: string, data: ContratoData): string {
@@ -191,8 +194,37 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-export default function ContratoTemplate({ data, clauses }: Props) {
+function renderCustomSectionBody(text: string, data: ContratoData) {
+  return (
+    <tr>
+      <td colSpan={2} style={{ ...pdf.tdFull, backgroundColor: '#ffffff' }}>
+        <p
+          style={{
+            margin: 0,
+            textAlign: 'justify',
+            whiteSpace: 'pre-wrap',
+            color: '#374151',
+            lineHeight: 1.55,
+          }}
+        >
+          {stripEmbeddedSignatureBlock(replacePlaceholders(text, data))}
+        </p>
+      </td>
+    </tr>
+  );
+}
+
+export default function ContratoTemplate({
+  data,
+  clauses,
+  sectionInformacoesGerais,
+  sectionContratado,
+  sectionContratante,
+}: Props) {
   const disciplinasItems = parseDisciplinasList(data.disciplina_names);
+  const hasCustomInfo = !!sectionInformacoesGerais?.trim();
+  const hasCustomContratado = !!sectionContratado?.trim();
+  const hasCustomContratante = !!sectionContratante?.trim();
 
   return (
     <div id="contrato-template" style={pdf.outer}>
@@ -226,38 +258,44 @@ export default function ContratoTemplate({ data, clauses }: Props) {
           </tr>
         </thead>
         <tbody>
-          <Row label="Matrícula" value={data.matricula || '—'} />
-          <Row label="Data prevista de início" value={formatDate(data.start_date || data.contract_date) || '—'} />
-          <Row label="Curso matriculado" value={data.course_name || '—'} />
-          <Row label="Modalidade" value={data.modalidade || '—'} />
-          <Row label="Valor da parcela (sem desconto)" value={formatMoney(data.valor_sem_desconto ?? undefined) || '—'} />
-          <Row label="Valor da parcela (com desconto)" value={formatMoney(data.valor_com_desconto ?? undefined) || '—'} />
-          <Row label="Valor da matrícula" value={formatMoney(data.valor_matricula ?? undefined) || '—'} />
-          <Row label="Nº de parcelas" value={data.num_parcelas != null ? String(data.num_parcelas) : '—'} />
-          <Row label="Data de vencimento da 1ª parcela" value={formatDate(data.data_vencimento) || '—'} />
-          <Row
-            label="Valor total do curso (sem desconto)"
-            value={formatMoney(data.valor_total_curso_sem_desconto ?? undefined) || '—'}
-          />
-          <Row label="Valor total do curso (com desconto)" value={formatMoney(data.valor_total_curso ?? undefined) || '—'} />
-          <Row label="Carga horária" value={data.carga_horaria || '—'} />
-          <Row label="Vendido por" value={data.vendido_por || '—'} />
-          <tr>
-            <td colSpan={2} style={{ ...pdf.tdFull, backgroundColor: '#f9fafb' }}>
-              <div style={{ fontWeight: 600, color: '#374151', marginBottom: '8px' }}>Disciplinas</div>
-              {disciplinasItems.length > 0 ? (
-                <ul style={{ margin: 0, paddingLeft: '20px', listStyleType: 'disc' }}>
-                  {disciplinasItems.map((d, i) => (
-                    <li key={i} style={{ marginBottom: '4px' }}>
-                      {d}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span>{data.disciplina_names?.trim() || '—'}</span>
-              )}
-            </td>
-          </tr>
+          {hasCustomInfo ? (
+            renderCustomSectionBody(sectionInformacoesGerais || '', data)
+          ) : (
+            <>
+              <Row label="Matrícula" value={data.matricula || '—'} />
+              <Row label="Data prevista de início" value={formatDate(data.start_date || data.contract_date) || '—'} />
+              <Row label="Curso matriculado" value={data.course_name || '—'} />
+              <Row label="Modalidade" value={data.modalidade || '—'} />
+              <Row label="Valor da parcela (sem desconto)" value={formatMoney(data.valor_sem_desconto ?? undefined) || '—'} />
+              <Row label="Valor da parcela (com desconto)" value={formatMoney(data.valor_com_desconto ?? undefined) || '—'} />
+              <Row label="Valor da matrícula" value={formatMoney(data.valor_matricula ?? undefined) || '—'} />
+              <Row label="Nº de parcelas" value={data.num_parcelas != null ? String(data.num_parcelas) : '—'} />
+              <Row label="Data de vencimento da 1ª parcela" value={formatDate(data.data_vencimento) || '—'} />
+              <Row
+                label="Valor total do curso (sem desconto)"
+                value={formatMoney(data.valor_total_curso_sem_desconto ?? undefined) || '—'}
+              />
+              <Row label="Valor total do curso (com desconto)" value={formatMoney(data.valor_total_curso ?? undefined) || '—'} />
+              <Row label="Carga horária" value={data.carga_horaria || '—'} />
+              <Row label="Vendido por" value={data.vendido_por || '—'} />
+              <tr>
+                <td colSpan={2} style={{ ...pdf.tdFull, backgroundColor: '#f9fafb' }}>
+                  <div style={{ fontWeight: 600, color: '#374151', marginBottom: '8px' }}>Disciplinas</div>
+                  {disciplinasItems.length > 0 ? (
+                    <ul style={{ margin: 0, paddingLeft: '20px', listStyleType: 'disc' }}>
+                      {disciplinasItems.map((d, i) => (
+                        <li key={i} style={{ marginBottom: '4px' }}>
+                          {d}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span>{data.disciplina_names?.trim() || '—'}</span>
+                  )}
+                </td>
+              </tr>
+            </>
+          )}
         </tbody>
       </table>
 
@@ -271,10 +309,16 @@ export default function ContratoTemplate({ data, clauses }: Props) {
           </tr>
         </thead>
         <tbody>
-          <Row label="Razão social" value={data.school_name || '—'} />
-          <Row label="Telefone" value={data.school_phone || '—'} />
-          <Row label="CNPJ" value={data.school_cnpj || '—'} />
-          <Row label="Endereço" value={data.school_address || '—'} />
+          {hasCustomContratado ? (
+            renderCustomSectionBody(sectionContratado || '', data)
+          ) : (
+            <>
+              <Row label="Razão social" value={data.school_name || '—'} />
+              <Row label="Telefone" value={data.school_phone || '—'} />
+              <Row label="CNPJ" value={data.school_cnpj || '—'} />
+              <Row label="Endereço" value={data.school_address || '—'} />
+            </>
+          )}
         </tbody>
       </table>
 
@@ -288,17 +332,24 @@ export default function ContratoTemplate({ data, clauses }: Props) {
           </tr>
         </thead>
         <tbody>
-          <Row label="Nome completo" value={data.student_name || '—'} />
-          <Row label="Endereço" value={data.student_address || '—'} />
-          <Row label="CEP" value={data.student_zip_code || '—'} />
-          <Row label="Celular" value={data.student_phone || '—'} />
-          <Row label="E-mail" value={data.student_email || '—'} />
-          <Row label="Data de nascimento" value={formatDate(data.student_birth_date) || '—'} />
-          <Row label="CPF" value={data.student_cpf || '—'} />
-          <Row label="RG" value={data.student_rg || '—'} />
+          {hasCustomContratante ? (
+            renderCustomSectionBody(sectionContratante || '', data)
+          ) : (
+            <>
+              <Row label="Nome completo" value={data.student_name || '—'} />
+              <Row label="Endereço" value={data.student_address || '—'} />
+              <Row label="CEP" value={data.student_zip_code || '—'} />
+              <Row label="Celular" value={data.student_phone || '—'} />
+              <Row label="E-mail" value={data.student_email || '—'} />
+              <Row label="Data de nascimento" value={formatDate(data.student_birth_date) || '—'} />
+              <Row label="CPF" value={data.student_cpf || '—'} />
+              <Row label="RG" value={data.student_rg || '—'} />
+            </>
+          )}
         </tbody>
       </table>
 
+      {/* Cláusulas */}
       {/* Cláusulas */}
       {clauses.length > 0 && (
         <div style={{ marginBottom: '16px' }}>
