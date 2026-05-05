@@ -3362,23 +3362,23 @@ export async function updateEnrollmentStatus(
         ex.push({ disciplina_ids: [] });
       }
 
-      const oldIndex = tids.indexOf(enrollment.turma_id);
-      if (oldIndex >= 0) {
-        tids[oldIndex] = transferredToTurmaId;
-        cids[oldIndex] = targetCourseId || cids[oldIndex] || '';
-        ex[oldIndex] = {
-          ...(ex[oldIndex] || {}),
+      const targetIndex = tids.indexOf(transferredToTurmaId);
+      if (targetIndex >= 0) {
+        cids[targetIndex] = targetCourseId || cids[targetIndex] || '';
+        ex[targetIndex] = {
+          ...(ex[targetIndex] || {}),
           disciplina_ids: targetDisciplinaIds,
           enrollment_program_type: parseEnrollmentProgramType(
-            (ex[oldIndex] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type ||
+            (ex[targetIndex] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type ||
             enrollment.enrollment_program_type
           ),
           enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
-            (ex[oldIndex] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type ||
+            (ex[targetIndex] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type ||
             enrollment.enrollment_attendance_type
           ),
         };
       } else {
+        // Transferência cria NOVA matrícula no cadastro (mantém a antiga para histórico).
         cids.push(targetCourseId || '');
         tids.push(transferredToTurmaId);
         ex.push({
@@ -3401,8 +3401,9 @@ export async function updateEnrollmentStatus(
           turma_ids: newTids,
           course_ids: newCids,
           enrollments_extra: newEx,
-          turma_id: newTids[0] || null,
-          course_id: newCids[0] || null,
+          // Define a matrícula transferida como principal, sem apagar as anteriores.
+          turma_id: transferredToTurmaId,
+          course_id: targetCourseId || newCids[0] || null,
         })
         .eq('id', studentData.id);
       if (updateStudentError) {
@@ -3415,8 +3416,8 @@ export async function updateEnrollmentStatus(
         const { error: updateUserError } = await supabase
           .from('users')
           .update({
-            turma_id: newTids[0] || transferredToTurmaId,
-            course_id: newCids[0] || targetCourseId,
+            turma_id: transferredToTurmaId,
+            course_id: targetCourseId || newCids[0] || null,
             enrolled_disciplinas: targetDisciplinaIds,
           })
           .eq('id', uid);
