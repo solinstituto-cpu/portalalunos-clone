@@ -24,6 +24,7 @@ const menu = [
   { label: '📅 PREVISÃO RECEITA', path: '/financeiro/previsao' },
   { label: '💵 FLUXO DE CAIXA', path: '/financeiro/fluxo-caixa' },
   { label: '📄 NOTA FISCAL', path: '/financeiro/nota-fiscal' },
+  { label: '📤📥 REMESSA / RETORNO', path: '/financeiro/remessa-retorno' },
 ];
 
 export default function FinanceLayout() {
