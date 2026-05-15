@@ -20,6 +20,7 @@ const menu = [
   { label: 'BOLETOS', path: '/financeiro/boletos' },
   { label: '📊 INADIMPLÊNCIA', path: '/financeiro/inadimplencia' },
   { label: '📈 RECEBIMENTOS', path: '/financeiro/recebimentos' },
+  { label: '🤝 NEGOCIAÇÕES', path: '/financeiro/negociacoes' },
   { label: '📋 HISTÓRICO', path: '/financeiro/historico' },
   { label: '📅 PREVISÃO RECEITA', path: '/financeiro/previsao' },
   { label: '💵 FLUXO DE CAIXA', path: '/financeiro/fluxo-caixa' },

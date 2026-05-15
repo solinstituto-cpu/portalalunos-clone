@@ -5,8 +5,9 @@ import {
   upsertExam, deleteExam,
   uid, currentUserHasPermission, logGestaoAuditoria
 } from '../lib/storage';
-import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment } from '../lib/supabaseService';
+import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, getTurmaExamAllowedStudentIds, replaceTurmaExamAllowedStudents, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment, type TurmaExamRow } from '../lib/supabaseService';
 import Modal from '../components/Modal';
+import { normalizeDisciplinaNameKey } from '../lib/disciplinaNameNormalize';
 
 type Tab = 'exams' | 'questions' | 'turma-exams' | 'grades' | 'manual-grade';
 
@@ -16,7 +17,12 @@ type TurmaExamItem = {
   turmaId: string;
   examTitle: string;
   disciplinaId: string;
+  /** Pool de disciplinas para contagem do banco (homônimos em outros cursos). */
+  questionPoolDisciplinaIds?: string[] | null;
   questionCount: number;
+  maxAttempts: number;
+  /** Total de envios/tentativas já registrados em `student_exam_attempts` para esta prova. */
+  registeredAttemptsCount: number;
   totalPoints: number;
   duration: number; // em minutos
   startDate: number;
@@ -49,6 +55,66 @@ type StudentGradeItem = {
   startedAt: number;
   finishedAt?: number;
 };
+
+function computeTurmaExamStatusFromRow(r: TurmaExamRow): 'agendada' | 'em-andamento' | 'finalizada' {
+  const now = Date.now();
+  const start = new Date(r.available_from).getTime();
+  const end = new Date(r.available_until).getTime();
+  if (now < start) return 'agendada';
+  if (now > end) return 'finalizada';
+  return 'em-andamento';
+}
+
+async function buildTurmaExamListAndGrades(rows: TurmaExamRow[]): Promise<{ items: TurmaExamItem[]; grades: StudentGradeItem[] }> {
+  const items: TurmaExamItem[] = [];
+  const grades: StudentGradeItem[] = [];
+  for (const r of rows) {
+    const attempts = await getAttemptsForExam(r.id);
+    const totalQ = r.total_questions || 10;
+    items.push({
+      id: r.id,
+      turmaId: r.turma_id,
+      examTitle: r.title,
+      disciplinaId: r.disciplina_id,
+      questionPoolDisciplinaIds: r.question_pool_disciplina_ids,
+      questionCount: r.total_questions,
+      maxAttempts: r.max_attempts ?? 3,
+      registeredAttemptsCount: attempts.length,
+      totalPoints: r.total_questions * 10,
+      duration: r.duration_minutes,
+      startDate: new Date(r.available_from).getTime(),
+      endDate: new Date(r.available_until).getTime(),
+      status: computeTurmaExamStatusFromRow(r),
+      createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
+    });
+    for (const a of attempts) {
+      grades.push({
+        id: a.id,
+        turmaExamId: r.id,
+        studentId: a.student_id,
+        totalPoints: totalQ,
+        earnedPoints: a.score,
+        grade: totalQ > 0 ? (a.score / totalQ) * 10 : 0,
+        status: 'finalizada',
+        startedAt: new Date(a.completed_at).getTime(),
+        finishedAt: new Date(a.completed_at).getTime(),
+      });
+    }
+  }
+  return { items, grades };
+}
+
+function toDateTimeLocalValue(value?: number | string | Date | null): string {
+  if (value === null || value === undefined || value === '') return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
 
 export default function ProvasGestao() {
   const [activeTab, setActiveTab] = useState<Tab>('exams');
@@ -89,6 +155,8 @@ export default function ProvasGestao() {
   const [gradeStatsFilter, setGradeStatsFilter] = useState<'approved' | 'below_avg' | 'recovery' | 'reproved' | null>(null);
   const [questionFilterDisciplina, setQuestionFilterDisciplina] = useState('');
   const [questionFilterCourse, setQuestionFilterCourse] = useState('');
+  const [turmaExamAllowedStudentIds, setTurmaExamAllowedStudentIds] = useState<string[]>([]);
+  const [turmaExamEnrollments, setTurmaExamEnrollments] = useState<StudentEnrollment[]>([]);
 
   // Forms
   const [showExamForm, setShowExamForm] = useState(false);
@@ -132,10 +200,14 @@ export default function ProvasGestao() {
     examTitle: '',
     disciplinaId: '',
     questionCount: '10',
+    maxAttempts: '1',
     duration: '60',
     startDate: '',
     endDate: ''
   });
+  /** Incluir no banco questões de disciplinas com o mesmo nome em outros cursos (escolha de cursos abaixo). */
+  const [turmaExamSharePoolByName, setTurmaExamSharePoolByName] = useState(false);
+  const [turmaExamSharePoolCourseIds, setTurmaExamSharePoolCourseIds] = useState<string[]>([]);
 
   const loadData = useCallback(async () => {
     setLoadingData(true);
@@ -198,44 +270,8 @@ export default function ProvasGestao() {
     }
     try {
       const rows = await getAllTurmaExams();
-      setTurmaExams(rows.map((r) => ({
-        id: r.id,
-        turmaId: r.turma_id,
-        examTitle: r.title,
-        disciplinaId: r.disciplina_id,
-        questionCount: r.total_questions,
-        totalPoints: r.total_questions * 10,
-        duration: r.duration_minutes,
-        startDate: new Date(r.available_from).getTime(),
-        endDate: new Date(r.available_until).getTime(),
-        status: (() => {
-          const now = Date.now();
-          const start = new Date(r.available_from).getTime();
-          const end = new Date(r.available_until).getTime();
-          if (now < start) return 'agendada';
-          if (now > end) return 'finalizada';
-          return 'em-andamento';
-        })() as 'agendada' | 'em-andamento' | 'finalizada',
-        createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
-      })));
-      const grades: StudentGradeItem[] = [];
-      for (const r of rows) {
-        const attempts = await getAttemptsForExam(r.id);
-        const totalQ = r.total_questions || 10;
-        for (const a of attempts) {
-          grades.push({
-            id: a.id,
-            turmaExamId: r.id,
-            studentId: a.student_id,
-            totalPoints: totalQ,
-            earnedPoints: a.score,
-            grade: totalQ > 0 ? (a.score / totalQ) * 10 : 0,
-            status: 'finalizada',
-            startedAt: new Date(a.completed_at).getTime(),
-            finishedAt: new Date(a.completed_at).getTime()
-          });
-        }
-      }
+      const { items, grades } = await buildTurmaExamListAndGrades(rows);
+      setTurmaExams(items);
       setStudentGrades(grades);
     } catch (e) {
       console.error('Erro ao carregar provas por turma:', e);
@@ -286,6 +322,25 @@ export default function ProvasGestao() {
     });
     return () => { cancelled = true; };
   }, [activeTab, manualGradeTurmaId]);
+
+  // Carregar alunos da turma para liberação individual da prova por turma.
+  useEffect(() => {
+    if (!showTurmaExamForm || !turmaExamFormData.turmaId) {
+      setTurmaExamEnrollments([]);
+      return;
+    }
+    let cancelled = false;
+    getEnrollmentsByTurma(turmaExamFormData.turmaId).then((rows) => {
+      if (!cancelled) setTurmaExamEnrollments(rows);
+    });
+    return () => { cancelled = true; };
+  }, [showTurmaExamForm, turmaExamFormData.turmaId]);
+
+  useEffect(() => {
+    if (!turmaExamFormData.turmaId) return;
+    const validIds = new Set(turmaExamEnrollments.map((e) => e.student_id));
+    setTurmaExamAllowedStudentIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [turmaExamFormData.turmaId, turmaExamEnrollments]);
 
   const openVerNotasModal = async (turmaExam: TurmaExamItem) => {
     setVerNotasModalExam(turmaExam);
@@ -494,6 +549,64 @@ Algumas questões podem se repetir entre tentativas.`);
     return list;
   }, [turmaExamFormData.courseId, turmaExamFormData.turmaId, disciplinas, turmasComDisciplinaIds]);
 
+  const turmaExamNamesakeOtherCourses = useMemo(() => {
+    const sel = disciplinas.find((d) => d.id === turmaExamFormData.disciplinaId);
+    if (!sel?.courseId) return [] as { courseId: string; courseName: string; disciplinaId: string }[];
+    const key = normalizeDisciplinaNameKey(sel.name);
+    const map = new Map<string, { courseId: string; courseName: string; disciplinaId: string }>();
+    for (const d of disciplinas) {
+      if (d.id === sel.id) continue;
+      if (!d.courseId || d.courseId === sel.courseId) continue;
+      if (normalizeDisciplinaNameKey(d.name) !== key) continue;
+      if (!map.has(d.courseId)) {
+        map.set(d.courseId, {
+          courseId: d.courseId,
+          courseName: courses.find((c) => c.id === d.courseId)?.name ?? d.courseId,
+          disciplinaId: d.id
+        });
+      }
+    }
+    return [...map.values()];
+  }, [disciplinas, courses, turmaExamFormData.disciplinaId]);
+
+  const turmaExamQuestionPoolDisciplinaIds = useMemo(() => {
+    const selId = turmaExamFormData.disciplinaId;
+    if (!selId) return [] as string[];
+    if (!turmaExamSharePoolByName || turmaExamSharePoolCourseIds.length === 0) return [selId];
+    const extra = turmaExamNamesakeOtherCourses
+      .filter((x) => turmaExamSharePoolCourseIds.includes(x.courseId))
+      .map((x) => x.disciplinaId);
+    return [...new Set([selId, ...extra])];
+  }, [
+    turmaExamFormData.disciplinaId,
+    turmaExamSharePoolByName,
+    turmaExamSharePoolCourseIds,
+    turmaExamNamesakeOtherCourses
+  ]);
+
+  const turmaExamPoolDisciplinaIdSet = useMemo(
+    () => new Set(turmaExamQuestionPoolDisciplinaIds),
+    [turmaExamQuestionPoolDisciplinaIds]
+  );
+
+  const turmaExamStudents = useMemo(() => {
+    if (!turmaExamFormData.turmaId) return [] as StudentItem[];
+    const ids = new Set(turmaExamEnrollments.map((e) => e.student_id));
+    return students.filter((s) => ids.has(s.id));
+  }, [turmaExamFormData.turmaId, turmaExamEnrollments, students]);
+
+  const turmaExamAvailableQuestions = useMemo(
+    () => questions.filter((q) => turmaExamPoolDisciplinaIdSet.has(q.disciplinaId)).length,
+    [questions, turmaExamPoolDisciplinaIdSet]
+  );
+
+  const turmaExamQuestionCountNum = Math.max(1, parseInt(turmaExamFormData.questionCount || '1', 10) || 1);
+  const turmaExamSelectedAttemptsNum = Math.max(1, parseInt(turmaExamFormData.maxAttempts || '1', 10) || 1);
+  const turmaExamMaxPossibleAttempts = Math.max(
+    1,
+    Math.floor(turmaExamAvailableQuestions / turmaExamQuestionCountNum) || 1
+  );
+
   const handleTurmaExamSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
@@ -508,10 +621,16 @@ Algumas questões podem se repetir entre tentativas.`);
     }
 
     const questionCount = parseInt(turmaExamFormData.questionCount);
-    const availableQuestions = questions.filter(q => q.disciplinaId === turmaExamFormData.disciplinaId);
+    const availableQuestions = questions.filter((q) => turmaExamPoolDisciplinaIdSet.has(q.disciplinaId));
+    const maxAttempts = Math.max(1, parseInt(turmaExamFormData.maxAttempts || '1', 10) || 1);
 
     if (availableQuestions.length < questionCount) {
       alert(`Não há questões suficientes! Disponível: ${availableQuestions.length}, Solicitado: ${questionCount}`);
+      return;
+    }
+    const maxPossibleAttempts = Math.max(1, Math.floor(availableQuestions.length / Math.max(1, questionCount)) || 1);
+    if (maxAttempts > maxPossibleAttempts) {
+      alert(`Tentativas acima do permitido para o banco de questões.\nDisponível: ${availableQuestions.length} questões\nQuestões por tentativa: ${questionCount}\nMáximo de tentativas possível: ${maxPossibleAttempts}`);
       return;
     }
 
@@ -525,7 +644,10 @@ Algumas questões podem se repetir entre tentativas.`);
       title: turmaExamFormData.examTitle.trim(),
       turma_id: turmaExamFormData.turmaId,
       disciplina_id: turmaExamFormData.disciplinaId,
+      question_pool_disciplina_ids:
+        turmaExamQuestionPoolDisciplinaIds.length > 1 ? turmaExamQuestionPoolDisciplinaIds : null,
       total_questions: questionCount,
+      max_attempts: maxAttempts,
       duration_minutes: parseInt(turmaExamFormData.duration),
       available_from: availableFrom,
       available_until: availableUntil,
@@ -537,34 +659,33 @@ Algumas questões podem se repetir entre tentativas.`);
       return;
     }
 
+    const turmaEnrollmentStudentIds = new Set(turmaExamEnrollments.map((e) => e.student_id));
+    const normalizedAllowed = [...new Set(turmaExamAllowedStudentIds.filter((id) => turmaEnrollmentStudentIds.has(id)))];
+    const allowedResult = await replaceTurmaExamAllowedStudents(saved.id, normalizedAllowed);
+    if (!allowedResult.ok) {
+      if (allowedResult.missingTable) {
+        alert(
+          'A prova foi salva, mas a liberação individual não pôde ser gravada: a tabela turma_exam_allowed_students ainda não existe no seu Supabase.\n\n' +
+            'Correção: no Dashboard do Supabase → SQL → New query, execute o arquivo do projeto:\n' +
+            'supabase-turma-exam-allowed-students.sql\n\n' +
+            'Depois disso, abra de novo a prova e salve a lista de alunos.'
+        );
+      } else {
+        alert('Prova salva, mas houve erro ao salvar a liberação individual de alunos.');
+      }
+    }
+
     const rows = await getAllTurmaExams();
-    setTurmaExams(rows.map((r) => ({
-      id: r.id,
-      turmaId: r.turma_id,
-      examTitle: r.title,
-      disciplinaId: r.disciplina_id,
-      questionCount: r.total_questions,
-      totalPoints: r.total_questions * 10,
-      duration: r.duration_minutes,
-      startDate: new Date(r.available_from).getTime(),
-      endDate: new Date(r.available_until).getTime(),
-      status: (() => {
-        const now = Date.now();
-        const s = new Date(r.available_from).getTime();
-        const e = new Date(r.available_until).getTime();
-        if (now < s) return 'agendada';
-        if (now > e) return 'finalizada';
-        return 'em-andamento';
-      })() as 'agendada' | 'em-andamento' | 'finalizada',
-      createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
-    })));
+    const { items, grades } = await buildTurmaExamListAndGrades(rows);
+    setTurmaExams(items);
+    setStudentGrades(grades);
 
     const turmaNome = getTurmaNameById(turmaExamFormData.turmaId);
     const wasEditingTurmaExam = Boolean(editingTurmaExam);
     logGestaoAuditoria(
       wasEditingTurmaExam ? 'Edição' : 'Criação',
       'Provas — prova da turma',
-      `${wasEditingTurmaExam ? 'Atualizou' : 'Agendou'} "${turmaExamFormData.examTitle.trim()}" · turma ${turmaNome} · ${questionCount} questões`
+      `${wasEditingTurmaExam ? 'Atualizou' : 'Agendou'} "${turmaExamFormData.examTitle.trim()}" · turma ${turmaNome} · ${questionCount} questões${normalizedAllowed.length > 0 ? ` · liberação individual (${normalizedAllowed.length} aluno(s))` : ' · liberada para turma toda'}`
     );
     alert(`Prova da turma ${wasEditingTurmaExam ? 'atualizada' : 'criada'} com sucesso! ${questionCount} questões selecionadas automaticamente.`);
     resetTurmaExamForm();
@@ -577,10 +698,15 @@ Algumas questões podem se repetir entre tentativas.`);
       examTitle: '',
       disciplinaId: '',
       questionCount: '10',
+      maxAttempts: '1',
       duration: '60',
       startDate: '',
       endDate: ''
     });
+    setTurmaExamSharePoolByName(false);
+    setTurmaExamSharePoolCourseIds([]);
+    setTurmaExamAllowedStudentIds([]);
+    setTurmaExamEnrollments([]);
     setEditingTurmaExam(null);
     setShowTurmaExamForm(false);
   };
@@ -593,8 +719,8 @@ Algumas questões podem se repetir entre tentativas.`);
       disciplinaId: exam.disciplinaId,
       courseId: exam.courseId || '',
       duration: exam.duration.toString(),
-      startDate: exam.startDate ? new Date(exam.startDate).toISOString().slice(0, 16) : '',
-      endDate: exam.endDate ? new Date(exam.endDate).toISOString().slice(0, 16) : '',
+      startDate: toDateTimeLocalValue(exam.startDate),
+      endDate: toDateTimeLocalValue(exam.endDate),
       maxAttempts: exam.maxAttempts?.toString() || '3',
       examValue: exam.examValue?.toString() || '10', // Novo campo
       shuffleQuestions: exam.shuffleQuestions ?? true,
@@ -740,7 +866,20 @@ Algumas questões podem se repetir entre tentativas.`);
     return list;
   }, [filteredQuestions, questionFilterDisciplina, questionFilterCourse, disciplinas]);
   const filteredTurmaExams = filterText.trim()
-    ? turmaExams.filter(te => match(filterText, te.examTitle, getTurmaNameById(te.turmaId), getDisciplinaNameById(te.disciplinaId), te.questionCount, te.duration, te.status, new Date(te.startDate).toLocaleDateString('pt-BR')))
+    ? turmaExams.filter((te) =>
+        match(
+          filterText,
+          te.examTitle,
+          getTurmaNameById(te.turmaId),
+          getDisciplinaNameById(te.disciplinaId),
+          te.questionCount,
+          te.maxAttempts,
+          te.registeredAttemptsCount,
+          te.duration,
+          te.status,
+          new Date(te.startDate).toLocaleDateString('pt-BR')
+        )
+      )
     : turmaExams;
 
   const displayedTurmaExams = turmaExamFilterStatus
@@ -917,8 +1056,15 @@ Algumas questões podem se repetir entre tentativas.`);
   };
 
   // Função para verificar se há questões suficientes
-  const getQuestionBankStatus = (disciplinaId: string, examValue: number, maxAttempts: number) => {
-    const availableQuestions = questions.filter(q => q.disciplinaId === disciplinaId).length;
+  const getQuestionBankStatus = (
+    disciplinaId: string,
+    examValue: number,
+    maxAttempts: number,
+    poolDisciplinaIds?: string[] | null
+  ) => {
+    const pool = poolDisciplinaIds?.length ? poolDisciplinaIds : [disciplinaId];
+    const set = new Set(pool);
+    const availableQuestions = questions.filter((q) => set.has(q.disciplinaId)).length;
     const neededQuestions = examValue * maxAttempts;
     
     if (availableQuestions === 0) {
@@ -933,18 +1079,32 @@ Algumas questões podem se repetir entre tentativas.`);
   };
 
   // Handlers for turma exams
-  const handleEditTurmaExam = (turmaExam: TurmaExamItem) => {
+  const handleEditTurmaExam = async (turmaExam: TurmaExamItem) => {
     const turma = turmas.find((t) => t.id === turmaExam.turmaId);
+    const pool = turmaExam.questionPoolDisciplinaIds;
+    const extraIds = pool?.filter((id) => id !== turmaExam.disciplinaId) ?? [];
+    const extraCourseIds = [
+      ...new Set(
+        extraIds
+          .map((id) => disciplinas.find((d) => d.id === id)?.courseId)
+          .filter((cid): cid is string => Boolean(cid))
+      )
+    ];
+    setTurmaExamSharePoolByName(extraCourseIds.length > 0);
+    setTurmaExamSharePoolCourseIds(extraCourseIds);
     setTurmaExamFormData({
       courseId: turma?.courseId || '',
       turmaId: turmaExam.turmaId,
       examTitle: turmaExam.examTitle,
       disciplinaId: turmaExam.disciplinaId,
       questionCount: turmaExam.questionCount.toString(),
+      maxAttempts: turmaExam.maxAttempts.toString(),
       duration: turmaExam.duration.toString(),
-      startDate: new Date(turmaExam.startDate).toISOString().slice(0, 16),
-      endDate: new Date(turmaExam.endDate).toISOString().slice(0, 16)
+      startDate: toDateTimeLocalValue(turmaExam.startDate),
+      endDate: toDateTimeLocalValue(turmaExam.endDate)
     });
+    const allowedIds = await getTurmaExamAllowedStudentIds(turmaExam.id);
+    setTurmaExamAllowedStudentIds(allowedIds);
     setEditingTurmaExam(turmaExam);
     setShowTurmaExamForm(true);
   };
@@ -1010,7 +1170,10 @@ Algumas questões podem se repetir entre tentativas.`);
           )}
           {activeTab === 'turma-exams' && (
             <button
-              onClick={() => setShowTurmaExamForm(true)}
+              onClick={() => {
+                resetTurmaExamForm();
+                setShowTurmaExamForm(true);
+              }}
               className="px-4 py-2 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:from-green-600 hover:to-green-700 transition-all"
             >
               + Nova Prova da Turma
@@ -1635,12 +1798,27 @@ Algumas questões podem se repetir entre tentativas.`);
                   type="text"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
-                  placeholder="Título, turma, disciplina, status..."
+                  placeholder="Título, turma, disciplina, questões, tentativas, liberadas, status..."
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                 />
                 {(filterText.trim() || turmaExamFilterStatus) && (
                   <p className="text-xs text-gray-500 mt-1">{displayedTurmaExams.length} de {turmaExams.length} resultado(s)</p>
                 )}
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-medium text-gray-600">Legenda:</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-200">
+                    <span className="w-2 h-2 rounded-full bg-green-500" />
+                    Banco OK
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    No limite
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
+                    <span className="w-2 h-2 rounded-full bg-red-500" />
+                    Insuficiente
+                  </span>
+                </div>
               </div>
               <div className="max-h-[60vh] overflow-y-auto overflow-x-auto">
               <table className="w-full">
@@ -1649,15 +1827,28 @@ Algumas questões podem se repetir entre tentativas.`);
                     <th className="px-6 py-3 text-left text-sm font-medium">Título</th>
                     <th className="px-6 py-3 text-left text-sm font-medium">Turma</th>
                     <th className="px-6 py-3 text-left text-sm font-medium">Disciplina</th>
-                    <th className="px-6 py-3 text-left text-sm font-medium">Questões</th>
+                    <th className="px-6 py-3 text-left text-sm font-medium">Questões / Tentativas</th>
                     <th className="px-6 py-3 text-left text-sm font-medium">Duração</th>
                     <th className="px-6 py-3 text-left text-sm font-medium">Status</th>
                     <th className="px-6 py-3 text-left text-sm font-medium">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {displayedTurmaExams.map((turmaExam) => (
-                    <tr key={turmaExam.id} className="hover:bg-green-50">
+                  {displayedTurmaExams.map((turmaExam) => {
+                    const bank = getQuestionBankStatus(
+                      turmaExam.disciplinaId,
+                      turmaExam.questionCount,
+                      turmaExam.maxAttempts,
+                      turmaExam.questionPoolDisciplinaIds
+                    );
+                    const rowClass =
+                      bank.status === 'insufficient' || bank.status === 'empty'
+                        ? 'bg-red-50 hover:bg-red-100'
+                        : bank.status === 'warning'
+                          ? 'bg-amber-50 hover:bg-amber-100'
+                          : 'hover:bg-green-50';
+                    return (
+                    <tr key={turmaExam.id} className={rowClass}>
                       <td className="px-6 py-4">
                         <div className="font-medium text-gray-900">{turmaExam.examTitle}</div>
                       </td>
@@ -1668,7 +1859,19 @@ Algumas questões podem se repetir entre tentativas.`);
                         {getDisciplinaNameById(turmaExam.disciplinaId)}
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
-                        {turmaExam.questionCount} questões
+                        <div>{turmaExam.questionCount} questões</div>
+                        <div className="text-xs text-gray-500">até {turmaExam.maxAttempts} tentativa(s)</div>
+                        <div
+                          className="text-xs text-gray-600 mt-0.5"
+                          title="Total de tentativas já registradas (cada envio concluído no portal conta como uma)."
+                        >
+                          {turmaExam.registeredAttemptsCount} tentativa(s) liberada(s)
+                        </div>
+                        {bank.status !== 'ok' && (
+                          <div className={`text-xs mt-1 font-medium ${bank.color}`}>
+                            ⚠ Banco: {bank.message}
+                          </div>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
                         {turmaExam.duration} min
@@ -1707,7 +1910,8 @@ Algumas questões podem se repetir entre tentativas.`);
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
               </div>
@@ -2720,7 +2924,7 @@ Algumas questões podem se repetir entre tentativas.`);
       {/* Modal Nova Prova da Turma — largura reduzida para evitar espaços vazios; X de fechar no canto */}
       <Modal
         open={showTurmaExamForm}
-        onClose={() => setShowTurmaExamForm(false)}
+        onClose={resetTurmaExamForm}
         title={editingTurmaExam ? 'Editar Prova da Turma' : 'Nova Prova da Turma'}
         maxWidth="md"
       >
@@ -2747,12 +2951,16 @@ Algumas questões podem se repetir entre tentativas.`);
                 </label>
                 <select
                   value={turmaExamFormData.courseId}
-                  onChange={(e) => setTurmaExamFormData(prev => ({
-                    ...prev,
-                    courseId: e.target.value,
-                    disciplinaId: '',
-                    turmaId: ''
-                  }))}
+                  onChange={(e) => {
+                    setTurmaExamSharePoolByName(false);
+                    setTurmaExamSharePoolCourseIds([]);
+                    setTurmaExamFormData(prev => ({
+                      ...prev,
+                      courseId: e.target.value,
+                      disciplinaId: '',
+                      turmaId: ''
+                    }));
+                  }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 bg-white text-gray-900"
                   required
                 >
@@ -2769,15 +2977,20 @@ Algumas questões podem se repetir entre tentativas.`);
                 </label>
                 <select
                   value={turmaExamFormData.disciplinaId}
-                  onChange={(e) => setTurmaExamFormData(prev => ({
-                    ...prev,
-                    disciplinaId: e.target.value,
-                    turmaId: prev.turmaId ? (() => {
-                      const turma = turmasComDisciplinaIds.find((t) => t.id === prev.turmaId);
-                      const ids = turma?.disciplinaIds ?? (turma?.disciplinaId ? [turma.disciplinaId] : []);
-                      return ids.includes(e.target.value) ? prev.turmaId : '';
-                    })() : ''
-                  }))}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setTurmaExamSharePoolByName(false);
+                    setTurmaExamSharePoolCourseIds([]);
+                    setTurmaExamFormData(prev => ({
+                      ...prev,
+                      disciplinaId: v,
+                      turmaId: prev.turmaId ? (() => {
+                        const turma = turmasComDisciplinaIds.find((t) => t.id === prev.turmaId);
+                        const ids = turma?.disciplinaIds ?? (turma?.disciplinaId ? [turma.disciplinaId] : []);
+                        return ids.includes(v) ? prev.turmaId : '';
+                      })() : ''
+                    }));
+                  }}
                   disabled={!turmaExamFormData.courseId}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 bg-white text-gray-900 disabled:bg-gray-100"
                   required
@@ -2794,6 +3007,56 @@ Algumas questões podem se repetir entre tentativas.`);
                 )}
               </div>
 
+              {turmaExamFormData.disciplinaId && turmaExamNamesakeOtherCourses.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-sm">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-1 rounded border-gray-300"
+                      checked={turmaExamSharePoolByName}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setTurmaExamSharePoolByName(on);
+                        if (on) {
+                          setTurmaExamSharePoolCourseIds(turmaExamNamesakeOtherCourses.map((x) => x.courseId));
+                        } else {
+                          setTurmaExamSharePoolCourseIds([]);
+                        }
+                      }}
+                    />
+                    <span>
+                      <span className="font-medium text-gray-800">Ampliar banco de questões</span>
+                      <span className="block text-xs text-gray-600 mt-0.5">
+                        Incluir questões cadastradas na mesma disciplina (mesmo nome) em outros cursos. Marque abaixo quais cursos entram no pool — a prova continua vinculada à disciplina e turma que você escolheu.
+                      </span>
+                    </span>
+                  </label>
+                  {turmaExamSharePoolByName && (
+                    <div className="mt-3 pl-6 space-y-2 border-t border-amber-200/80 pt-2">
+                      <p className="text-xs font-medium text-gray-700">Cursos adicionais no pool:</p>
+                      {turmaExamNamesakeOtherCourses.map((row) => {
+                        const checked = turmaExamSharePoolCourseIds.includes(row.courseId);
+                        return (
+                          <label key={row.courseId} className="flex items-center gap-2 cursor-pointer text-xs text-gray-800">
+                            <input
+                              type="checkbox"
+                              className="rounded border-gray-300"
+                              checked={checked}
+                              onChange={() => {
+                                setTurmaExamSharePoolCourseIds((prev) =>
+                                  checked ? prev.filter((id) => id !== row.courseId) : [...prev, row.courseId]
+                                );
+                              }}
+                            />
+                            {row.courseName}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Turma *
@@ -2805,6 +3068,11 @@ Algumas questões podem se repetir entre tentativas.`);
                     const turma = turmasComDisciplinaIds.find((t) => t.id === newTurmaId);
                     const ids = turma?.disciplinaIds ?? (turma?.disciplinaId ? [turma.disciplinaId] : []);
                     const keepDisciplina = !turmaExamFormData.disciplinaId || ids.includes(turmaExamFormData.disciplinaId);
+                    setTurmaExamAllowedStudentIds([]);
+                    if (!keepDisciplina) {
+                      setTurmaExamSharePoolByName(false);
+                      setTurmaExamSharePoolCourseIds([]);
+                    }
                     setTurmaExamFormData(prev => ({
                       ...prev,
                       turmaId: newTurmaId,
@@ -2828,6 +3096,66 @@ Algumas questões podem se repetir entre tentativas.`);
               </div>
 
               <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2 border border-green-100 rounded-lg p-3 bg-green-50/50">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Liberação da prova
+                  </label>
+                  <p className="text-xs text-gray-600 mb-2">
+                    Se não selecionar nenhum aluno, a prova fica liberada para toda a turma.
+                  </p>
+                  {!turmaExamFormData.turmaId ? (
+                    <p className="text-xs text-gray-500">Selecione a turma para liberar individualmente.</p>
+                  ) : turmaExamStudents.length === 0 ? (
+                    <p className="text-xs text-gray-500">Nenhum aluno matriculado nesta turma.</p>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2 mb-2">
+                        <button
+                          type="button"
+                          onClick={() => setTurmaExamAllowedStudentIds(turmaExamStudents.map((s) => s.id))}
+                          className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                        >
+                          Selecionar todos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTurmaExamAllowedStudentIds([])}
+                          className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                        >
+                          Liberar turma toda
+                        </button>
+                        <span className="text-xs text-gray-600">
+                          {turmaExamAllowedStudentIds.length === 0
+                            ? 'Turma inteira'
+                            : `${turmaExamAllowedStudentIds.length} aluno(s) selecionado(s)`}
+                        </span>
+                      </div>
+                      <div className="max-h-32 overflow-y-auto border border-gray-200 rounded bg-white p-2 space-y-1">
+                        {turmaExamStudents.map((student) => {
+                          const checked = turmaExamAllowedStudentIds.includes(student.id);
+                          return (
+                            <label key={student.id} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setTurmaExamAllowedStudentIds((prev) => (
+                                    e.target.checked
+                                      ? [...new Set([...prev, student.id])]
+                                      : prev.filter((id) => id !== student.id)
+                                  ));
+                                }}
+                                className="rounded border-gray-300 text-green-600 focus:ring-green-500"
+                              />
+                              <span>{student.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Número de Questões *
@@ -2835,7 +3163,19 @@ Algumas questões podem se repetir entre tentativas.`);
                   <input
                     type="number"
                     value={turmaExamFormData.questionCount}
-                    onChange={(e) => setTurmaExamFormData(prev => ({ ...prev, questionCount: e.target.value }))}
+                    onChange={(e) => {
+                      const nextQuestionCount = Math.max(1, parseInt(e.target.value || '1', 10) || 1);
+                      const nextMaxPossible = Math.max(
+                        1,
+                        Math.floor(turmaExamAvailableQuestions / nextQuestionCount) || 1
+                      );
+                      const currentAttempts = Math.max(1, parseInt(turmaExamFormData.maxAttempts || '1', 10) || 1);
+                      setTurmaExamFormData((prev) => ({
+                        ...prev,
+                        questionCount: String(nextQuestionCount),
+                        maxAttempts: String(Math.min(currentAttempts, nextMaxPossible)),
+                      }));
+                    }}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
                     min="1"
                     max="50"
@@ -2843,7 +3183,48 @@ Algumas questões podem se repetir entre tentativas.`);
                   />
                   {turmaExamFormData.disciplinaId && (
                     <p className="text-xs text-gray-500 mt-1">
-                      {questions.filter(q => q.disciplinaId === turmaExamFormData.disciplinaId).length} questões disponíveis
+                      {turmaExamAvailableQuestions} questões disponíveis
+                      {turmaExamQuestionPoolDisciplinaIds.length > 1 && (
+                        <span className="block text-amber-800 mt-0.5">
+                          (contando {turmaExamQuestionPoolDisciplinaIds.length} disciplinas no pool — homônimos em outros cursos)
+                        </span>
+                      )}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Tentativas permitidas *
+                  </label>
+                  <input
+                    type="number"
+                    value={turmaExamFormData.maxAttempts}
+                    onChange={(e) => {
+                      const next = Math.max(1, parseInt(e.target.value || '1', 10) || 1);
+                      setTurmaExamFormData((prev) => ({
+                        ...prev,
+                        maxAttempts: String(Math.min(next, turmaExamMaxPossibleAttempts)),
+                      }));
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
+                    min="1"
+                    max={Math.max(1, turmaExamMaxPossibleAttempts)}
+                    required
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Máximo possível agora: {turmaExamMaxPossibleAttempts} tentativa(s) ({turmaExamAvailableQuestions} questões ÷ {turmaExamQuestionCountNum} por tentativa)
+                  </p>
+                  {turmaExamFormData.disciplinaId && turmaExamAvailableQuestions < turmaExamQuestionCountNum && (
+                    <p className="text-xs text-red-600 mt-1 font-medium">
+                      Banco insuficiente para 1 tentativa com {turmaExamQuestionCountNum} questões.
+                    </p>
+                  )}
+                  {turmaExamFormData.disciplinaId &&
+                    turmaExamAvailableQuestions >= turmaExamQuestionCountNum &&
+                    turmaExamSelectedAttemptsNum >= turmaExamMaxPossibleAttempts && (
+                    <p className="text-xs text-amber-600 mt-1 font-medium">
+                      No limite do banco de questões para esta configuração.
                     </p>
                   )}
                 </div>

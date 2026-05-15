@@ -110,6 +110,8 @@ export default function Recados() {
   
   // Modal de status de leitura
   const [readStatusModal, setReadStatusModal] = useState<{ recadoId: string; title: string } | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [quickFilter, setQuickFilter] = useState<'all' | 'teacher' | 'student' | 'with_attachment'>('all');
 
   /** Edição de recado já enviado */
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -380,6 +382,25 @@ export default function Recados() {
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
+
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const filteredRecados = recados.filter((r) => {
+      if (quickFilter === 'teacher' && r.audience !== 'teacher') return false;
+      if (quickFilter === 'student' && r.audience !== 'student') return false;
+      if (quickFilter === 'with_attachment' && !r.attachment_name) return false;
+      if (!normalizedSearch) return true;
+      
+        const parsed = parseBodyAndLinks(r.body || '');
+        const haystack = [
+          r.title,
+          parsed.text,
+          getTargetTypeLabel(r.target_type),
+          r.attachment_name || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(normalizedSearch);
+    });
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -707,16 +728,76 @@ export default function Recados() {
       </form>
 
       <div className="mt-8">
-        <h2 className="text-lg font-semibold text-gray-800 mb-4">Recados enviados</h2>
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-4">
+          <h2 className="text-lg font-semibold text-gray-800">Recados enviados</h2>
+          <div className="w-full sm:w-80">
+            <label className="block text-xs font-medium text-gray-600 mb-1">Filtrar recados</label>
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Digite título, mensagem ou destino..."
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent text-sm"
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 mb-4">
+          <button
+            type="button"
+            onClick={() => setQuickFilter('all')}
+            className={`px-3 py-1.5 rounded-full text-sm border transition-colors ${
+              quickFilter === 'all'
+                ? 'bg-orange-500 text-white border-orange-500'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            Todos
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickFilter('teacher')}
+            className={`px-3 py-1.5 rounded-full text-sm border transition-colors ${
+              quickFilter === 'teacher'
+                ? 'bg-orange-500 text-white border-orange-500'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            Professores
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickFilter('student')}
+            className={`px-3 py-1.5 rounded-full text-sm border transition-colors ${
+              quickFilter === 'student'
+                ? 'bg-orange-500 text-white border-orange-500'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            Alunos
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickFilter('with_attachment')}
+            className={`px-3 py-1.5 rounded-full text-sm border transition-colors ${
+              quickFilter === 'with_attachment'
+                ? 'bg-orange-500 text-white border-orange-500'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            Com anexo
+          </button>
+        </div>
         {loading ? (
           <div className="flex justify-center py-8">
             <div className="animate-spin w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full" />
           </div>
         ) : recados.length === 0 ? (
           <p className="text-gray-500 py-6">Nenhum recado ainda.</p>
+        ) : filteredRecados.length === 0 ? (
+          <p className="text-gray-500 py-6">Nenhum recado encontrado para o filtro informado.</p>
         ) : (
           <ul className="space-y-4">
-            {recados.map((r) => (
+            {filteredRecados.map((r) => (
               <li
                 key={r.id}
                 className={`p-4 bg-white rounded-xl border shadow-sm flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 ${

@@ -17,6 +17,7 @@ import { supabase } from '../../../lib/supabase';
 import type {
   SchoolSettings,
   EventTypeConfig,
+  AgendaStatusConfig,
   ContactChannelConfig,
   WhatsAppTemplate,
   EnrollmentProgramTypeConfig,
@@ -34,6 +35,20 @@ const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'online', label: 'Online', hasLink: true, hasRoom: false },
   { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
 ];
+const DEFAULT_AGENDA_EVENT_STATUSES: AgendaStatusConfig[] = [
+  { value: 'agendado', label: 'Agendada', color: '#f59e0b' },
+  { value: 'concluido', label: 'Aula dada', color: '#16a34a' },
+  { value: 'cancelado', label: 'Cancelada', color: '#ef4444' },
+];
+
+function normalizeToken(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '_');
+}
 
 function dedupeEnrollmentTypeConfig(
   list: EnrollmentProgramTypeConfig[] | undefined | null
@@ -64,6 +79,7 @@ const DEFAULT_SETTINGS: SchoolSettings = {
   agenda_start_hour: 7,
   agenda_end_hour: 22,
   event_types: DEFAULT_EVENT_TYPES,
+  agenda_event_statuses: DEFAULT_AGENDA_EVENT_STATUSES,
   period_label: 'Semestre',
   period_count: 2,
   login_banner_image_url: '',
@@ -138,6 +154,27 @@ export default function ConfigEscolaPage() {
           }
         } else if (!Array.isArray(merged.event_types)) {
           merged.event_types = DEFAULT_EVENT_TYPES;
+        }
+        // Parse agenda_event_statuses
+        if (typeof (data as { agenda_event_statuses?: unknown }).agenda_event_statuses === 'string') {
+          try {
+            const arr = JSON.parse((data as { agenda_event_statuses: string }).agenda_event_statuses);
+            merged.agenda_event_statuses = Array.isArray(arr) ? arr : DEFAULT_SETTINGS.agenda_event_statuses;
+          } catch {
+            merged.agenda_event_statuses = DEFAULT_SETTINGS.agenda_event_statuses;
+          }
+        } else if (!Array.isArray(merged.agenda_event_statuses)) {
+          merged.agenda_event_statuses = DEFAULT_SETTINGS.agenda_event_statuses;
+        }
+        merged.agenda_event_statuses = [
+          ...(merged.agenda_event_statuses || []).map((s) => ({
+            value: normalizeToken(s.value),
+            label: String(s.label || '').trim() || s.value,
+            color: /^#[0-9A-Fa-f]{6}$/.test(String(s.color || '').trim()) ? String(s.color).trim() : '#64748b',
+          })),
+        ];
+        for (const base of DEFAULT_AGENDA_EVENT_STATUSES) {
+          if (!merged.agenda_event_statuses.some((s) => s.value === base.value)) merged.agenda_event_statuses.push(base);
         }
         // Parse turma_shifts
         if (typeof (data as { turma_shifts?: unknown }).turma_shifts === 'string') {
@@ -261,6 +298,19 @@ export default function ConfigEscolaPage() {
       const eventTypesPayload = Array.isArray(settings.event_types)
         ? JSON.stringify(settings.event_types)
         : null;
+      const normalizedAgendaStatuses = Array.isArray(settings.agenda_event_statuses)
+        ? settings.agenda_event_statuses
+            .map((s) => ({
+              value: normalizeToken(s.value),
+              label: String(s.label || '').trim(),
+              color: /^#[0-9A-Fa-f]{6}$/.test(String(s.color || '').trim()) ? String(s.color).trim() : '#64748b',
+            }))
+            .filter((s) => s.value && s.label)
+        : [];
+      for (const base of DEFAULT_AGENDA_EVENT_STATUSES) {
+        if (!normalizedAgendaStatuses.some((s) => s.value === base.value)) normalizedAgendaStatuses.push(base);
+      }
+      const agendaEventStatusesPayload = JSON.stringify(normalizedAgendaStatuses);
       const turmaShiftsPayload = Array.isArray(settings.turma_shifts)
         ? JSON.stringify(settings.turma_shifts)
         : null;
@@ -280,6 +330,7 @@ export default function ConfigEscolaPage() {
         const payload = {
           ...settings,
           event_types: eventTypesPayload,
+          agenda_event_statuses: agendaEventStatusesPayload,
           turma_shifts: turmaShiftsPayload,
           turma_statuses: turmaStatusesPayload,
           enrollment_program_types: enrollmentProgramTypesPayload,
@@ -316,6 +367,7 @@ export default function ConfigEscolaPage() {
             agenda_start_hour: settings.agenda_start_hour ?? 7,
             agenda_end_hour: settings.agenda_end_hour ?? 22,
             event_types: eventTypesPayload,
+            agenda_event_statuses: agendaEventStatusesPayload,
             period_label: settings.period_label ?? 'Semestre',
             period_count: settings.period_count ?? 2,
             login_banner_image_url: settings.login_banner_image_url || null,
@@ -354,6 +406,14 @@ export default function ConfigEscolaPage() {
               merged.event_types = Array.isArray(arr) ? arr : DEFAULT_EVENT_TYPES;
             } catch {
               merged.event_types = DEFAULT_EVENT_TYPES;
+            }
+          }
+          if (typeof (inserted as { agenda_event_statuses?: unknown }).agenda_event_statuses === 'string') {
+            try {
+              const arr = JSON.parse((inserted as { agenda_event_statuses: string }).agenda_event_statuses);
+              merged.agenda_event_statuses = Array.isArray(arr) ? arr : DEFAULT_AGENDA_EVENT_STATUSES;
+            } catch {
+              merged.agenda_event_statuses = DEFAULT_AGENDA_EVENT_STATUSES;
             }
           }
           if (typeof (inserted as { contact_channels?: unknown }).contact_channels === 'string') {
@@ -1544,6 +1604,88 @@ export default function ConfigEscolaPage() {
                 >
                   <PlusIcon className="w-4 h-4" />
                   Adicionar tipo
+                </AccentButton>
+              </div>
+            </div>
+            <div className="mt-6">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Status da aula (Agenda)
+              </label>
+              <p className="text-xs text-gray-500 mb-2">
+                Edite os nomes, adicione novos status e escolha uma cor para identificação visual.
+              </p>
+              <div className="space-y-3">
+                {(settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES).map((st, idx) => (
+                  <div key={`${st.value}-${idx}`} className="flex flex-wrap items-center gap-2 p-3 bg-gray-50 rounded-lg">
+                    <input
+                      type="text"
+                      placeholder="Valor técnico (ex.: em_reposicao)"
+                      value={st.value}
+                      onChange={(e) => {
+                        const list = [...(settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES)];
+                        list[idx] = { ...list[idx], value: normalizeToken(e.target.value) };
+                        setSettings({ ...settings, agenda_event_statuses: list });
+                      }}
+                      className="w-44 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Rótulo (ex.: Em reposição)"
+                      value={st.label}
+                      onChange={(e) => {
+                        const list = [...(settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES)];
+                        list[idx] = { ...list[idx], label: e.target.value };
+                        setSettings({ ...settings, agenda_event_statuses: list });
+                      }}
+                      className="flex-1 min-w-[180px] px-2 py-1.5 border border-gray-300 rounded text-sm"
+                    />
+                    <input
+                      type="color"
+                      value={/^#[0-9A-Fa-f]{6}$/.test(st.color) ? st.color : '#64748b'}
+                      onChange={(e) => {
+                        const list = [...(settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES)];
+                        list[idx] = { ...list[idx], color: e.target.value };
+                        setSettings({ ...settings, agenda_event_statuses: list });
+                      }}
+                      className="h-9 w-12 cursor-pointer rounded border border-gray-300 bg-white p-0.5"
+                      title="Cor do status"
+                    />
+                    <input
+                      type="text"
+                      value={st.color}
+                      placeholder="#RRGGBB"
+                      onChange={(e) => {
+                        const list = [...(settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES)];
+                        list[idx] = { ...list[idx], color: e.target.value.trim() };
+                        setSettings({ ...settings, agenda_event_statuses: list });
+                      }}
+                      className="w-24 px-2 py-1.5 text-xs font-mono border border-gray-300 rounded-lg bg-white text-gray-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = (settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES)[idx];
+                        if (['agendado', 'concluido', 'cancelado'].includes(target.value)) return;
+                        const list = (settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES).filter((_, i) => i !== idx);
+                        setSettings({ ...settings, agenda_event_statuses: list });
+                      }}
+                      className="p-1.5 text-red-600 hover:bg-red-50 rounded disabled:opacity-40"
+                      title="Remover status"
+                      disabled={['agendado', 'concluido', 'cancelado'].includes(st.value)}
+                    >
+                      <TrashIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+                <AccentButton
+                  onClick={() => {
+                    const list = [...(settings.agenda_event_statuses || DEFAULT_AGENDA_EVENT_STATUSES), { value: `status_${Date.now()}`, label: 'Novo status', color: '#64748b' }];
+                    setSettings({ ...settings, agenda_event_statuses: list });
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5"
+                >
+                  <PlusIcon className="w-4 h-4" />
+                  Adicionar status
                 </AccentButton>
               </div>
             </div>

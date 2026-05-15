@@ -3,10 +3,11 @@ import { getCurrentUser } from '../lib/storage';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
 import { 
   getExams, getGrades, getDisciplinas, getStudents, getPortalStudentEnrollments, getTurmaExamsFromSupabase,
-  getTurmaExamById, getQuestionsByDisciplina, saveStudentExamAttempt, getStudentAttemptsForExam,
-  getExamQuestionsByIds,
+  getTurmaExamById, getExamQuestionsForDisciplinaPool, saveStudentExamAttempt, getStudentAttemptsForExam,
+  getExamQuestionsByIds, getTurmaExamAllowedStudentsForExams,
   type ExamItem, type GradeItem, type ExamQuestionRow, type StudentAttemptRow 
 } from '../lib/supabaseService';
+import { pickExamQuestionsForStudent } from '../lib/examQuestionPicker';
 import { useTheme } from '../contexts/ThemeContext';
 
 // Verifica se é role de aluno (aceita variações)
@@ -36,6 +37,15 @@ interface TurmaExamDisplay {
   passing_score?: number;
   attempts?: StudentAttemptRow[];
   grade?: never;
+}
+
+function isWithinExamWindow(availableFrom?: string | null, availableUntil?: string | null): boolean {
+  if (!availableFrom || !availableUntil) return false;
+  const now = Date.now();
+  const start = new Date(availableFrom).getTime();
+  const end = new Date(availableUntil).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end)) return false;
+  return now >= start && now <= end;
 }
 
 export default function StudentProvas() {
@@ -156,11 +166,22 @@ export default function StudentProvas() {
 
       const turmaIdsList = Array.from(allowedTurmaIds);
       const turmaExamsFromDb = await getTurmaExamsFromSupabase(turmaIdsList);
-      const turmaExamsScoped = turmaExamsFromDb.filter((te) =>
-        allowsDisciplinaInTurma(te.turma_id, te.disciplina_id)
-      );
+      const turmaExamsScoped = turmaExamsFromDb.filter((te) => allowsDisciplinaInTurma(te.turma_id, te.disciplina_id));
+      const allowedRows = await getTurmaExamAllowedStudentsForExams(turmaExamsScoped.map((te) => te.id));
+      const allowedByExam = new Map<string, Set<string>>();
+      for (const row of allowedRows) {
+        const cur = allowedByExam.get(row.exam_id) || new Set<string>();
+        cur.add(row.student_id);
+        allowedByExam.set(row.exam_id, cur);
+      }
+      const turmaExamsVisible = turmaExamsScoped.filter((te) => {
+        // Sem linhas de liberação individual = prova liberada para a turma toda.
+        const allowedSet = allowedByExam.get(te.id);
+        if (!allowedSet || allowedSet.size === 0) return true;
+        return Boolean(student?.id && allowedSet.has(student.id));
+      });
       const turmaExamsForStudent: TurmaExamDisplay[] = await Promise.all(
-        turmaExamsScoped.map(async (te) => {
+        turmaExamsVisible.map(async (te) => {
           const attempts = student ? await getStudentAttemptsForExam(student.id, te.id) : [];
           return {
             id: te.id,
@@ -422,7 +443,7 @@ export default function StudentProvas() {
                   <div className="mt-4 flex flex-wrap gap-3">
                     {isTurmaExam ? (
                       <>
-                        {(exam.status === 'agendada' || exam.status === 'em_andamento') && ((exam as TurmaExamDisplay).attempts?.length ?? 0) < ((exam as TurmaExamDisplay).max_attempts ?? 3) && (
+                        {exam.status === 'em_andamento' && ((exam as TurmaExamDisplay).attempts?.length ?? 0) < ((exam as TurmaExamDisplay).max_attempts ?? 3) && (
                           <button
                             type="button"
                             onClick={async () => {
@@ -430,10 +451,34 @@ export default function StudentProvas() {
                               setSelectedExamToRealizar(exam);
                               const full = await getTurmaExamById(te.id);
                               if (!full?.disciplina_id) return;
-                              const allQ = await getQuestionsByDisciplina(full.disciplina_id);
+                              if (!isWithinExamWindow(full.available_from, full.available_until)) {
+                                alert('Esta prova só pode ser respondida no dia e horário agendados.');
+                                await loadData();
+                                return;
+                              }
+                              const user = getCurrentUser();
+                              const isPreviewWithStudent = isPreviewMode && currentStudent;
+                              const studentsData = await getStudents();
+                              const studentId = isPreviewWithStudent
+                                ? currentStudent!.id
+                                : (user
+                                    ? studentsData.find((s: { user_id?: string }) => s.user_id === user.id)?.id
+                                    : undefined);
+                              if (!studentId) {
+                                alert('Não foi possível identificar seu cadastro de aluno. Fale com a secretaria.');
+                                return;
+                              }
+                              const pool =
+                                full.question_pool_disciplina_ids &&
+                                Array.isArray(full.question_pool_disciplina_ids) &&
+                                full.question_pool_disciplina_ids.length > 0
+                                  ? full.question_pool_disciplina_ids
+                                  : [full.disciplina_id];
+                              const allQ = await getExamQuestionsForDisciplinaPool(pool);
                               const n = Math.min(full.total_questions || 10, Math.max(1, allQ.length));
-                              const shuffled = [...allQ].sort(() => Math.random() - 0.5);
-                              const questions = shuffled.slice(0, n);
+                              const attemptIndex = te.attempts?.length ?? 0;
+                              const seed = `${full.id}:${studentId}:${attemptIndex}`;
+                              const questions = pickExamQuestionsForStudent(allQ, n, seed);
                               setExamScreen({ exam: te, questions, answers: [], submitting: false });
                             }}
                             className="px-4 py-2 bg-green-500/80 hover:bg-green-500 text-white rounded-lg font-medium transition-all"
@@ -676,6 +721,13 @@ export default function StudentProvas() {
                       studentId = studentsData.find((s) => s.user_id === user.id)?.id;
                     }
                     if (!studentId) return;
+                    const fullExam = await getTurmaExamById(examScreen.exam.id);
+                    if (!fullExam || !isWithinExamWindow(fullExam.available_from, fullExam.available_until)) {
+                      alert('O período desta prova expirou ou ainda não iniciou.');
+                      setExamScreen(null);
+                      await loadData();
+                      return;
+                    }
                     setExamScreen((s) => s ? { ...s, submitting: true } : null);
                     const correct = examScreen.questions.reduce((acc, q, i) => acc + (examScreen.answers[i] === q.correct_answer ? 1 : 0), 0);
                     const answers = examScreen.answers.slice(0, examScreen.questions.length);

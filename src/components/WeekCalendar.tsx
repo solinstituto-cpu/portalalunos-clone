@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react';
 import type { EventItem } from '../lib/storage';
+import { isLessonCancelled } from '../lib/lessonCancelled';
 
 export type CalendarEvent = EventItem & {
   teacherName?: string;
@@ -98,6 +99,8 @@ export default function WeekCalendar({
   compact = false,
   startHour = 7,
   endHour = 22,
+  statusLabels = {},
+  statusColors = {},
 }: {
   events: CalendarEvent[];
   weekStart?: Date;
@@ -118,6 +121,10 @@ export default function WeekCalendar({
   startHour?: number;
   /** Hora final do calendário (inclusiva). Default 22 (exibe até 22h). */
   endHour?: number;
+  /** Rótulos dos status (ex.: agendado -> Agendada). */
+  statusLabels?: Record<string, string>;
+  /** Cores dos status em hex (ex.: agendado -> #f59e0b). */
+  statusColors?: Record<string, string>;
 }) {
   const isDraggingRef = useRef(false);
   const [viewMode, setViewMode] = useState<'week' | 'list' | 'month'>('week');
@@ -247,6 +254,11 @@ export default function WeekCalendar({
                 const start = new Date(event.start);
                 const end = new Date(event.end);
                 const hasLink = event.meetLink?.trim();
+                const statusKey = String(event.status || 'agendado');
+                const statusLabel = statusLabels[statusKey] || statusKey;
+                const statusColor = /^#[0-9A-Fa-f]{6}$/.test(statusColors[statusKey] || '')
+                  ? statusColors[statusKey]
+                  : '#64748b';
                 return (
                   <div 
                     key={event.id} 
@@ -260,8 +272,20 @@ export default function WeekCalendar({
                     <div className={`w-1.5 min-h-[4rem] rounded ${eventCardStyle(event).className}`} style={eventCardStyle(event).style} />
                     <div className="flex-1 min-w-0">
                       <div className="font-medium text-gray-800 text-base">{event.title}</div>
-                      <div className="text-sm text-gray-500 mt-0.5">
-                        {formatTime(start)} - {formatTime(end)} | {typeLabels[event.type]}
+                      <div className="text-sm text-gray-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>{formatTime(start)} - {formatTime(end)}</span>
+                        <span>|</span>
+                        <span>{typeLabels[event.type]}</span>
+                        <span
+                          className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                          style={{
+                            backgroundColor: 'rgba(255, 255, 255, 0.92)',
+                            color: statusColor,
+                            border: `1px solid ${statusColor}55`
+                          }}
+                        >
+                          {statusLabel}
+                        </span>
                       </div>
                       {(event.teacherName || event.disciplinaName || event.courseName) && (
                         <div className="text-sm text-gray-600 mt-1.5 space-y-0.5">
@@ -299,7 +323,13 @@ export default function WeekCalendar({
                     </div>
                     <div className="opacity-0 group-hover:opacity-100 flex gap-1 flex-shrink-0">
                       {onFrequencia && (
-                        <button onClick={(e) => { e.stopPropagation(); onFrequencia(event); }} className="p-1 hover:bg-gray-200 rounded text-xs" title="Alunos e frequência">👥</button>
+                        <button
+                          type="button"
+                          disabled={isLessonCancelled(event)}
+                          onClick={(e) => { e.stopPropagation(); if (!isLessonCancelled(event)) onFrequencia(event); }}
+                          className={`p-1 rounded text-xs ${isLessonCancelled(event) ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-200'}`}
+                          title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'}
+                        >👥</button>
                       )}
                       <button onClick={(e) => { e.stopPropagation(); onEdit?.(event); }} className="p-1 hover:bg-gray-200 rounded text-xs">✏️</button>
                       <button onClick={(e) => { e.stopPropagation(); onDelete?.(event.id); }} className="p-1 hover:bg-red-100 rounded text-xs">🗑️</button>
@@ -388,6 +418,11 @@ export default function WeekCalendar({
                     {toShow.map((event) => {
                       const start = new Date(event.start);
                       const titleFull = [event.title, formatTime(start), eventDetails(event, getEventStudentNames)].filter(Boolean).join('\n');
+                      const statusKey = String(event.status || 'agendado');
+                      const statusLabel = statusLabels[statusKey] || statusKey;
+                      const statusColor = /^#[0-9A-Fa-f]{6}$/.test(statusColors[statusKey] || '')
+                        ? statusColors[statusKey]
+                        : '#ffffff';
                       return (
                         <div
                           key={event.id}
@@ -402,8 +437,21 @@ export default function WeekCalendar({
                           <div className="flex items-center justify-between gap-0.5">
                             <span className="truncate">{event.title}</span>
                             {onFrequencia && (
-                              <button type="button" className="flex-shrink-0 p-0.5 bg-white/20 rounded hover:bg-white/30" title="Alunos e frequência" onClick={(e) => { e.stopPropagation(); onFrequencia(event); }}>👥</button>
+                              <button type="button" disabled={isLessonCancelled(event)} className={`flex-shrink-0 p-0.5 rounded ${isLessonCancelled(event) ? 'opacity-40 cursor-not-allowed bg-white/10' : 'bg-white/20 hover:bg-white/30'}`} title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'} onClick={(e) => { e.stopPropagation(); if (!isLessonCancelled(event)) onFrequencia(event); }}>👥</button>
                             )}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1">
+                            <span className="text-[10px] opacity-95">{formatTime(start)}</span>
+                            <span
+                              className="inline-flex items-center rounded-full px-1 py-0.5 text-[9px] font-semibold leading-none"
+                              style={{
+                                backgroundColor: 'rgba(255, 255, 255, 0.9)',
+                                color: statusColor,
+                                border: `1px solid ${statusColor}66`
+                              }}
+                            >
+                              {statusLabel}
+                            </span>
                           </div>
                         </div>
                       );
@@ -530,6 +578,11 @@ export default function WeekCalendar({
                       const hasLink = event.meetLink?.trim();
                       const titleFull = [event.title, formatTime(start) + ' - ' + formatTime(end), eventDetails(event, getEventStudentNames)].filter(Boolean).join('\n');
                       const cardStyle = eventCardStyle(event);
+                      const statusKey = String(event.status || 'agendado');
+                      const statusLabel = statusLabels[statusKey] || statusKey;
+                      const statusColor = /^#[0-9A-Fa-f]{6}$/.test(statusColors[statusKey] || '')
+                        ? statusColors[statusKey]
+                        : '#ffffff';
                       return (
                         <div
                           key={event.id}
@@ -555,6 +608,17 @@ export default function WeekCalendar({
                             <span>{formatTime(start)}</span>
                             <span className="opacity-90">•</span>
                             <span>{typeLabels[event.type] || event.type || 'Presencial'}</span>
+                            <span className="opacity-90">•</span>
+                            <span
+                              className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                              style={{
+                                backgroundColor: 'rgba(255, 255, 255, 0.9)',
+                                color: statusColor,
+                                border: `1px solid ${statusColor}66`
+                              }}
+                            >
+                              {statusLabel}
+                            </span>
                           </div>
                           {hasLink && (
                             <button
@@ -588,9 +652,10 @@ export default function WeekCalendar({
                             {onFrequencia && (
                               <button
                                 type="button"
-                                className="p-1.5 bg-white/25 hover:bg-white/40 rounded text-xs font-medium"
-                                title="Alunos e frequência"
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); onFrequencia(event); }}
+                                disabled={isLessonCancelled(event)}
+                                className={`p-1.5 rounded text-xs font-medium ${isLessonCancelled(event) ? 'opacity-40 cursor-not-allowed bg-white/15' : 'bg-white/25 hover:bg-white/40'}`}
+                                title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'}
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (!isLessonCancelled(event)) onFrequencia(event); }}
                               >
                                 👥 Alunos
                               </button>

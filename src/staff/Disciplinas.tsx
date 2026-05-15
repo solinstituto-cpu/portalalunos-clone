@@ -131,6 +131,15 @@ export default function Disciplinas() {
     return courses.find(c => c.id === courseId)?.name || 'Curso não encontrado';
   };
 
+  /** Texto exibido na listagem (alinha ao formulário: sem nota prática = apenas prova). */
+  const getComposicaoNotaFinalLabel = (d: DisciplinaItem): string => {
+    if (!d.has_practical_grade) return 'Apenas prova';
+    const comp = d.grade_composition || 'prova_only';
+    if (comp === 'pratica_only') return 'Apenas prática';
+    if (comp === 'mixed') return 'Mista (prova + prática)';
+    return 'Apenas prova';
+  };
+
   const disciplinaStats = useMemo(() => {
     const byCourse = new Map<string, number>();
     for (const c of courses || []) {
@@ -157,20 +166,31 @@ export default function Disciplinas() {
       const hours = (d.hours != null ? `${d.hours}` : '').toLowerCase();
       const semester = (d.semester != null ? `${d.semester}` : '').toLowerCase();
       const status = (d.status || '').toLowerCase();
-      if (!name.includes(k) && !courseName.includes(k) && !hours.includes(k) && !semester.includes(k) && !status.includes(k)) return false;
+      const composicao = getComposicaoNotaFinalLabel(d).toLowerCase();
+      if (
+        !name.includes(k) &&
+        !courseName.includes(k) &&
+        !hours.includes(k) &&
+        !semester.includes(k) &&
+        !status.includes(k) &&
+        !composicao.includes(k)
+      ) {
+        return false;
+      }
     }
     return true;
   });
 
   const exportDisciplinasCSV = () => {
     const BOM = '\uFEFF';
-    const headers = ['Nome', 'Curso', 'Descrição', 'Carga Horária', 'Semestre', 'Status'];
+    const headers = ['Nome', 'Curso', 'Descrição', 'Carga Horária', 'Semestre', 'Composição da nota final', 'Status'];
     const rows = filteredDisciplinas.map((d) => [
       d.name || '',
       getCourseNameById(d.course_id),
       d.description || '',
       d.hours != null ? `${d.hours}h` : '-',
       d.semester != null ? `${d.semester}º` : '-',
+      getComposicaoNotaFinalLabel(d),
       d.status === 'ativa' ? 'Ativa' : 'Inativa'
     ]);
     const csv = BOM + [headers.join(';'), ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'))].join('\r\n');
@@ -445,7 +465,7 @@ export default function Disciplinas() {
               </select>
             </div>
             <div className="sm:col-span-2 lg:col-span-1">
-              <label className="block text-xs text-gray-500 mb-1">Busca (nome, carga horária, semestre…)</label>
+              <label className="block text-xs text-gray-500 mb-1">Busca (nome, composição da nota, carga horária…)</label>
               <input
                 type="text"
                 value={filterText}
@@ -487,6 +507,7 @@ export default function Disciplinas() {
                   <th className="px-6 py-3 text-left text-sm font-medium">Curso</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Carga Horária</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Semestre</th>
+                  <th className="px-6 py-3 text-left text-sm font-medium">Composição da nota</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Status</th>
                   <th className="px-6 py-3 text-left text-sm font-medium">Ações</th>
                 </tr>
@@ -510,6 +531,26 @@ export default function Disciplinas() {
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-700">
                       {disciplina.semester ? `${disciplina.semester}º` : '-'}
+                    </td>
+                    <td className="px-6 py-4 text-sm text-gray-700">
+                      <span
+                        className={`inline-flex px-2 py-1 text-xs font-medium rounded-lg ${
+                          !disciplina.has_practical_grade
+                            ? 'bg-slate-100 text-slate-700 border border-slate-200'
+                            : disciplina.grade_composition === 'mixed'
+                              ? 'bg-violet-50 text-violet-800 border border-violet-200'
+                              : disciplina.grade_composition === 'pratica_only'
+                                ? 'bg-amber-50 text-amber-900 border border-amber-200'
+                                : 'bg-sky-50 text-sky-800 border border-sky-200'
+                        }`}
+                        title={
+                          disciplina.has_practical_grade
+                            ? 'Disciplina com nota prática configurada'
+                            : 'Sem nota prática — nota final considera apenas prova'
+                        }
+                      >
+                        {getComposicaoNotaFinalLabel(disciplina)}
+                      </span>
                     </td>
                     <td className="px-6 py-4">
                       <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${

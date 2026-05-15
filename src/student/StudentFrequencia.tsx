@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { getEvents, getDisciplinas, getStudents, getPortalStudentEnrollments, getAttendanceByStudent, eventMatchesStudentEnrollments, type EventItem, type DisciplinaItem, type AttendanceItem, type StudentEnrollment } from '../lib/supabaseService';
+import { isLessonCancelled } from '../lib/lessonCancelled';
 import { getCurrentUser } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
@@ -12,6 +13,7 @@ function isStudentRole(role: string): boolean {
 type AttendanceRecord = {
   event: EventItem;
   present: boolean | undefined;
+  lessonCancelled?: boolean;
 };
 
 type DisciplineStats = {
@@ -21,6 +23,7 @@ type DisciplineStats = {
   present: number;
   absent: number;
   notMarked: number;
+  cancelled: number;
   percentage: number;
 };
 
@@ -100,6 +103,9 @@ export default function StudentFrequencia() {
 
       // Montar registros de presença usando a tabela attendance
       const attendanceRecords: AttendanceRecord[] = studentEvents.map(event => {
+        if (isLessonCancelled(event)) {
+          return { event, present: undefined, lessonCancelled: true };
+        }
         const attendanceEntry = attendanceByEventId.get(event.id);
         let present: boolean | undefined = undefined;
         
@@ -151,13 +157,17 @@ export default function StudentFrequencia() {
           present: 0,
           absent: 0,
           notMarked: 0,
+          cancelled: 0,
           percentage: 0
         });
       }
 
       const stats = statsMap.get(discId)!;
       stats.totalClasses++;
-      
+      if (record.lessonCancelled) {
+        stats.cancelled++;
+        return;
+      }
       if (record.present === true) {
         stats.present++;
       } else if (record.present === false) {
@@ -178,14 +188,16 @@ export default function StudentFrequencia() {
 
   // Estatísticas gerais
   const overallStats = useMemo(() => {
-    const total = records.length;
-    const present = records.filter(r => r.present === true).length;
-    const absent = records.filter(r => r.present === false).length;
-    const notMarked = records.filter(r => r.present === undefined).length;
+    const active = records.filter(r => !r.lessonCancelled);
+    const cancelled = records.filter(r => r.lessonCancelled).length;
+    const total = active.length;
+    const present = active.filter(r => r.present === true).length;
+    const absent = active.filter(r => r.present === false).length;
+    const notMarked = active.filter(r => r.present === undefined).length;
     const markedClasses = present + absent;
     const percentage = markedClasses > 0 ? Math.round((present / markedClasses) * 100) : 100;
 
-    return { total, present, absent, notMarked, percentage };
+    return { total, present, absent, notMarked, percentage, cancelled };
   }, [records]);
 
   const formatDate = (isoString: string) => {
@@ -256,6 +268,11 @@ export default function StudentFrequencia() {
         <div className={`rounded-lg shadow p-4 border text-center ${isDark ? 'bg-white/10 border-white/20' : 'bg-white border-orange-200'}`}>
           <div className="text-3xl font-bold text-blue-600">{overallStats.total}</div>
           <div className={`text-sm ${isDark ? 'text-blue-400' : 'text-gray-500'}`}>Total de Aulas</div>
+          {overallStats.cancelled > 0 && (
+            <div className={`text-xs mt-1 ${isDark ? 'text-slate-400' : 'text-gray-500'}`}>
+              {overallStats.cancelled} cancelada{overallStats.cancelled !== 1 ? 's' : ''} (fora da frequência)
+            </div>
+          )}
         </div>
         <div className={`rounded-lg shadow p-4 border text-center ${isDark ? 'bg-white/10 border-white/20' : 'bg-white border-orange-200'}`}>
           <div className="text-3xl font-bold text-green-600">{overallStats.present}</div>
@@ -324,7 +341,10 @@ export default function StudentFrequencia() {
                     <span className="text-green-600">{stats.present} presenças</span>
                     <span className="text-red-600">{stats.absent} faltas</span>
                     {stats.notMarked > 0 && (
-                      <span className={isDark ? 'text-blue-500' : 'text-gray-400'}>{stats.notMarked} não lançadas</span>
+                      <span className={isDark ? 'text-blue-500' : 'text-gray-400'}>{stats.notMarked} não lançada{stats.notMarked !== 1 ? 's' : ''}</span>
+                    )}
+                    {stats.cancelled > 0 && (
+                      <span className={isDark ? 'text-slate-400' : 'text-gray-500'}>{stats.cancelled} cancelada{stats.cancelled !== 1 ? 's' : ''}</span>
                     )}
                   </div>
                 </div>
@@ -352,11 +372,14 @@ export default function StudentFrequencia() {
                 const disciplina = disciplinas.find(d => d.id === record.event.disciplina_id);
                 
                 return (
-                  <div key={record.event.id} className={`p-4 ${isDark ? 'hover:bg-white/10' : 'hover:bg-gray-50'}`}>
+                  <div
+                    key={record.event.id}
+                    className={`p-4 ${record.lessonCancelled ? (isDark ? 'opacity-70 bg-white/5' : 'bg-gray-50/90') : ''} ${isDark ? 'hover:bg-white/10' : 'hover:bg-gray-50'}`}
+                  >
                     <div className="flex items-center justify-between">
                       <div className="flex-1">
-                        <div className={`font-medium ${isDark ? 'text-white' : 'text-gray-800'}`}>{record.event.title}</div>
-                        <div className={`text-sm mt-1 ${isDark ? 'text-blue-300' : 'text-gray-500'}`}>
+                        <div className={`font-medium ${record.lessonCancelled ? (isDark ? 'text-slate-300' : 'text-gray-500') : isDark ? 'text-white' : 'text-gray-800'}`}>{record.event.title}</div>
+                        <div className={`text-sm mt-1 ${record.lessonCancelled ? (isDark ? 'text-slate-500' : 'text-gray-400') : isDark ? 'text-blue-300' : 'text-gray-500'}`}>
                           <span>📅 {formatDate(record.event.start_time)}</span>
                           <span className="mx-2">•</span>
                           <span>🕐 {formatTime(record.event.start_time)}</span>
@@ -369,6 +392,12 @@ export default function StudentFrequencia() {
                         </div>
                       </div>
                       <div className="flex-shrink-0 ml-4">
+                        {record.lessonCancelled ? (
+                          <span className={`px-3 py-1 text-sm rounded-full font-medium ${isDark ? 'bg-slate-600/80 text-slate-100' : 'bg-gray-200 text-gray-700'}`}>
+                            Cancelada
+                          </span>
+                        ) : (
+                          <>
                         {record.present === true && (
                           <span className="px-3 py-1 bg-green-100 text-green-800 text-sm rounded-full font-medium">
                             ✓ Presente
@@ -383,6 +412,8 @@ export default function StudentFrequencia() {
                           <span className={`px-3 py-1 text-sm rounded-full ${isDark ? 'bg-white/10 text-blue-300' : 'bg-gray-100 text-gray-600'}`}>
                             — Não lançada
                           </span>
+                        )}
+                          </>
                         )}
                       </div>
                     </div>

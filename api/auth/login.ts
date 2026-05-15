@@ -2,33 +2,29 @@
  * POST /api/auth/login
  * Body: { email, password }
  * Resposta: { token, user: { id, role, name, email } } ou { error }.
- * O token é JWT assinado com JWT_SECRET; use em Authorization: Bearer <token>.
  */
 import { createClient } from '@supabase/supabase-js';
 import { signJwt } from '../../server/lib/jwt.js';
 import { verifyPassword } from '../../server/lib/password.js';
+import { isOriginAllowed, jsonResponseCors, optionsResponse } from '../../server/lib/cors.js';
 
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://drmschool.com.br,https://portalalunos.vercel.app,http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
+function roleForJwt(dbRole: string): string {
+  const r = (dbRole || '').trim().toLowerCase();
+  if (r === 'student') return 'aluno';
+  if (r === 'teacher') return 'professor';
+  if (r === 'coordinator') return 'coordenador';
+  if (r === 'staff') return 'funcionario';
+  if (r === 'secretary') return 'secretaria';
+  return r;
+}
 
-function isAllowedOrigin(origin: string | null): boolean {
-  if (!origin) return false;
-  return ALLOWED_ORIGINS.some((allowed) => origin === allowed || origin.startsWith(allowed.replace(/\/$/, '')));
+export async function OPTIONS(req: Request): Promise<Response> {
+  return optionsResponse(req);
 }
 
 export async function POST(req: Request): Promise<Response> {
-  if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Método não permitido' }), {
-      status: 405,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  const origin = req.headers.get('origin') || req.headers.get('referer');
-  if (!isAllowedOrigin(origin)) {
-    return new Response(JSON.stringify({ error: 'Origem não permitida' }), {
-      status: 403,
-      headers: { 'Content-Type': 'application/json' },
-    });
+  if (!isOriginAllowed(req)) {
+    return jsonResponseCors(req, { error: 'Origem não permitida' }, 403);
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -36,35 +32,23 @@ export async function POST(req: Request): Promise<Response> {
   const jwtSecret = process.env.JWT_SECRET;
 
   if (!supabaseUrl || !supabaseKey) {
-    return new Response(JSON.stringify({ error: 'Supabase não configurado' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponseCors(req, { error: 'Supabase não configurado' }, 500);
   }
   if (!jwtSecret || jwtSecret.length < 16) {
-    return new Response(JSON.stringify({ error: 'JWT não configurado (JWT_SECRET)' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponseCors(req, { error: 'JWT não configurado (JWT_SECRET)' }, 500);
   }
 
   let body: { email?: string; password?: string };
   try {
     body = await req.json();
   } catch {
-    return new Response(JSON.stringify({ error: 'Body JSON inválido' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponseCors(req, { error: 'Body JSON inválido' }, 400);
   }
 
   const email = typeof body.email === 'string' ? body.email.trim() : '';
   const password = typeof body.password === 'string' ? body.password : '';
   if (!email || !password) {
-    return new Response(JSON.stringify({ error: 'Email e senha obrigatórios' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponseCors(req, { error: 'Email e senha obrigatórios' }, 400);
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
@@ -75,28 +59,19 @@ export async function POST(req: Request): Promise<Response> {
     .maybeSingle();
 
   if (error) {
-    return new Response(JSON.stringify({ error: 'Erro ao consultar usuário' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponseCors(req, { error: 'Erro ao consultar usuário' }, 500);
   }
 
   if (!userRow || userRow.status !== 'active') {
-    return new Response(JSON.stringify({ error: 'Email ou senha inválidos' }), {
-      status: 401,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponseCors(req, { error: 'Email ou senha inválidos' }, 401);
   }
 
   const storedPassword = userRow.password ?? '';
   if (!verifyPassword(storedPassword, password)) {
-    return new Response(JSON.stringify({ error: 'Email ou senha inválidos' }), {
-      status: 401,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponseCors(req, { error: 'Email ou senha inválidos' }, 401);
   }
 
-  const role = userRow.role === 'student' ? 'aluno' : userRow.role === 'teacher' ? 'professor' : userRow.role;
+  const role = roleForJwt(String(userRow.role ?? ''));
 
   const rawPerms = (userRow as { permissions?: unknown }).permissions;
   let permissionsOut: string[] | undefined;
@@ -126,20 +101,14 @@ export async function POST(req: Request): Promise<Response> {
     /* ignora */
   }
 
-  return new Response(
-    JSON.stringify({
-      token,
-      user: {
-        id: userRow.id,
-        role,
-        name: userRow.name ?? '',
-        email: userRow.email ?? '',
-        ...(permissionsOut && permissionsOut.length > 0 ? { permissions: permissionsOut } : {}),
-      },
-    }),
-    {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }
-  );
+  return jsonResponseCors(req, {
+    token,
+    user: {
+      id: userRow.id,
+      role,
+      name: userRow.name ?? '',
+      email: userRow.email ?? '',
+      ...(permissionsOut && permissionsOut.length > 0 ? { permissions: permissionsOut } : {}),
+    },
+  });
 }

@@ -23,6 +23,7 @@ import {
   msToLocalYmd,
   parseLocalDate,
 } from '../utils/computeRecurrenceEndDate';
+import type { ProfessorConflictItem } from '../services/planningService';
 
 /** Calcula duração em minutos a partir de Hora Início e Hora Fim (HH:MM). */
 function durationFromTimes(startTime: string, endTime: string): number {
@@ -53,6 +54,15 @@ const LessonDetailsPage: React.FC = () => {
   const [allTurmas, setAllTurmas] = useState<TurmaItem[]>([]);
   const [rooms, setRooms] = useState<RoomItem[]>([]);
   const [holidays, setHolidays] = useState<HolidayItem[]>([]);
+  const [conflictModalOpen, setConflictModalOpen] = useState(false);
+  const [conflictProfessorName, setConflictProfessorName] = useState('');
+  const [conflictItems, setConflictItems] = useState<ProfessorConflictItem[]>([]);
+
+  const openConflictModal = (professorName: string, conflicts: ProfessorConflictItem[]) => {
+    setConflictProfessorName(professorName || 'Professor');
+    setConflictItems(conflicts);
+    setConflictModalOpen(true);
+  };
 
   const currentUser = getCurrentUser();
   const currentUserId = currentUser?.id || localStorage.getItem('userId') || 'user_1';
@@ -207,14 +217,8 @@ const LessonDetailsPage: React.FC = () => {
       lesson.agendaEventId ? [lesson.agendaEventId] : undefined
     );
     if (hasConflicts && conflicts.length > 0) {
-      const msg = conflicts
-        .map((c) =>
-          c.type === 'agenda'
-            ? `• Agenda: ${c.title} (${new Date(c.start).toLocaleString('pt-BR')} – ${new Date(c.end).toLocaleString('pt-BR')})`
-            : `• Planejamento: ${c.title} (${new Date(c.date).toLocaleDateString('pt-BR')} ${c.startTime}–${c.endTime})`
-        )
-        .join('\n');
-      alert(`Este professor já está ocupado neste horário:\n\n${msg}\n\nCorrija a data/horário da aula ou escolha outro professor.`);
+      const selectedTeacher = teachers.find((t) => t.id === professorId);
+      openConflictModal(selectedTeacher?.name || 'Professor', conflicts);
       return;
     }
 
@@ -245,6 +249,13 @@ const LessonDetailsPage: React.FC = () => {
 
   const handleSendToAgenda = async () => {
     if (!id) return;
+    if (lesson?.professorSelecionadoId) {
+      const conflictsCheck = await planningService.checkLessonConflicts(id);
+      if (conflictsCheck.hasConflicts) {
+        openConflictModal(lesson.professorSelecionadoName || 'Professor', conflictsCheck.conflicts);
+        return;
+      }
+    }
     const confirmed = confirm('Criar evento desta aula na Agenda? O link do professor (aula online/híbrida) será vinculado automaticamente.');
     if (!confirmed) return;
     try {
@@ -276,6 +287,23 @@ const LessonDetailsPage: React.FC = () => {
     }
     setEditSaving(true);
     try {
+      if (lesson?.professorSelecionadoId) {
+        const nextDate = parseLocalDate(editForm.date).getTime();
+        const check = await planningService.checkProfessorConflicts(
+          lesson.professorSelecionadoId,
+          nextDate,
+          editForm.startTime,
+          editForm.endTime,
+          lesson.id,
+          lesson.agendaEventId ? [lesson.agendaEventId] : undefined
+        );
+        if (check.hasConflicts) {
+          openConflictModal(lesson.professorSelecionadoName || 'Professor', check.conflicts);
+          setEditSaving(false);
+          return;
+        }
+      }
+
       const updated = await planningService.updateLesson(id, {
         title: editForm.title.trim(),
         date: parseLocalDate(editForm.date).getTime(),
@@ -804,6 +832,94 @@ const LessonDetailsPage: React.FC = () => {
                 className="flex-1 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
               >
                 Confirmar voto
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de conflitos ao selecionar professor */}
+      {conflictModalOpen && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 max-h-[80vh] overflow-y-auto">
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">
+              Conflito de professor detectado
+            </h3>
+            <p className="text-sm text-gray-600 mb-4">
+              <strong>{conflictProfessorName}</strong> ja esta alocado no mesmo horario em outro(s) item(ns).
+              Veja abaixo e use os atalhos para ajustar rapidamente.
+            </p>
+
+            <div className="space-y-3">
+              {conflictItems.map((c) => (
+                <div key={`${c.type}-${c.id}`} className="border border-gray-200 rounded-lg p-3 bg-gray-50">
+                  {c.type === 'agenda' ? (
+                    <>
+                      <div className="text-sm font-semibold text-gray-800">Agenda</div>
+                      <div className="text-sm text-gray-700">{c.title}</div>
+                      <div className="text-xs text-gray-500 mt-1">
+                        {new Date(c.start).toLocaleString('pt-BR')} - {new Date(c.end).toLocaleString('pt-BR')}
+                      </div>
+                      <div className="mt-2">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => navigate('/gestao/agenda')}
+                            className="px-3 py-1.5 bg-orange-100 text-orange-700 rounded hover:bg-orange-200 text-xs font-medium"
+                          >
+                            Ir para Agenda
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => window.open('/gestao/agenda', '_blank', 'noopener,noreferrer')}
+                            className="px-3 py-1.5 bg-orange-50 text-orange-700 border border-orange-300 rounded hover:bg-orange-100 text-xs font-medium"
+                          >
+                            Abrir em nova aba
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-sm font-semibold text-gray-800">Planejamento</div>
+                      <div className="text-sm text-gray-700">{c.title}</div>
+                      <div className="text-xs text-gray-500 mt-1">
+                        {new Date(c.date).toLocaleDateString('pt-BR')} • {c.startTime} - {c.endTime}
+                      </div>
+                      <div className="mt-2">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/gestao/planejamento/${c.id}`)}
+                            className="px-3 py-1.5 bg-blue-100 text-blue-700 rounded hover:bg-blue-200 text-xs font-medium"
+                          >
+                            Ir para planejamento
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => window.open(`/gestao/planejamento/${c.id}`, '_blank', 'noopener,noreferrer')}
+                            className="px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-300 rounded hover:bg-blue-100 text-xs font-medium"
+                          >
+                            Abrir em nova aba
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end mt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setConflictModalOpen(false);
+                  setConflictItems([]);
+                }}
+                className="px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300"
+              >
+                Fechar
               </button>
             </div>
           </div>

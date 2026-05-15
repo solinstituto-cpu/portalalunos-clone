@@ -17,6 +17,7 @@ import {
 import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import { DiarioClasseTemplate } from '../features/documentos/templates';
 import { currentUserHasPermission, logGestaoAuditoria } from '../lib/storage';
+import { sendMatriculaCongratulationsEmail } from '../lib/matriculaEmailService';
 import ConfirmActionModal from '../components/ConfirmActionModal';
 import EnrollmentStatusBadge from '../components/EnrollmentStatusBadge';
 import ChangeEnrollmentStatusModal from '../components/ChangeEnrollmentStatusModal';
@@ -46,6 +47,17 @@ type TurmaEnrollmentScope = {
 
 function uniqueDisciplinaIds(ids: string[]): string[] {
   return [...new Set(ids.filter(Boolean))];
+}
+
+function normalizeSelectToken(value: string): string {
+  const base = String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '_');
+  if (base === 'final' || base === 'fim_de_semana' || base === 'final_semana') return 'final_de_semana';
+  return base;
 }
 
 export default function Turmas() {
@@ -140,10 +152,20 @@ export default function Turmas() {
       setPeriodLabel(schoolSettings.period_label ?? 'Semestre');
       setPeriodCount(Math.max(2, schoolSettings.period_count ?? 2));
       if (Array.isArray(schoolSettings.turma_shifts) && schoolSettings.turma_shifts.length > 0) {
-        setTurmaShifts(schoolSettings.turma_shifts);
+        setTurmaShifts(
+          schoolSettings.turma_shifts.map((s) => ({
+            ...s,
+            value: normalizeSelectToken(s.value),
+          }))
+        );
       }
       if (Array.isArray(schoolSettings.turma_statuses) && schoolSettings.turma_statuses.length > 0) {
-        setTurmaStatuses(schoolSettings.turma_statuses);
+        setTurmaStatuses(
+          schoolSettings.turma_statuses.map((s) => ({
+            ...s,
+            value: normalizeSelectToken(s.value),
+          }))
+        );
       }
       setEnrollmentProgramTypes(resolveEnrollmentProgramTypes(schoolSettings));
       setEnrollmentAttendanceTypes(resolveEnrollmentAttendanceTypes(schoolSettings));
@@ -183,10 +205,10 @@ export default function Turmas() {
       disciplina_ids: formData.disciplinaIds.length > 0 ? formData.disciplinaIds : undefined,
       year: parseInt(formData.year),
       semester: parseInt(formData.semester),
-      shift: formData.shift,
+      shift: normalizeSelectToken(formData.shift),
       max_students: parseInt(formData.maxStudents),
       student_ids: editingTurma?.student_ids || [],
-      status: formData.status,
+      status: normalizeSelectToken(formData.status),
       start_date: formData.startDate || null,
       end_date: formData.endDate || null,
       portal_inscricao_ativa: formData.portalInscricaoAtiva,
@@ -246,9 +268,9 @@ export default function Turmas() {
         : (turma.disciplina_id ? [turma.disciplina_id] : []),
       year: turma.year?.toString() || new Date().getFullYear().toString(),
       semester: turma.semester?.toString() || '1',
-      shift: turma.shift || 'manha',
+      shift: normalizeSelectToken(turma.shift || 'manha'),
       maxStudents: turma.max_students?.toString() || '40',
-      status: turma.status,
+      status: normalizeSelectToken(turma.status),
       startDate: turma.start_date ? turma.start_date.slice(0, 10) : '',
       endDate: turma.end_date ? turma.end_date.slice(0, 10) : '',
       portalInscricaoAtiva: Boolean(turma.portal_inscricao_ativa),
@@ -431,6 +453,13 @@ export default function Turmas() {
     setDisciplinasSaving(true);
     try {
       const enrolled = getEnrolledStudents(turma);
+      const pendingMatriculaEmails: Array<{
+        toEmail: string;
+        nomeAluno: string;
+        nomeCurso: string;
+        nomeTurma: string;
+      }> = [];
+      const nomeCursoTurma = courses.find((c) => c.id === courseId)?.name?.trim() || '—';
       for (const es of enrolled) {
         const sid = resolveStudentRecordId(es, studentsFromTable);
         if (!sid) continue;
@@ -441,6 +470,18 @@ export default function Turmas() {
           setDisciplinasSaving(false);
           return;
         }
+        if (res.newEnrollment) {
+          const st = studentsFromTable.find((s) => s.id === sid);
+          const toEmail = (st?.email || '').trim();
+          if (toEmail.includes('@')) {
+            pendingMatriculaEmails.push({
+              toEmail,
+              nomeAluno: (st?.name || es.name).trim() || 'Aluno',
+              nomeCurso: nomeCursoTurma,
+              nomeTurma: turma.name?.trim() || 'Turma',
+            });
+          }
+        }
       }
       logGestaoAuditoria(
         'Edição',
@@ -449,6 +490,11 @@ export default function Turmas() {
       );
       alert('Matrículas em disciplinas atualizadas. Os dados foram sincronizados com Usuários e com o portal do aluno.');
       setDisciplinasModalTurma(null);
+      for (const p of pendingMatriculaEmails) {
+        void sendMatriculaCongratulationsEmail(p).then((out) => {
+          if (!out.ok && !out.skipped) console.warn('E-mail de matrícula (congratulações):', out.error);
+        });
+      }
       await loadData();
     } catch (e) {
       console.error(e);
@@ -611,11 +657,30 @@ export default function Turmas() {
       })
     : turmas;
 
-  const filteredTurmas = filteredByText.filter((t) => {
-    if (filterStartDate && t.start_date && t.start_date < filterStartDate) return false;
-    if (filterEndDate && t.end_date && t.end_date > filterEndDate) return false;
-    return true;
-  });
+  /** Ordem na tabela: ativas no topo; depois concluídas; demais por último. */
+  const turmaStatusSortRank = (status: string | undefined): number => {
+    const s = (status || '').toLowerCase();
+    if (s === 'ativa') return 0;
+    if (s === 'concluida' || s === 'concluída') return 1;
+    if (s === 'inativa') return 2;
+    return 3;
+  };
+
+  const filteredTurmas = filteredByText
+    .filter((t) => {
+      if (filterStartDate && t.start_date && t.start_date < filterStartDate) return false;
+      if (filterEndDate && t.end_date && t.end_date > filterEndDate) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const ra = turmaStatusSortRank(a.status);
+      const rb = turmaStatusSortRank(b.status);
+      if (ra !== rb) return ra - rb;
+      const da = a.start_date || '';
+      const db = b.start_date || '';
+      if (da !== db) return db.localeCompare(da);
+      return (a.name || '').localeCompare(b.name || '', 'pt-BR');
+    });
 
   const exportTurmasCSV = () => {
     const BOM = '\uFEFF';

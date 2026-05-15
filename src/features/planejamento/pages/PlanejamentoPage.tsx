@@ -22,6 +22,18 @@ import WeekCalendar, { type CalendarEvent } from '../../../components/WeekCalend
 import DatePickerPtBr from '../../../components/DatePickerPtBr';
 import { computeRecurrenceEndDateMs, msToLocalYmd, parseLocalDate } from '../utils/computeRecurrenceEndDate';
 
+/** IDs de disciplinas vinculadas à turma (legado: só `disciplina_id`). */
+function turmaDisciplinaIdSet(t: TurmaItem): Set<string> {
+  const s = new Set<string>();
+  if (t.disciplina_id) s.add(t.disciplina_id);
+  if (Array.isArray(t.disciplina_ids)) {
+    for (const id of t.disciplina_ids) {
+      if (id) s.add(id);
+    }
+  }
+  return s;
+}
+
 /** Calcula duração em minutos a partir de Hora Início e Hora Fim (HH:MM). */
 function durationFromTimes(startTime: string, endTime: string): number {
   const [sh, sm] = (startTime || '00:00').split(':').map(Number);
@@ -839,6 +851,30 @@ const PlanejamentoPage: React.FC = () => {
     );
   };
 
+  /** Turmas do curso escolhido (ou todas se nenhum curso). */
+  const planningFilterTurmaOptions = useMemo(
+    () =>
+      filterTurmas.filter((t) => !filterCourseId || t.course_id === filterCourseId),
+    [filterTurmas, filterCourseId]
+  );
+
+  /** Disciplinas da turma escolhida; senão turma, as do curso; senão curso, todas. */
+  const planningFilterDisciplinaOptions = useMemo(() => {
+    if (filterTurmaId) {
+      const turma = filterTurmas.find((x) => x.id === filterTurmaId);
+      if (turma) {
+        const ids = turmaDisciplinaIdSet(turma);
+        if (ids.size > 0) {
+          return filterDisciplinas.filter((d) => ids.has(d.id));
+        }
+      }
+    }
+    if (filterCourseId) {
+      return filterDisciplinas.filter((d) => !d.course_id || d.course_id === filterCourseId);
+    }
+    return filterDisciplinas;
+  }, [filterDisciplinas, filterTurmas, filterTurmaId, filterCourseId]);
+
   const filteredLessons = lessons.filter(lesson => {
     if (filterDateStart) {
       const startMs = new Date(filterDateStart + 'T00:00:00').getTime();
@@ -1017,7 +1053,7 @@ const PlanejamentoPage: React.FC = () => {
         <div className="bg-white rounded-lg border">
           <div className="p-4 border-b">
             <h2 className="text-lg font-medium">Planejamentos de Aula</h2>
-            <p className="text-sm text-gray-500 mt-0.5">Filtros opcionais por período, curso, turma, disciplina e professor. O CSV exporta conforme os filtros.</p>
+            <p className="text-sm text-gray-500 mt-0.5">Filtros opcionais por período, curso, turma, disciplina e professor. O CSV exporta conforme os filtros. Com curso e/ou turma, as listas em cascata mostram só turmas e disciplinas compatíveis.</p>
             <div className="flex flex-wrap items-center gap-3 mt-3">
               <div className="flex items-center gap-2">
                 <label className="text-xs font-medium text-gray-600">Início:</label>
@@ -1039,7 +1075,20 @@ const PlanejamentoPage: React.FC = () => {
               </div>
               <select
                 value={filterCourseId}
-                onChange={(e) => setFilterCourseId(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setFilterCourseId(v);
+                  setFilterTurmaId((prev) => {
+                    if (!v) return prev;
+                    const t = filterTurmas.find((x) => x.id === prev);
+                    return t?.course_id === v ? prev : '';
+                  });
+                  setFilterDisciplinaId((prev) => {
+                    if (!v) return prev;
+                    const d = filterDisciplinas.find((x) => x.id === prev);
+                    return d && (!d.course_id || d.course_id === v) ? prev : '';
+                  });
+                }}
                 className="px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm min-w-[120px] focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 title="Curso"
               >
@@ -1050,12 +1099,23 @@ const PlanejamentoPage: React.FC = () => {
               </select>
               <select
                 value={filterTurmaId}
-                onChange={(e) => setFilterTurmaId(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setFilterTurmaId(v);
+                  setFilterDisciplinaId((prev) => {
+                    if (!v) return prev;
+                    const turma = filterTurmas.find((x) => x.id === v);
+                    if (!turma) return '';
+                    const ids = turmaDisciplinaIdSet(turma);
+                    if (ids.size === 0) return prev;
+                    return ids.has(prev) ? prev : '';
+                  });
+                }}
                 className="px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm min-w-[120px] focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 title="Turma"
               >
                 <option value="">Turma: Todas</option>
-                {filterTurmas.map((t) => (
+                {planningFilterTurmaOptions.map((t) => (
                   <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
               </select>
@@ -1066,7 +1126,7 @@ const PlanejamentoPage: React.FC = () => {
                 title="Disciplina"
               >
                 <option value="">Disciplina: Todas</option>
-                {filterDisciplinas.map((d) => (
+                {planningFilterDisciplinaOptions.map((d) => (
                   <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
               </select>

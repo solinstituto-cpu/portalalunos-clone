@@ -15,6 +15,13 @@ export interface EventTypeConfig {
   hasRoom?: boolean;
 }
 
+export interface AgendaStatusConfig {
+  value: string;
+  label: string;
+  /** Cor do status em hex (#RRGGBB). */
+  color: string;
+}
+
 export interface ContactChannelConfig {
   id: string;
   type: string;
@@ -72,6 +79,8 @@ export interface SchoolSettings {
   agenda_end_hour?: number;
   /** Tipos de aula (Presencial, Online, Híbrido etc.). No código é array; no Supabase pode ser string JSON. */
   event_types?: EventTypeConfig[];
+  /** Status disponíveis para aulas da agenda (com cor visual). */
+  agenda_event_statuses?: AgendaStatusConfig[];
   /** Nome do período letivo usado nas turmas: "Semestre", "Trimestre", "Bimestre" ou outro (ex.: "Módulo"). */
   period_label?: string;
   /** Quantidade de períodos no ano (2 = semestre, 3 = trimestre, 4 = bimestre, etc.). */
@@ -378,6 +387,8 @@ export interface ContratoData {
   guardian_phone?: string;
   // Acadêmico / Informações gerais
   course_name: string;
+  /** Curso no contrato (campo da matrícula); placeholder {{MATRICULA_CURSO}}. */
+  matricula_curso?: string;
   course_duration?: string;
   /** Número de semestres/períodos do curso. */
   numero_semestres?: number;

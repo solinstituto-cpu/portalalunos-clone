@@ -66,6 +66,56 @@ export function enrollmentRowPassesFrequencyAccess(
   return allowedStatusIds.has(e.status_id);
 }
 
+/** Config mínima para mapear `enrollment_attendance_type` → nome exibido na chamada. */
+export type EnrollmentAttendanceTypeConfigLite = { id: string; name: string };
+
+const DEFAULT_ENROLLMENT_ATTENDANCE_LABELS: Record<string, string> = {
+  presencial: 'Presencial',
+  online: 'Online',
+  hibrido: 'Híbrido',
+};
+
+function normalizeAttendanceTypeId(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '');
+}
+
+/**
+ * Rótulo do formato da matrícula (Presencial / Online / Híbrido) para lista de frequência.
+ * Usa a matrícula na turma; se o evento tiver `course_id`, prioriza linha com o mesmo curso.
+ */
+export function resolveEnrollmentAttendanceDisplayLabel(
+  studentId: string,
+  enrollments: StudentEnrollment[],
+  turmaId: string | undefined,
+  courseId: string | undefined,
+  typeConfig?: EnrollmentAttendanceTypeConfigLite[] | null
+): string {
+  if (!turmaId) return '';
+  const mine = enrollments.filter(
+    (e) =>
+      (e.student_id === studentId || e.user_id === studentId) &&
+      e.turma_id === turmaId &&
+      (!courseId || !e.course_id || e.course_id === courseId)
+  );
+  if (mine.length === 0) return '';
+  const exact = courseId ? mine.find((e) => e.course_id === courseId) : undefined;
+  const row = exact || mine[0];
+  const rawId = String(row.enrollment_attendance_type || 'presencial').trim();
+  const idNorm = normalizeAttendanceTypeId(rawId);
+  if (typeConfig?.length) {
+    const found = typeConfig.find((t) => normalizeAttendanceTypeId(t.id) === idNorm);
+    if (found?.name?.trim()) return found.name.trim();
+  }
+  return (
+    DEFAULT_ENROLLMENT_ATTENDANCE_LABELS[idNorm] ||
+    (rawId ? rawId.charAt(0).toUpperCase() + rawId.slice(1) : 'Presencial')
+  );
+}
+
 export function filterStudentsForTurmaFrequency(
   baseStudents: { id: string; name: string }[],
   enrollments: StudentEnrollment[],

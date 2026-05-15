@@ -268,6 +268,41 @@ async function getEligibleProfessors(disciplinaId: string): Promise<string[]> {
 export const planningService = {
   checkProfessorConflicts,
 
+  checkLessonConflicts: async (lessonId: string): Promise<{ hasConflicts: boolean; conflicts: ProfessorConflictItem[] }> => {
+    try {
+      const lesson = await planningService.getLesson(lessonId);
+      if (!lesson || !lesson.professorSelecionadoId || !lesson.startTime || !lesson.endTime) {
+        return { hasConflicts: false, conflicts: [] };
+      }
+
+      const occurrences = getRecurrenceOccurrences(lesson);
+      const collected: ProfessorConflictItem[] = [];
+      const seen = new Set<string>();
+
+      for (const occ of occurrences) {
+        const result = await checkProfessorConflicts(
+          lesson.professorSelecionadoId,
+          occ.start.getTime(),
+          lesson.startTime,
+          lesson.endTime,
+          lesson.id,
+          lesson.agendaEventId ? [lesson.agendaEventId] : undefined
+        );
+        for (const c of result.conflicts) {
+          const key = `${c.type}:${c.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          collected.push(c);
+        }
+      }
+
+      return { hasConflicts: collected.length > 0, conflicts: collected };
+    } catch (error) {
+      console.error('Erro ao verificar conflitos da aula:', error);
+      return { hasConflicts: false, conflicts: [] };
+    }
+  },
+
   // Listar planejamentos
   listLessons: async (filters?: PlanningFilters): Promise<PlanningLesson[]> => {
     try {

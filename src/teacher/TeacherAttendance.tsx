@@ -10,7 +10,10 @@ import {
   resolveLaunchAllowedStatusIds,
   buildEnrollmentStatusNameMap,
   filterStudentItemsForTurmaFrequency,
+  resolveEnrollmentAttendanceDisplayLabel,
 } from '../lib/enrollmentLaunchFilter';
+import { getSchoolSettings, resolveEnrollmentAttendanceTypes } from '../features/documentos/services/documentService';
+import { isLessonCancelled } from '../lib/lessonCancelled';
 import { useTheme } from '../contexts/ThemeContext';
 
 export default function TeacherAttendance() {
@@ -26,9 +29,14 @@ export default function TeacherAttendance() {
   const [allEnrollments, setAllEnrollments] = useState<Awaited<ReturnType<typeof getAllEnrollments>>>([]);
   const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
   const [enrollmentStatusesList, setEnrollmentStatusesList] = useState<{ id: string; name: string }[]>([]);
+  const [enrollmentAttendanceTypesConfig, setEnrollmentAttendanceTypesConfig] = useState(
+    () => resolveEnrollmentAttendanceTypes(null)
+  );
   const [saving, setSaving] = useState(false);
   const { theme } = useTheme();
   const isDark = theme === 'dark';
+
+  const teacherAttendanceFrozen = !!selectedEvent && isLessonCancelled(selectedEvent);
 
   const currentUser = getCurrentUser();
   const userId = currentUser?.id || localStorage.getItem('userId') || '';
@@ -59,17 +67,19 @@ export default function TeacherAttendance() {
         .sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
       
       setEvents(teacherEvents);
-      const [studentsData, turmasData, attendanceData, enrollmentsData, enrollmentStatuses] = await Promise.all([
+      const [studentsData, turmasData, attendanceData, enrollmentsData, enrollmentStatuses, schoolSettings] = await Promise.all([
         getStudents(),
         getTurmas(),
         getAttendance(),
         getAllEnrollments(),
         getEnrollmentStatuses(),
+        getSchoolSettings(),
       ]);
       setStudents(studentsData);
       setTurmas(turmasData);
       setAllAttendance(attendanceData);
       setAllEnrollments(enrollmentsData);
+      setEnrollmentAttendanceTypesConfig(resolveEnrollmentAttendanceTypes(schoolSettings ?? null));
       const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
       setLaunchAllowedStatusIds(allowedIds);
       setEnrollmentStatusesList(enrollmentStatuses);
@@ -117,7 +127,7 @@ export default function TeacherAttendance() {
   };
 
   const handleMarkAllPresent = () => {
-    if (!selectedEvent) return;
+    if (!selectedEvent || teacherAttendanceFrozen) return;
     const eventStudents = getStudentsForEvent(selectedEvent);
     const newAttendance: { [studentId: string]: boolean } = {};
     eventStudents.forEach(s => {
@@ -127,7 +137,7 @@ export default function TeacherAttendance() {
   };
 
   const handleMarkAllAbsent = () => {
-    if (!selectedEvent) return;
+    if (!selectedEvent || teacherAttendanceFrozen) return;
     const eventStudents = getStudentsForEvent(selectedEvent);
     const newAttendance: { [studentId: string]: boolean } = {};
     eventStudents.forEach(s => {
@@ -138,6 +148,10 @@ export default function TeacherAttendance() {
 
   const handleSaveAttendance = async () => {
     if (!selectedEvent) return;
+    if (teacherAttendanceFrozen) {
+      alert('Esta aula está cancelada. Não é possível salvar frequência.');
+      return;
+    }
     const eventStudents = getStudentsForEvent(selectedEvent);
     if (eventStudents.length === 0) {
       alert('Nenhum aluno na turma desta aula.');
@@ -199,13 +213,16 @@ export default function TeacherAttendance() {
 
   // Usar registros da tabela attendance para marcar "lançada" e contagens
   const getAttendanceStats = (event: EventItem) => {
+    if (isLessonCancelled(event)) {
+      return { present: 0, absent: 0, total: 0, notLaunched: true, lessonCancelled: true as const };
+    }
     const eventRecords = allAttendance.filter(a => a.event_id === event.id);
     if (eventRecords.length === 0) {
-      return { present: 0, absent: 0, total: 0, notLaunched: true };
+      return { present: 0, absent: 0, total: 0, notLaunched: true, lessonCancelled: false as const };
     }
     const present = eventRecords.filter(a => a.status === 'presente' || a.status === 'atrasado').length;
     const absent = eventRecords.filter(a => a.status === 'ausente').length;
-    return { present, absent, total: eventRecords.length, notLaunched: false };
+    return { present, absent, total: eventRecords.length, notLaunched: false, lessonCancelled: false as const };
   };
 
   if (loading) {
@@ -268,15 +285,21 @@ export default function TeacherAttendance() {
                     key={event.id}
                     onClick={() => handleSelectEvent(event)}
                     className={`p-3 cursor-pointer transition-colors ${
+                      isLessonCancelled(event) ? (isDark ? 'opacity-75 bg-white/5' : 'bg-gray-50') : ''
+                    } ${
                       isSelected ? (isDark ? 'bg-orange-500/20 border-l-4 border-orange-400' : 'bg-blue-50 border-l-4 border-blue-500') : (isDark ? 'hover:bg-white/10' : 'hover:bg-gray-50')
                     }`}
                   >
-                    <div className={`font-medium text-sm ${isDark ? 'text-white' : 'text-gray-800'}`}>{event.title}</div>
+                    <div className={`font-medium text-sm ${isLessonCancelled(event) ? (isDark ? 'text-slate-300' : 'text-gray-600') : isDark ? 'text-white' : 'text-gray-800'}`}>{event.title}</div>
                     <div className={`text-xs mt-1 ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>
                       {formatDate(event.start_time)} • {formatTime(event.start_time)}
                     </div>
-                    <div className="flex items-center gap-2 mt-2">
-                      {stats.notLaunched ? (
+                    <div className="flex items-center gap-2 mt-2 flex-wrap">
+                      {stats.lessonCancelled ? (
+                        <span className={`text-xs px-2 py-0.5 rounded ${isDark ? 'bg-slate-600 text-slate-100' : 'bg-gray-200 text-gray-700'}`}>
+                          Cancelada
+                        </span>
+                      ) : stats.notLaunched ? (
                         <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded">
                           Não lançada
                         </span>
@@ -326,32 +349,43 @@ export default function TeacherAttendance() {
                 </div>
               </div>
 
+              {teacherAttendanceFrozen && (
+                <div className={`px-4 py-2 text-sm border-b ${isDark ? 'bg-slate-800/80 text-slate-100 border-white/10' : 'bg-gray-100 text-gray-800 border-gray-200'}`}>
+                  <strong>Aula cancelada.</strong> Não é possível lançar nem alterar frequência.
+                </div>
+              )}
+
               {/* Ações rápidas */}
               <div className={`p-3 border-b flex items-center gap-2 ${isDark ? 'bg-white/5 border-white/10' : 'bg-gray-100 border-gray-200'}`}>
                 <button
+                  type="button"
                   onClick={handleMarkAllPresent}
-                  className="px-3 py-1.5 bg-green-600 text-white text-sm rounded hover:bg-green-700"
+                  disabled={teacherAttendanceFrozen}
+                  className="px-3 py-1.5 bg-green-600 text-white text-sm rounded hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   ✓ Todos Presentes
                 </button>
                 <button
+                  type="button"
                   onClick={handleMarkAllAbsent}
-                  className="px-3 py-1.5 bg-red-600 text-white text-sm rounded hover:bg-red-700"
+                  disabled={teacherAttendanceFrozen}
+                  className="px-3 py-1.5 bg-red-600 text-white text-sm rounded hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   ✗ Todos Ausentes
                 </button>
                 <div className="flex-1" />
                 <button
+                  type="button"
                   onClick={handleSaveAttendance}
-                  disabled={saving}
-                  className="px-4 py-1.5 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 font-medium disabled:opacity-50"
+                  disabled={saving || teacherAttendanceFrozen}
+                  className="px-4 py-1.5 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {saving ? 'Salvando...' : '💾 Salvar Frequência'}
                 </button>
               </div>
 
               {/* Lista de Alunos */}
-              <div className="max-h-[400px] overflow-y-auto">
+              <div className={`max-h-[400px] overflow-y-auto ${teacherAttendanceFrozen ? (isDark ? 'opacity-70' : 'bg-gray-50/80') : ''}`}>
                 {(() => {
                   const eventStudents = getStudentsForEvent(selectedEvent);
                   
@@ -379,18 +413,33 @@ export default function TeacherAttendance() {
                         {eventStudents.map(student => {
                           const isPresent = attendance[student.id] === true;
                           const isAbsent = attendance[student.id] === false;
+                          const formatLabel =
+                            selectedEvent?.turma_id
+                              ? resolveEnrollmentAttendanceDisplayLabel(
+                                  student.id,
+                                  allEnrollments,
+                                  selectedEvent.turma_id,
+                                  selectedEvent.course_id,
+                                  enrollmentAttendanceTypesConfig
+                                )
+                              : '';
                           
                           return (
                             <tr key={student.id} className={isDark ? 'hover:bg-white/5' : 'hover:bg-gray-50'}>
                               <td className="px-4 py-3">
                                 <div className={`font-medium ${isDark ? 'text-white' : 'text-gray-800'}`}>{student.name}</div>
+                                {formatLabel ? (
+                                  <div className={`text-xs mt-0.5 ${isDark ? 'text-orange-400/90' : 'text-gray-600'}`}>{formatLabel}</div>
+                                ) : null}
                                 <div className={`text-xs ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>{student.email}</div>
                               </td>
                               <td className="px-4 py-3">
                                 <div className="flex justify-center gap-2">
                                   <button
+                                    type="button"
+                                    disabled={teacherAttendanceFrozen}
                                     onClick={() => setAttendance(prev => ({ ...prev, [student.id]: true }))}
-                                    className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
+                                    className={`px-3 py-1 rounded text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                                       isPresent 
                                         ? 'bg-green-600 text-white' 
                                         : isDark ? 'bg-white/10 text-orange-300 hover:bg-green-500/30' : 'bg-gray-100 text-gray-600 hover:bg-green-100'
@@ -399,8 +448,10 @@ export default function TeacherAttendance() {
                                     ✓
                                   </button>
                                   <button
+                                    type="button"
+                                    disabled={teacherAttendanceFrozen}
                                     onClick={() => setAttendance(prev => ({ ...prev, [student.id]: false }))}
-                                    className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
+                                    className={`px-3 py-1 rounded text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                                       isAbsent 
                                         ? 'bg-red-600 text-white' 
                                         : isDark ? 'bg-white/10 text-orange-300 hover:bg-red-500/30' : 'bg-gray-100 text-gray-600 hover:bg-red-100'

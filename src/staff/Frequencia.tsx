@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
-  getAttendance, upsertAttendanceBatch, deleteAttendanceByEventId, getEvents, getStudents, getTurmas,
+  getAttendance, upsertAttendanceBatch, deleteAttendanceByEventId, deleteAttendanceByEventIds, deleteEventsByIds, getEvents, getStudents, getTurmas,
   getDisciplinas, getCourses, getTeachers, getAllStudentUsers,
   getEnrollmentStatuses, getEnrollmentsByTurma,
   type AttendanceItem, type EventItem, type StudentItem, type TurmaItem,
@@ -10,7 +10,10 @@ import {
   resolveLaunchAllowedStatusIds,
   buildEnrollmentStatusNameMap,
   filterStudentsForTurmaFrequency,
+  resolveEnrollmentAttendanceDisplayLabel,
 } from '../lib/enrollmentLaunchFilter';
+import { getSchoolSettings, resolveEnrollmentAttendanceTypes } from '../features/documentos/services/documentService';
+import { isLessonCancelled } from '../lib/lessonCancelled';
 import Modal from '../components/Modal';
 import {
   parseFrequenciaCSV,
@@ -20,6 +23,8 @@ import {
   type FrequenciaImportOptions,
   type FrequenciaImportResult,
 } from '../features/frequencia/importFrequenciaService';
+import { formatAttendanceLaunchMeta } from '../lib/attendanceLaunchMeta';
+import { getCurrentUser } from '../lib/storage';
 
 type AttendanceStatus = 'presente' | 'ausente' | 'justificado' | 'atrasado';
 
@@ -27,6 +32,8 @@ interface StudentAttendance {
   id?: string;
   studentId: string;
   studentName: string;
+  /** Formato da matrícula (Presencial / Online / Híbrido). */
+  enrollmentFormatLabel?: string;
   status: AttendanceStatus;
   justification?: string;
 }
@@ -125,6 +132,17 @@ export default function Frequencia() {
   };
 
   const eventById = useMemo(() => new Map(events.map(e => [e.id, e])), [events]);
+
+  const attendanceModalFrozen = !!selectedEvent && isLessonCancelled(selectedEvent);
+
+  const frequenciaModalLaunchDisplay = useMemo(
+    () =>
+      formatAttendanceLaunchMeta(selectedEvent?.id, attendance, teachers, {
+        currentUserId: getCurrentUser()?.id ?? null,
+        currentUserName: getCurrentUser()?.name ?? null,
+      }),
+    [selectedEvent?.id, attendance, teachers]
+  );
 
   const filteredAlunoIds = useMemo(() => {
     const q = filterAluno.trim().toLowerCase();
@@ -359,6 +377,114 @@ export default function Frequencia() {
     };
   };
 
+  const getLinkedSequenceEvents = (seed: EventItem): EventItem[] => {
+    if (seed.recurrence_series_id) {
+      return events
+        .filter((e) => e.recurrence_series_id && e.recurrence_series_id === seed.recurrence_series_id)
+        .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+    }
+    const seedStart = new Date(seed.start_time);
+    const seedEnd = new Date(seed.end_time);
+    const seedStartKey = `${seedStart.getHours()}:${seedStart.getMinutes()}`;
+    const seedEndKey = `${seedEnd.getHours()}:${seedEnd.getMinutes()}`;
+    return events
+      .filter((e) => {
+        if (e.title !== seed.title) return false;
+        if (e.teacher_id !== seed.teacher_id) return false;
+        if (e.turma_id !== seed.turma_id) return false;
+        if (e.disciplina_id !== seed.disciplina_id) return false;
+        const st = new Date(e.start_time);
+        const en = new Date(e.end_time);
+        return `${st.getHours()}:${st.getMinutes()}` === seedStartKey && `${en.getHours()}:${en.getMinutes()}` === seedEndKey;
+      })
+      .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+  };
+
+  const deleteFrequencySequence = async (seed: EventItem) => {
+    const sequence = getLinkedSequenceEvents(seed);
+    const targetEvents = sequence.length > 0 ? sequence : [seed];
+    const targetEventIds = Array.from(new Set(targetEvents.map((e) => e.id).filter(Boolean)));
+    const targetAttendance = attendance.filter((a) => a.event_id && targetEventIds.includes(a.event_id));
+
+    const previewLines = targetEvents
+      .slice(0, 10)
+      .map((e) => `- ${new Date(e.start_time).toLocaleDateString('pt-BR')} ${new Date(e.start_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · ${e.title}`);
+    const previewSuffix = targetEvents.length > 10 ? `\n- ... e mais ${targetEvents.length - 10} evento(s)` : '';
+
+    const ok = window.confirm(
+      `Confirma a exclusão desta sequência?\n\n` +
+      `Eventos da Agenda: ${targetEvents.length}\n` +
+      `Registros de frequência vinculados: ${targetAttendance.length}\n\n` +
+      `Itens que serão excluídos:\n${previewLines.join('\n')}${previewSuffix}\n\n` +
+      `Essa ação é irreversível.`
+    );
+    if (!ok) return;
+
+    setSaving(true);
+    try {
+      const attendanceDeleted = await deleteAttendanceByEventIds(targetEventIds);
+      if (!attendanceDeleted) {
+        alert('Não foi possível remover as frequências vinculadas.');
+        return;
+      }
+      const eventsDeleted = await deleteEventsByIds(targetEventIds);
+      if (!eventsDeleted) {
+        alert('As frequências foram removidas, mas houve erro ao excluir eventos da agenda.');
+        return;
+      }
+      await loadData();
+      setModalOpen(false);
+      setSelectedEvent(null);
+      alert(`Exclusão concluída: ${targetEvents.length} evento(s) e ${targetAttendance.length} frequência(s) removidos.`);
+    } catch (error) {
+      console.error('Erro ao excluir sequência de frequência/eventos:', error);
+      alert('Erro ao excluir sequência.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Apenas este horário: remove frequência + evento da agenda; demais aulas da sequência permanecem. */
+  const deleteFrequencySingleOccurrence = async (seed: EventItem) => {
+    const eventId = seed.id;
+    if (!eventId) return;
+    const targetAttendance = attendance.filter((a) => a.event_id === eventId);
+    const when = `${new Date(seed.start_time).toLocaleDateString('pt-BR')} ${new Date(seed.start_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+
+    const ok = window.confirm(
+      `Excluir somente esta aula?\n\n` +
+        `Data/horário: ${when}\n` +
+        `"${seed.title}"\n\n` +
+        `Será removido 1 evento na agenda e ${targetAttendance.length} registro(s) de frequência vinculado(s).\n` +
+        `As outras aulas da mesma sequência/recorrência não serão alteradas.\n\n` +
+        `Essa ação é irreversível.`
+    );
+    if (!ok) return;
+
+    setSaving(true);
+    try {
+      const attendanceDeleted = await deleteAttendanceByEventIds([eventId]);
+      if (!attendanceDeleted) {
+        alert('Não foi possível remover as frequências desta aula.');
+        return;
+      }
+      const eventsDeleted = await deleteEventsByIds([eventId]);
+      if (!eventsDeleted) {
+        alert('As frequências foram removidas, mas houve erro ao excluir o evento da agenda.');
+        return;
+      }
+      await loadData();
+      setModalOpen(false);
+      setSelectedEvent(null);
+      alert('Esta aula foi removida da agenda e a frequência vinculada foi apagada. O restante da sequência foi mantido.');
+    } catch (error) {
+      console.error('Erro ao excluir aula única (frequência/evento):', error);
+      alert('Erro ao excluir esta aula.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Registros de frequência que respeitam os filtros (para CSV)
   const exportAttendanceRows = useMemo(() => {
     const list = filteredAttendance;
@@ -429,8 +555,15 @@ export default function Frequencia() {
     
     // Matrícula + status + disciplina + data da aula (Concluído nunca; Transferido/Cancelado só antes de status_changed_at)
     let turmaStudents: { id: string; name: string }[] = [];
+    let enrollmentsForModal: Awaited<ReturnType<typeof getEnrollmentsByTurma>> = [];
+    let attendanceTypeConfigForModal = resolveEnrollmentAttendanceTypes(null);
     if (event.turma_id) {
-      const enrollments = await getEnrollmentsByTurma(event.turma_id);
+      const [enrollments, schoolSettings] = await Promise.all([
+        getEnrollmentsByTurma(event.turma_id),
+        getSchoolSettings(),
+      ]);
+      enrollmentsForModal = enrollments;
+      attendanceTypeConfigForModal = resolveEnrollmentAttendanceTypes(schoolSettings);
       const fromEnrollments = getStudentsForTurmaFromEnrollments(event.turma_id, enrollments);
       const fromLegacy = getStudentsForTurma(event.turma_id);
       const merged = new Map<string, { id: string; name: string }>();
@@ -465,6 +598,16 @@ export default function Frequencia() {
         id: existing?.id,
         studentId: student.id,
         studentName: student.name,
+        enrollmentFormatLabel:
+          event.turma_id
+            ? resolveEnrollmentAttendanceDisplayLabel(
+                student.id,
+                enrollmentsForModal,
+                event.turma_id,
+                event.course_id,
+                attendanceTypeConfigForModal
+              )
+            : undefined,
         status: existing?.status || 'presente',
         justification: existing?.justification
       };
@@ -477,10 +620,16 @@ export default function Frequencia() {
   // Salvar frequência
   const saveAttendance = async () => {
     if (!selectedEvent) return;
-    
+    if (isLessonCancelled(selectedEvent)) {
+      alert('Esta aula está cancelada. Não é possível salvar frequência.');
+      return;
+    }
+
     setSaving(true);
     
     try {
+      const actor = getCurrentUser();
+      const registeredAt = new Date().toISOString();
       const attendanceRecords: Partial<AttendanceItem>[] = studentAttendances.map(sa => ({
         id: sa.id,
         event_id: selectedEvent.id,
@@ -490,7 +639,9 @@ export default function Frequencia() {
         course_id: selectedEvent.course_id,
         date: new Date(selectedEvent.start_time).toISOString().split('T')[0],
         status: sa.status,
-        justification: sa.justification
+        justification: sa.justification,
+        registered_by: actor?.id || undefined,
+        registered_at: registeredAt,
       }));
       
       const success = await upsertAttendanceBatch(attendanceRecords);
@@ -513,6 +664,10 @@ export default function Frequencia() {
   /** Apaga no banco todas as frequências desta aula (desfaz o lançamento). */
   const removeAttendanceForThisEvent = async () => {
     if (!selectedEvent) return;
+    if (isLessonCancelled(selectedEvent)) {
+      alert('Esta aula está cancelada. Não é possível alterar o lançamento de frequência.');
+      return;
+    }
     if (
       !window.confirm(
         'Remover todo o lançamento de frequência desta aula?\n\n' +
@@ -541,6 +696,7 @@ export default function Frequencia() {
 
   // Atualizar status de um aluno
   const updateStudentStatus = (studentId: string, status: AttendanceStatus) => {
+    if (selectedEvent && isLessonCancelled(selectedEvent)) return;
     setStudentAttendances(prev => 
       prev.map(sa => sa.studentId === studentId ? { ...sa, status } : sa)
     );
@@ -548,6 +704,7 @@ export default function Frequencia() {
 
   // Atualizar justificativa de um aluno
   const updateStudentJustification = (studentId: string, justification: string) => {
+    if (selectedEvent && isLessonCancelled(selectedEvent)) return;
     setStudentAttendances(prev => 
       prev.map(sa => sa.studentId === studentId ? { ...sa, justification } : sa)
     );
@@ -555,11 +712,13 @@ export default function Frequencia() {
 
   // Marcar todos como presente
   const markAllPresent = () => {
+    if (selectedEvent && isLessonCancelled(selectedEvent)) return;
     setStudentAttendances(prev => prev.map(sa => ({ ...sa, status: 'presente' })));
   };
 
   // Marcar todos como ausente
   const markAllAbsent = () => {
+    if (selectedEvent && isLessonCancelled(selectedEvent)) return;
     setStudentAttendances(prev => prev.map(sa => ({ ...sa, status: 'ausente' })));
   };
 
@@ -1175,6 +1334,30 @@ export default function Frequencia() {
                               Sem registro
                             </span>
                           )}
+                          <div className="mt-2 flex flex-wrap gap-1 justify-end">
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                void deleteFrequencySingleOccurrence(event);
+                              }}
+                              className="text-xs px-2 py-1 rounded border border-amber-400 text-amber-900 hover:bg-amber-50"
+                              title="Remove só esta aula na agenda e a frequência deste dia (mantém o restante da sequência)"
+                            >
+                              Só esta aula
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                void deleteFrequencySequence(event);
+                              }}
+                              className="text-xs px-2 py-1 rounded border border-red-300 text-red-700 hover:bg-red-50"
+                              title="Excluir toda a sequência: frequência e todos os eventos vinculados"
+                            >
+                              Excluir sequência
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -1285,25 +1468,45 @@ export default function Frequencia() {
               <button
                 type="button"
                 onClick={markAllPresent}
-                className="px-3 py-1 text-sm bg-green-100 text-green-700 rounded hover:bg-green-200"
+                disabled={attendanceModalFrozen}
+                className="px-3 py-1 text-sm bg-green-100 text-green-700 rounded hover:bg-green-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-green-100"
               >
                 ✓ Todos Presentes
               </button>
               <button
                 type="button"
                 onClick={markAllAbsent}
-                className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200"
+                disabled={attendanceModalFrozen}
+                className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded hover:bg-red-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-red-100"
               >
                 ✗ Todos Ausentes
               </button>
               <button
                 type="button"
                 onClick={() => void removeAttendanceForThisEvent()}
-                disabled={saving || !selectedEvent?.id}
+                disabled={saving || !selectedEvent?.id || attendanceModalFrozen}
                 title="Apaga no sistema todos os registros de frequência desta aula."
                 className="px-3 py-1 text-sm border border-amber-400 text-amber-900 rounded hover:bg-amber-50 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Remover lançamento
+              </button>
+              <button
+                type="button"
+                onClick={() => selectedEvent && void deleteFrequencySingleOccurrence(selectedEvent)}
+                disabled={saving || !selectedEvent?.id}
+                title="Remove só este horário na agenda e a frequência desta aula. Mantém as demais datas da sequência."
+                className="px-3 py-1 text-sm border border-amber-500 text-amber-900 rounded hover:bg-amber-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Só esta aula + agenda
+              </button>
+              <button
+                type="button"
+                onClick={() => selectedEvent && void deleteFrequencySequence(selectedEvent)}
+                disabled={saving || !selectedEvent?.id}
+                title="Exclui toda a sequência na agenda e todas as frequências vinculadas."
+                className="px-3 py-1 text-sm border border-red-400 text-red-700 rounded hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Excluir sequência + agenda
               </button>
             </div>
             <div className="flex gap-2 shrink-0">
@@ -1317,8 +1520,8 @@ export default function Frequencia() {
               <button
                 type="button"
                 onClick={() => void saveAttendance()}
-                disabled={saving}
-                className="px-6 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg font-medium disabled:opacity-50"
+                disabled={saving || attendanceModalFrozen}
+                className="px-6 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-lg font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {saving ? 'Salvando...' : 'Salvar Frequência'}
               </button>
@@ -1327,6 +1530,11 @@ export default function Frequencia() {
         }
       >
         <div className="space-y-4">
+          {attendanceModalFrozen && (
+            <div className="rounded-lg border border-gray-400 bg-gray-100 px-3 py-2 text-sm text-gray-800">
+              <strong>Aula cancelada.</strong> Não é possível lançar nem alterar frequência.
+            </div>
+          )}
           {/* Info do evento */}
           {selectedEvent && (
             <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 text-sm">
@@ -1336,6 +1544,22 @@ export default function Frequencia() {
                 <div><span className="text-gray-500">Turma:</span> {getTurmaName(selectedEvent.turma_id)}</div>
                 <div><span className="text-gray-500">Disciplina:</span> {getDisciplinaName(selectedEvent.disciplina_id)}</div>
               </div>
+              {frequenciaModalLaunchDisplay ? (
+                <div className="mt-3 pt-3 border-t border-orange-200/80 text-xs text-gray-600 space-y-1">
+                  <div>
+                    <span className="text-gray-500">Último lançamento:</span>{' '}
+                    <span className="text-gray-900 font-medium">{frequenciaModalLaunchDisplay.atText}</span>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">Lançado por:</span>{' '}
+                    <span className="text-gray-900 font-medium">{frequenciaModalLaunchDisplay.byText}</span>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 pt-3 border-t border-orange-200/80 text-xs text-gray-500">
+                  Ainda não há frequência salva para esta aula.
+                </p>
+              )}
             </div>
           )}
 
@@ -1358,21 +1582,27 @@ export default function Frequencia() {
               })()}
             </div>
           ) : (
-            <div className="border rounded-lg divide-y max-h-96 overflow-y-auto">
+            <div className={`border rounded-lg divide-y max-h-96 overflow-y-auto ${attendanceModalFrozen ? 'bg-gray-50' : ''}`}>
               {studentAttendances.map((sa, index) => (
                 <div key={sa.studentId} className="p-3 hover:bg-gray-50">
                   <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <span className="text-sm text-gray-400 w-6">{index + 1}.</span>
-                      <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 font-medium">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span className="text-sm text-gray-400 w-6 shrink-0">{index + 1}.</span>
+                      <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 font-medium shrink-0">
                         {sa.studentName.charAt(0).toUpperCase()}
                       </div>
-                      <span className="font-medium">{sa.studentName}</span>
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{sa.studentName}</div>
+                        {sa.enrollmentFormatLabel ? (
+                          <div className="text-xs text-gray-500 mt-0.5">{sa.enrollmentFormatLabel}</div>
+                        ) : null}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => updateStudentStatus(sa.studentId, 'presente')}
-                        className={`px-3 py-1 rounded text-sm transition-all ${
+                        disabled={attendanceModalFrozen}
+                        className={`px-3 py-1 rounded text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                           sa.status === 'presente' 
                             ? 'bg-green-500 text-white' 
                             : 'bg-gray-100 text-gray-600 hover:bg-green-100'
@@ -1382,7 +1612,8 @@ export default function Frequencia() {
                       </button>
                       <button
                         onClick={() => updateStudentStatus(sa.studentId, 'ausente')}
-                        className={`px-3 py-1 rounded text-sm transition-all ${
+                        disabled={attendanceModalFrozen}
+                        className={`px-3 py-1 rounded text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                           sa.status === 'ausente' 
                             ? 'bg-red-500 text-white' 
                             : 'bg-gray-100 text-gray-600 hover:bg-red-100'
@@ -1392,7 +1623,8 @@ export default function Frequencia() {
                       </button>
                       <button
                         onClick={() => updateStudentStatus(sa.studentId, 'justificado')}
-                        className={`px-3 py-1 rounded text-sm transition-all ${
+                        disabled={attendanceModalFrozen}
+                        className={`px-3 py-1 rounded text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                           sa.status === 'justificado' 
                             ? 'bg-yellow-500 text-white' 
                             : 'bg-gray-100 text-gray-600 hover:bg-yellow-100'
@@ -1402,7 +1634,8 @@ export default function Frequencia() {
                       </button>
                       <button
                         onClick={() => updateStudentStatus(sa.studentId, 'atrasado')}
-                        className={`px-3 py-1 rounded text-sm transition-all ${
+                        disabled={attendanceModalFrozen}
+                        className={`px-3 py-1 rounded text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                           sa.status === 'atrasado' 
                             ? 'bg-blue-500 text-white' 
                             : 'bg-gray-100 text-gray-600 hover:bg-blue-100'
@@ -1416,10 +1649,11 @@ export default function Frequencia() {
                     <div className="mt-2 ml-12">
                       <input
                         type="text"
+                        disabled={attendanceModalFrozen}
                         placeholder="Justificativa/Observação..."
                         value={sa.justification || ''}
                         onChange={(e) => updateStudentJustification(sa.studentId, e.target.value)}
-                        className="w-full border rounded px-3 py-1 text-sm"
+                        className="w-full border rounded px-3 py-1 text-sm disabled:bg-gray-100 disabled:cursor-not-allowed"
                       />
                     </div>
                   )}

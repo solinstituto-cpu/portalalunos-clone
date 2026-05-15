@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForEnrollments, triggerSendNotifications, type CourseItem } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from './financeService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective } from './financeService';
 import { getSchoolSettings } from '../documentos/services/documentService';
 import { getTemplateMessage } from '../../lib/whatsappUtils';
 import { WhatsAppButton } from '../../components/WhatsAppButton';
@@ -33,6 +33,7 @@ interface Inadimplente {
 
 export default function InadimplenciaPage() {
   const { isDark } = useTheme();
+  const [atrasoConfigLabelEnabled, setAtrasoConfigLabelEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<Inadimplente[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
@@ -48,6 +49,12 @@ export default function InadimplenciaPage() {
   useEffect(() => {
     getSchoolSettings().then((s) => setWhatsappTemplates(s?.whatsapp_templates));
   }, []);
+  useEffect(() => {
+    void (async () => {
+      const cfg = await getAtrasoConfigEffective();
+      setAtrasoConfigLabelEnabled(cfg.habilitado);
+    })();
+  }, []);
 
   const loadData = async () => {
     setLoading(true);
@@ -60,6 +67,7 @@ export default function InadimplenciaPage() {
       setCourses(coursesData);
 
       const hoje = new Date().toISOString().slice(0, 10);
+      const atrasoConfig = await getAtrasoConfigEffective();
       const studentMap = new Map(students.map(s => [s.id, s]));
       const courseMap = new Map(coursesData.map(c => [c.id, c.name]));
       const inadMap = new Map<string, Inadimplente>();
@@ -94,10 +102,11 @@ export default function InadimplenciaPage() {
           if (p.data_vencimento >= hoje) continue;
 
           const dias = Math.floor((new Date(hoje).getTime() - new Date(p.data_vencimento).getTime()) / 86400000);
+          const calc = calculateParcelaComAtraso({ ...p, status: 'em_atraso' }, atrasoConfig, hoje);
           parcelasAtrasoList.push({
             numero: p.numero,
             dataVencimento: p.data_vencimento,
-            valor: p.valor_parcela,
+            valor: calc.valorCorrigido,
             diasAtraso: dias,
           });
         }
@@ -208,6 +217,11 @@ export default function InadimplenciaPage() {
           <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Relatório de Inadimplência</h1>
           <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             {filtered.length} alunos inadimplentes · {totalParcelas} parcelas · {formatCurrency(totalDevido)} em atraso
+          </p>
+          <p className={`text-xs mt-1 ${atrasoConfigLabelEnabled ? (isDark ? 'text-amber-300' : 'text-amber-700') : (isDark ? 'text-gray-500' : 'text-gray-500')}`}>
+            {atrasoConfigLabelEnabled
+              ? 'Valores com correção de juros/multa por atraso (configuração do Financeiro).'
+              : 'Valores sem correção de juros/multa por atraso.'}
           </p>
         </div>
         <div className="flex flex-col items-end gap-1">

@@ -189,10 +189,12 @@ export default function Usuarios() {
     valorSemDesconto: number | '';
     valorComDesconto: number | '';
     valorMatricula: number | '';
-    duracaoMeses: number | '';
+    duracaoMeses: string;
     numeroSemestres: number | '';
     quantidadeAulas: number | '';
     vendidoPor: string;
+    /** Texto para contratos ({{MATRICULA_CURSO}}); vazio = usa nome do curso selecionado. */
+    matriculaCurso: string;
   }>>([]);
   const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
   const [enrollmentProgramTypes, setEnrollmentProgramTypes] = useState<EnrollmentProgramTypeConfig[]>(() =>
@@ -378,10 +380,11 @@ export default function Usuarios() {
               valorSemDesconto: e.valor_sem_desconto ?? '',
               valorComDesconto: e.valor_com_desconto ?? '',
               valorMatricula: e.valor_matricula ?? '',
-              duracaoMeses: e.duracao_meses ?? '',
+              duracaoMeses: e.duracao_meses != null && e.duracao_meses !== '' ? String(e.duracao_meses) : '',
               numeroSemestres: e.numero_semestres ?? '',
               quantidadeAulas: e.quantidade_aulas ?? '',
-              vendidoPor: e.vendido_por ?? ''
+              vendidoPor: e.vendido_por ?? '',
+              matriculaCurso: (e as { matricula_curso?: string | null }).matricula_curso?.trim() ?? '',
             })));
             if (student) {
               const bd = student.birth_date ? String(student.birth_date).slice(0, 10) : '';
@@ -694,10 +697,13 @@ export default function Usuarios() {
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
               valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
-              duracao_meses: enrollment.duracaoMeses === '' ? null : Number(enrollment.duracaoMeses),
-                              numero_semestres: enrollment.numeroSemestres === '' ? null : Number(enrollment.numeroSemestres),
-                              quantidade_aulas: enrollment.quantidadeAulas === '' ? null : Number(enrollment.quantidadeAulas),
+              duracao_meses:
+                enrollment.duracaoMeses.trim() === '' ? null : enrollment.duracaoMeses.trim(),
+              numero_semestres: enrollment.numeroSemestres === '' ? null : Number(enrollment.numeroSemestres),
+              quantidade_aulas: enrollment.quantidadeAulas === '' ? null : Number(enrollment.quantidadeAulas),
               vendido_por: enrollment.vendidoPor || null,
+              matricula_curso:
+                enrollment.matriculaCurso.trim() === '' ? null : enrollment.matriculaCurso.trim(),
             });
           }
           
@@ -854,10 +860,13 @@ export default function Usuarios() {
               valor_sem_desconto: enrollment.valorSemDesconto === '' ? null : Number(enrollment.valorSemDesconto),
               valor_com_desconto: enrollment.valorComDesconto === '' ? null : Number(enrollment.valorComDesconto),
               valor_matricula: enrollment.valorMatricula === '' ? null : Number(enrollment.valorMatricula),
-              duracao_meses: enrollment.duracaoMeses === '' ? null : Number(enrollment.duracaoMeses),
+              duracao_meses:
+                enrollment.duracaoMeses.trim() === '' ? null : enrollment.duracaoMeses.trim(),
               numero_semestres: enrollment.numeroSemestres === '' ? null : Number(enrollment.numeroSemestres),
               quantidade_aulas: enrollment.quantidadeAulas === '' ? null : Number(enrollment.quantidadeAulas),
               vendido_por: enrollment.vendidoPor || null,
+              matricula_curso:
+                enrollment.matriculaCurso.trim() === '' ? null : enrollment.matriculaCurso.trim(),
             });
           }
           
@@ -1011,10 +1020,11 @@ export default function Usuarios() {
         valorSemDesconto: e.valor_sem_desconto ?? '',
         valorComDesconto: e.valor_com_desconto ?? '',
         valorMatricula: e.valor_matricula ?? '',
-        duracaoMeses: e.duracao_meses ?? '',
+        duracaoMeses: e.duracao_meses != null && e.duracao_meses !== '' ? String(e.duracao_meses) : '',
         numeroSemestres: e.numero_semestres ?? '',
         quantidadeAulas: e.quantidade_aulas ?? '',
-        vendidoPor: e.vendido_por ?? ''
+        vendidoPor: e.vendido_por ?? '',
+        matriculaCurso: (e as { matricula_curso?: string | null }).matricula_curso?.trim() ?? '',
       })));
       setFormData(prev => ({
         ...prev,
@@ -1692,7 +1702,8 @@ export default function Usuarios() {
                               duracaoMeses: '',
                               numeroSemestres: '',
                               quantidadeAulas: '',
-                              vendidoPor: ''
+                              vendidoPor: '',
+                              matriculaCurso: '',
                             }]);
                           }}
                           className="px-3 py-1 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700"
@@ -2001,16 +2012,16 @@ export default function Usuarios() {
                                 <div>
                                   <label className="block text-xs font-medium text-gray-700 mb-0.5">Duração (meses)</label>
                                   <input
-                                    type="number"
-                                    min={0}
-                                    value={enrollment.duracaoMeses === '' ? '' : enrollment.duracaoMeses}
+                                    type="text"
+                                    inputMode="text"
+                                    value={enrollment.duracaoMeses}
                                     onChange={(e) => {
                                       const updated = [...enrollments];
-                                      updated[idx].duracaoMeses = e.target.value === '' ? '' : parseInt(e.target.value, 10);
+                                      updated[idx].duracaoMeses = e.target.value;
                                       setEnrollments(updated);
                                     }}
                                     className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
-                                    placeholder="Ex: 18"
+                                    placeholder="Ex: 18, 18 meses, Exc 4"
                                   />
                                 </div>
                                 <div>
@@ -2104,6 +2115,24 @@ export default function Usuarios() {
                                     className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
                                     placeholder="0,00"
                                   />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">
+                                    Curso (contrato)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={enrollment.matriculaCurso}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].matriculaCurso = e.target.value;
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Ex.: nome no contrato ({{MATRICULA_CURSO}})"
+                                    title="Texto usado no contrato. Se vazio, usa o nome do curso cadastrado. Placeholder: {{MATRICULA_CURSO}}"
+                                  />
+                                  <p className="text-[10px] text-gray-500 mt-0.5">Documentos: {'{{MATRICULA_CURSO}}'}</p>
                                 </div>
                               </div>
                             </div>

@@ -9,16 +9,25 @@ import {
   type NotificationTypeItem,
   type NotificationTypeKind,
 } from '../lib/supabaseService';
+import { sendNotificationTestEmail } from '../lib/notificationTestService';
 
 const TYPE_LABELS: Record<NotificationTypeKind, string> = {
   frequencia: 'Frequência',
   aniversario: 'Aniversário',
   feriados_ferias: 'Feriados e Férias',
   financeiro: 'Financeiro',
+  matricula: 'Matrícula (boas-vindas)',
   custom: 'Personalizado',
 };
 
-const TYPE_ORDER: NotificationTypeKind[] = ['aniversario', 'feriados_ferias', 'frequencia', 'financeiro', 'custom'];
+const TYPE_ORDER: NotificationTypeKind[] = [
+  'aniversario',
+  'matricula',
+  'feriados_ferias',
+  'frequencia',
+  'financeiro',
+  'custom',
+];
 
 function sortNotificationItems(list: NotificationTypeItem[]): NotificationTypeItem[] {
   return [...list].sort((a, b) => {
@@ -42,7 +51,79 @@ const PLACEHOLDERS: Record<string, string> = {
   parcelas_vencendo: 'Quantidade de parcelas vencendo em breve',
   total_devido: 'Total devido (R$)',
   detalhes_parcelas: 'Lista de parcelas (número, vencimento, valor, status)',
+  nome_curso: 'Nome do curso',
+  nome_turma: 'Nome da turma',
+  data_matricula: 'Data da matrícula (dd/mm/aaaa; se omitida no envio, usa a data corrente no servidor)',
+  nome_escola: 'Nome da escola (Configurações da escola)',
+  link_portal: 'URL do portal do aluno (montada no envio: Origin ou PORTAL_PUBLIC_URL / VITE_APP_URL + base path)',
+  email_contato: 'E-mail de contato da escola',
+  link_email_contato: 'Href do link de e-mail (mailto:… ou # se não houver e-mail)',
+  telefone_contato: 'Telefone da escola',
+  nome_remetente: 'Nome na assinatura (coordenador da escola ou "Secretaria Acadêmica")',
 };
+
+/** Valores fictícios só para pré-visualização no painel (não são enviados). */
+const PREVIEW_SAMPLE_VALUES: Record<string, string> = {
+  nome_aluno: 'Maria Silva (exemplo)',
+  nome_curso: 'Massagem terapêutica integrativa',
+  nome_turma: 'Turma A — manhã',
+  data_matricula: '09/05/2026',
+  quantidade_faltas: '5',
+  nome_evento: 'Recesso de julho',
+  data_inicio: '01/07/2026',
+  data_fim: '31/07/2026',
+  descricao: 'Período de recesso escolar — texto de exemplo.',
+  parcelas_em_atraso: '2',
+  parcelas_vencendo: '1',
+  total_devido: 'R$ 1.250,00',
+  detalhes_parcelas:
+    '<table style="border-collapse:collapse;width:100%;max-width:480px;font-size:13px"><thead><tr style="background:#f1f5f9"><th style="border:1px solid #e2e8f0;padding:8px;text-align:left">Parcela</th><th style="border:1px solid #e2e8f0;padding:8px">Vencimento</th><th style="border:1px solid #e2e8f0;padding:8px">Valor</th><th style="border:1px solid #e2e8f0;padding:8px">Status</th></tr></thead><tbody>' +
+    '<tr><td style="border:1px solid #e2e8f0;padding:8px">3/12</td><td style="border:1px solid #e2e8f0;padding:8px">05/05/2026</td><td style="border:1px solid #e2e8f0;padding:8px">R$ 450,00</td><td style="border:1px solid #e2e8f0;padding:8px">Atraso</td></tr>' +
+    '<tr><td style="border:1px solid #e2e8f0;padding:8px">4/12</td><td style="border:1px solid #e2e8f0;padding:8px">12/05/2026</td><td style="border:1px solid #e2e8f0;padding:8px">R$ 450,00</td><td style="border:1px solid #e2e8f0;padding:8px">A vencer</td></tr></tbody></table>',
+  nome_escola: 'Escola Sol (exemplo)',
+  link_portal: 'https://exemplo.com/portalsolalunos/aluno',
+  email_contato: 'secretaria@exemplo.com',
+  link_email_contato: 'mailto:secretaria@exemplo.com',
+  telefone_contato: '(11) 99999-0000',
+  nome_remetente: 'Secretaria Acadêmica',
+};
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Substitui placeholders conhecidos e marca os desconhecidos para prévia. */
+function fillPlaceholdersForPreview(template: string, forHtml: boolean): string {
+  let out = template;
+  for (const [key, sample] of Object.entries(PREVIEW_SAMPLE_VALUES)) {
+    out = out.replaceAll(`{${key}}`, sample);
+  }
+  if (forHtml) {
+    out = out.replace(/\{([a-zA-Z0-9_]+)\}/g, (_m, key: string) => {
+      return `<span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-size:12px">{${key}} — sem exemplo</span>`;
+    });
+  } else {
+    out = out.replace(/\{([a-zA-Z0-9_]+)\}/g, '[$1 — placeholder não mapeado]');
+  }
+  return out;
+}
+
+function buildPreviewHtmlDocument(body: string, bodyIsHtml: boolean): string {
+  const filled = fillPlaceholdersForPreview(body, bodyIsHtml);
+  if (bodyIsHtml) {
+    const trimmed = filled.trim();
+    if (/^<!DOCTYPE/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) {
+      return trimmed;
+    }
+    return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base target="_blank" rel="noopener noreferrer"></head><body style="margin:0;background:#f8fafc;">${filled}</body></html>`;
+  }
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;font-family:system-ui,sans-serif;padding:16px;background:#f8fafc;"><pre style="white-space:pre-wrap;word-break:break-word;margin:0;font-size:14px;line-height:1.65;color:#334155;">${escapeHtml(filled)}</pre></body></html>`;
+}
 
 export default function Notificadores() {
   const [loading, setLoading] = useState(true);
@@ -52,6 +133,10 @@ export default function Notificadores() {
   const [editing, setEditing] = useState<NotificationTypeItem | null>(null);
   const [sending, setSending] = useState(false);
   const [senderSavedOk, setSenderSavedOk] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [testModalItem, setTestModalItem] = useState<NotificationTypeItem | null>(null);
+  const [testEmailInput, setTestEmailInput] = useState('');
+  const [testSending, setTestSending] = useState(false);
   const [form, setForm] = useState({
     name: '',
     type: 'custom' as NotificationTypeKind,
@@ -115,6 +200,37 @@ export default function Notificadores() {
   const closeModal = () => {
     setShowModal(false);
     setEditing(null);
+    setPreviewOpen(false);
+  };
+
+  const openTestModal = (item: NotificationTypeItem) => {
+    setTestModalItem(item);
+    setTestEmailInput(senderEmail.trim() || '');
+  };
+
+  const closeTestModal = () => {
+    setTestModalItem(null);
+    setTestEmailInput('');
+    setTestSending(false);
+  };
+
+  const handleSendTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testModalItem) return;
+    const email = testEmailInput.trim();
+    if (!email.includes('@')) {
+      alert('Digite um e-mail válido.');
+      return;
+    }
+    setTestSending(true);
+    const result = await sendNotificationTestEmail(testModalItem.id, email);
+    setTestSending(false);
+    if (result.ok) {
+      alert(result.message || 'E-mail de teste enviado.');
+      closeTestModal();
+    } else {
+      alert(result.error || 'Falha ao enviar o teste.');
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -234,7 +350,7 @@ export default function Notificadores() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Notificadores</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Configure avisos por e-mail: frequência, aniversários, feriados e personalizados.
+            Configure avisos por e-mail: frequência, aniversários, matrícula (congratulações), feriados e personalizados.
           </p>
         </div>
         <button
@@ -333,6 +449,14 @@ export default function Notificadores() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => openTestModal(item)}
+                      className="px-3 py-1.5 rounded text-sm font-medium bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-200"
+                      title="Enviar um e-mail de teste com dados fictícios"
+                    >
+                      Testar envio
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEdit(item)}
                       className="px-3 py-1.5 bg-blue-100 text-blue-700 rounded hover:bg-blue-200 text-sm"
                     >
@@ -365,6 +489,71 @@ export default function Notificadores() {
           ))}
         </ul>
       </div>
+
+      {/* Modal teste de envio */}
+      {testModalItem && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-[70] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="test-envio-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeTestModal();
+          }}
+        >
+          <div
+            className="bg-white rounded-xl w-full max-w-md shadow-xl border border-gray-200"
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <div className="p-5 border-b border-gray-200">
+              <h2 id="test-envio-title" className="text-lg font-bold text-gray-900">
+                Testar envio
+              </h2>
+              <p className="text-sm text-gray-600 mt-1">
+                Modelo: <strong>{testModalItem.name}</strong> ({TYPE_LABELS[testModalItem.type]})
+              </p>
+              <p className="text-xs text-gray-500 mt-2">
+                Será enviado um e-mail com assunto prefixado <code className="bg-gray-100 px-1 rounded">[TESTE]</code> e
+                placeholders preenchidos com dados fictícios (igual à pré-visualização do painel).
+              </p>
+            </div>
+            <form onSubmit={handleSendTest} className="p-5 space-y-4">
+              <div>
+                <label htmlFor="test-envio-email" className="block text-sm font-medium text-gray-700 mb-1">
+                  E-mail para receber o teste *
+                </label>
+                <input
+                  id="test-envio-email"
+                  type="email"
+                  value={testEmailInput}
+                  onChange={(e) => setTestEmailInput(e.target.value)}
+                  placeholder="voce@exemplo.com"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 text-sm"
+                  autoComplete="email"
+                  required
+                />
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row gap-2 sm:justify-end">
+                <button
+                  type="button"
+                  onClick={closeTestModal}
+                  className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm"
+                  disabled={testSending}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={testSending}
+                  className="px-4 py-2 btn-primary-dynamic text-white rounded-lg text-sm font-medium disabled:opacity-50"
+                >
+                  {testSending ? 'Enviando...' : 'Enviar teste'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal */}
       {showModal && (
@@ -447,6 +636,11 @@ export default function Notificadores() {
                   <p className="text-xs text-gray-500 mt-1">Envia lembrete para parcelas em atraso e para parcelas que vencem nos próximos X dias.</p>
                 </div>
               )}
+              {form.type === 'matricula' && (
+                <p className="text-xs text-gray-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                  Este modelo é enviado automaticamente quando ocorre uma matrícula nova (secretaria em Turmas ou inscrição pelo portal). Ative o aviso e use os placeholders indicados abaixo.
+                </p>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Assunto do e-mail *</label>
                 <input
@@ -482,22 +676,84 @@ export default function Notificadores() {
                     : 'Use texto simples. Placeholders como {nome_aluno} são substituídos no envio.'}
                 </p>
               </div>
-              <div className="flex gap-3 pt-4">
+              <div className="flex flex-col sm:flex-row gap-3 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(true)}
+                  className="sm:flex-1 py-2 border-2 border-orange-300 text-orange-800 bg-orange-50 rounded-lg hover:bg-orange-100 font-medium text-sm"
+                >
+                  Pré-visualizar e-mail
+                </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 btn-primary-dynamic text-white rounded-lg font-medium"
+                  className="sm:flex-1 py-2 btn-primary-dynamic text-white rounded-lg font-medium"
                 >
                   Salvar
                 </button>
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="flex-1 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
+                  className="sm:flex-1 py-2 border border-gray-300 rounded-lg hover:bg-gray-50"
                 >
                   Cancelar
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Pré-visualização (por cima do modal de edição) */}
+      {previewOpen && showModal && (
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="preview-email-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreviewOpen(false);
+          }}
+        >
+          <div
+            className="bg-white rounded-xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-xl border border-gray-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 border-b border-gray-200 flex flex-wrap items-start justify-between gap-3 shrink-0">
+              <div>
+                <h2 id="preview-email-title" className="text-lg font-bold text-gray-900">
+                  Pré-visualização do e-mail
+                </h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  Dados fictícios só para visualização. No envio real, cada placeholder é substituído pelos dados do aluno/evento.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+              >
+                Fechar
+              </button>
+            </div>
+            <div className="p-4 sm:p-5 border-b border-gray-100 bg-gray-50 shrink-0">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Assunto</p>
+              <p className="text-sm sm:text-base text-gray-900 font-medium break-words">
+                {fillPlaceholdersForPreview(form.subject.trim() || '(sem assunto)', false)}
+              </p>
+              <p className="text-xs text-gray-500 mt-2">
+                Modo do corpo: <strong>{form.bodyIsHtml ? 'HTML' : 'texto simples'}</strong>
+                {' · '}
+                Clientes de e-mail podem exibir levemente diferente (fontes, largura, imagens externas).
+              </p>
+            </div>
+            <div className="flex-1 min-h-0 p-4 sm:p-5 bg-slate-100">
+              <iframe
+                title="Prévia do corpo do e-mail"
+                sandbox=""
+                className="w-full min-h-[360px] sm:min-h-[420px] rounded-lg border border-gray-300 bg-white shadow-inner"
+                srcDoc={buildPreviewHtmlDocument(form.body, form.bodyIsHtml)}
+              />
+            </div>
           </div>
         </div>
       )}

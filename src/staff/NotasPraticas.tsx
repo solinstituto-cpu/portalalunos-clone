@@ -90,6 +90,22 @@ function practicalGradeMatchesStudent(g: { student_id: string }, student: Studen
   return false;
 }
 
+function resolveStudentContextTurmaId(
+  student: StudentItem,
+  allEnrollments: StudentEnrollment[],
+  selectedDisciplina: string,
+  selectedCurso: string,
+  selectedTurma: string
+): string | null {
+  const mine = allEnrollments.filter((e) => enrollmentBelongsToStudent(e, student));
+  const inScope = mine.filter((e) =>
+    enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, selectedCurso, selectedTurma)
+  );
+  if (inScope.length > 0) return inScope[0].turma_id || null;
+  if (selectedTurma) return selectedTurma;
+  return student.turma_id || (student.turma_ids && student.turma_ids[0]) || null;
+}
+
 type NotasPraticasStudentFilterCtx = {
   selectedDisciplina: string;
   selectedCurso: string;
@@ -397,14 +413,44 @@ export default function NotasPraticas() {
 
   const baseFilteredStudents = getFilteredStudents();
 
-  const getStudentPracticalGrade = (studentId: string): PracticalGrade | undefined => {
-    return practicalGrades.find(g => g.student_id === studentId && g.disciplina_id === selectedDisciplina);
+  const getStudentPracticalGrade = (student: StudentItem): PracticalGrade | undefined => {
+    const rows = practicalGrades.filter(
+      (g) => practicalGradeMatchesStudent(g, student) && g.disciplina_id === selectedDisciplina
+    );
+    if (rows.length === 0) return undefined;
+
+    const contextTurmaId = resolveStudentContextTurmaId(
+      student,
+      allEnrollments,
+      selectedDisciplina,
+      selectedCurso,
+      selectedTurma
+    );
+
+    if (contextTurmaId) {
+      const byContext = rows.find((g) => g.turma_id === contextTurmaId);
+      if (byContext) return byContext;
+    }
+    if (selectedTurma) {
+      const bySelectedTurma = rows.find((g) => g.turma_id === selectedTurma);
+      if (bySelectedTurma) return bySelectedTurma;
+    }
+    if (selectedCurso) {
+      const byCurso = rows.find((g) => {
+        if (!g.turma_id) return false;
+        const t = turmas.find((x) => x.id === g.turma_id);
+        return !!t && t.course_id === selectedCurso;
+      });
+      if (byCurso) return byCurso;
+    }
+    return rows[0];
   };
 
   const getNotaForStats = (studentId: string): number | null => {
     const calc = calculatedGrades.get(studentId);
     if (calc?.media_final != null && !Number.isNaN(calc.media_final)) return calc.media_final;
-    const prac = getStudentPracticalGrade(studentId);
+    const student = baseFilteredStudents.find((s) => s.id === studentId);
+    const prac = student ? getStudentPracticalGrade(student) : undefined;
     if (prac?.grade != null && !Number.isNaN(prac.grade)) return prac.grade;
     return null;
   };
@@ -507,7 +553,8 @@ export default function NotasPraticas() {
   }, [baseFilteredStudents, practicalStatusByStudent, statsFilter]);
 
   const handleStartEdit = (studentId: string) => {
-    const existing = getStudentPracticalGrade(studentId);
+    const student = students.find((s) => s.id === studentId);
+    const existing = student ? getStudentPracticalGrade(student) : undefined;
     setEditGrade(existing?.grade?.toString() || '');
     setEditObservations(existing?.observations || '');
     setEditingStudent(studentId);
@@ -522,7 +569,8 @@ export default function NotasPraticas() {
       let ok = false;
       if (!trimmed) {
         // Permite "salvar em branco": remove a nota prática existente.
-        const existing = getStudentPracticalGrade(studentId);
+        const student = students.find((s) => s.id === studentId);
+        const existing = student ? getStudentPracticalGrade(student) : undefined;
         ok = existing ? await deletePracticalGrade(existing.id) : true;
       } else {
         const gradeValue = parseFloat(trimmed);
@@ -530,10 +578,14 @@ export default function NotasPraticas() {
           alert('Digite uma nota válida entre 0 e 10, ou deixe em branco para remover.');
           return;
         }
+        const student = students.find((s) => s.id === studentId);
+        const contextTurmaId = student
+          ? resolveStudentContextTurmaId(student, allEnrollments, selectedDisciplina, selectedCurso, selectedTurma)
+          : null;
         const result = await upsertPracticalGrade({
           student_id: studentId,
           disciplina_id: selectedDisciplina,
-          turma_id: selectedTurma || undefined,
+          turma_id: contextTurmaId || selectedTurma || undefined,
           grade: gradeValue,
           observations: editObservations || undefined
         });
@@ -566,7 +618,8 @@ export default function NotasPraticas() {
 
   const handleRemoveGrade = async (studentId: string) => {
     if (!selectedDisciplina) return;
-    const existing = getStudentPracticalGrade(studentId);
+    const student = students.find((s) => s.id === studentId);
+    const existing = student ? getStudentPracticalGrade(student) : undefined;
     if (!existing?.id) {
       setEditGrade('');
       setEditingStudent(null);
@@ -650,7 +703,7 @@ export default function NotasPraticas() {
     const BOM = '\uFEFF';
     const headers = ['Aluno', 'Email', 'Turma', 'Nota Prática', 'Nota Prova', 'Bônus', 'Nota Final', 'Status', 'Observações'];
     const dataRows = displayedStudents.map((student) => {
-      const practicalGrade = getStudentPracticalGrade(student.id);
+      const practicalGrade = getStudentPracticalGrade(student);
       const calculated = calculatedGrades.get(student.id);
       const st = practicalStatusByStudent.get(student.id) || 'pendente';
       const statusLabel =
@@ -792,7 +845,7 @@ export default function NotasPraticas() {
         });
         y += 10;
       }
-      const practicalGrade = getStudentPracticalGrade(student.id);
+      const practicalGrade = getStudentPracticalGrade(student);
       const calculated = calculatedGrades.get(student.id);
       if (idx % 2 === 1) {
         doc.setFillColor(249, 250, 251);
@@ -1198,7 +1251,7 @@ export default function NotasPraticas() {
                   </tr>
                 ) : (
                   displayedStudents.map(student => {
-                    const practicalGrade = getStudentPracticalGrade(student.id);
+                    const practicalGrade = getStudentPracticalGrade(student);
                     const calculated = calculatedGrades.get(student.id);
                     const isEditing = editingStudent === student.id;
                     const st = practicalStatusByStudent.get(student.id) || 'pendente';

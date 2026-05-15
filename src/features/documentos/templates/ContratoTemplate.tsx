@@ -27,6 +27,7 @@ function replacePlaceholders(text: string, data: ContratoData): string {
     CODIGO_MATRICULA_ALUNO: data.matricula || '',
     DATA_INICIO_ALUNO_TURMA: formatDate(data.start_date || data.contract_date || ''),
     CURSO_MATRICULADO: data.course_name || '',
+    MATRICULA_CURSO: (data.matricula_curso && String(data.matricula_curso).trim()) || data.course_name || '',
     NUMERO_SEMESTRE: data.numero_semestres != null ? String(data.numero_semestres) : '',
     NUMERO_SEMESTRES: data.numero_semestres != null ? String(data.numero_semestres) : '',
     QUANTIDADE_AULAS: data.quantidade_aulas != null ? String(data.quantidade_aulas) : '',

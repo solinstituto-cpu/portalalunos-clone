@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { EnvelopeIcon, LockClosedIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 import { isSupabaseReady, supabase } from '../lib/supabase';
 import { validateLogin, sanitizeUserForStorage, safeSetItem } from '../lib/storage';
-import { setAuthToken } from '../lib/authToken';
+import { fetchAuthToken } from '../lib/authApi';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
 import type { UserPermission } from '../lib/storage';
 
@@ -139,43 +139,30 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
       }
 
       let user = null;
-      const apiBase = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : '');
-      if (apiBase) {
-        try {
-          const res = await fetch(`${apiBase}/api/auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: email.trim(), password }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (res.ok && data.token && data.user) {
-            setAuthToken(data.token);
-            const canonicalRole = toCanonicalUserRole(data.user.role);
-            const rawP = (data.user as { permissions?: unknown }).permissions;
-            let permList: UserPermission[] | undefined;
-            if (Array.isArray(rawP) && rawP.length > 0) {
-              permList = rawP.filter((x): x is UserPermission => typeof x === 'string') as UserPermission[];
-            }
-            const u: Record<string, unknown> = {
-              id: data.user.id,
-              name: data.user.name,
-              email: data.user.email,
-              role: canonicalRole,
-            };
-            if (permList && permList.length > 0) {
-              u.permissions = permList;
-            }
-            const sanitized = sanitizeUserForStorage(u);
-            safeSetItem('currentUser', JSON.stringify(sanitized));
-            safeSetItem('userId', data.user.id);
-            safeSetItem('username', data.user.email || data.user.id);
-            onLogin(canonicalRole);
-            navigate('/dashboard', { replace: true });
-            return;
-          }
-        } catch (_) {
-          /* fallback para adapter/database */
+      const apiLogin = await fetchAuthToken(email, password);
+      if (apiLogin.ok && apiLogin.token && apiLogin.user) {
+        const canonicalRole = toCanonicalUserRole(apiLogin.user.role);
+        const rawP = (apiLogin.user as { permissions?: unknown }).permissions;
+        let permList: UserPermission[] | undefined;
+        if (Array.isArray(rawP) && rawP.length > 0) {
+          permList = rawP.filter((x): x is UserPermission => typeof x === 'string') as UserPermission[];
         }
+        const u: Record<string, unknown> = {
+          id: apiLogin.user.id,
+          name: apiLogin.user.name,
+          email: apiLogin.user.email,
+          role: canonicalRole,
+        };
+        if (permList && permList.length > 0) {
+          u.permissions = permList;
+        }
+        const sanitized = sanitizeUserForStorage(u);
+        safeSetItem('currentUser', JSON.stringify(sanitized));
+        safeSetItem('userId', apiLogin.user.id);
+        safeSetItem('username', apiLogin.user.email || apiLogin.user.id);
+        onLogin(canonicalRole);
+        navigate('/dashboard', { replace: true });
+        return;
       }
       try {
         const adapterModule: any = await import('../lib/adapter');
@@ -183,17 +170,8 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
         if (loginFn && typeof loginFn === 'function') {
           user = await loginFn(email, password);
           if (user) {
-            if (apiBase && user.id) {
-              try {
-                const res = await fetch(`${apiBase}/api/auth/login`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ email: email.trim(), password }),
-                });
-                const data = await res.json().catch(() => ({}));
-                if (res.ok && data.token) setAuthToken(data.token);
-              } catch (_) { /* opcional */ }
-            }
+            const jwt = await fetchAuthToken(email, password);
+            if (!jwt.ok) console.warn('Login OK, mas token API não obtido:', jwt.error, jwt.url);
             console.log('✅ Login realizado via adapter:', user);
           }
         }
@@ -204,7 +182,11 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
         const dbModule: any = await import('../lib/database');
         if (dbModule?.loginUser && typeof dbModule.loginUser === 'function') {
           user = await dbModule.loginUser(email, password);
-          if (user) console.log('✅ Login realizado via database:', user);
+          if (user) {
+            const jwt = await fetchAuthToken(email, password);
+            if (!jwt.ok) console.warn('Login OK, mas token API não obtido:', jwt.error, jwt.url);
+            console.log('✅ Login realizado via database:', user);
+          }
         }
       }
       if (user) {

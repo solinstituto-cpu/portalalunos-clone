@@ -33,6 +33,145 @@ export interface ParcelaItem {
   status: ParcelaStatus;
 }
 
+export interface AtrasoConfig {
+  habilitado: boolean;
+  jurosTipo: 'porcentagem' | 'valor';
+  jurosValor: number;
+  multaTipo: 'porcentagem' | 'valor';
+  multaValor: number;
+}
+
+export const LATE_FEE_STORAGE_KEY = 'financeiro_atraso_config_v1';
+export const DEFAULT_LATE_FEE_CONFIG: AtrasoConfig = {
+  habilitado: true,
+  jurosTipo: 'porcentagem',
+  jurosValor: 0.0333,
+  multaTipo: 'porcentagem',
+  multaValor: 2,
+};
+const FINANCEIRO_ATRASO_CONFIG_KEY = '__financeiro_atraso_config';
+
+export function getAtrasoConfigFromStorage(): AtrasoConfig {
+  try {
+    if (typeof window === 'undefined') return DEFAULT_LATE_FEE_CONFIG;
+    const raw = window.localStorage.getItem(LATE_FEE_STORAGE_KEY);
+    if (!raw) return DEFAULT_LATE_FEE_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<AtrasoConfig>;
+    return { ...DEFAULT_LATE_FEE_CONFIG, ...parsed };
+  } catch {
+    return DEFAULT_LATE_FEE_CONFIG;
+  }
+}
+
+type SchoolSettingsLite = {
+  id: string;
+  contract_templates?: unknown;
+};
+
+function parseObject(value: unknown): Record<string, unknown> {
+  if (!value) return {};
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function parseAtrasoConfig(raw: unknown): AtrasoConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Partial<AtrasoConfig>;
+  return {
+    ...DEFAULT_LATE_FEE_CONFIG,
+    ...o,
+  };
+}
+
+export async function getAtrasoConfigFromDatabase(): Promise<AtrasoConfig | null> {
+  const { data, error } = await supabase
+    .from('school_settings')
+    .select('id, contract_templates')
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  const row = data as SchoolSettingsLite;
+  const contractTemplates = parseObject(row.contract_templates);
+  return parseAtrasoConfig(contractTemplates[FINANCEIRO_ATRASO_CONFIG_KEY]);
+}
+
+export async function getAtrasoConfigEffective(): Promise<AtrasoConfig> {
+  const db = await getAtrasoConfigFromDatabase();
+  if (db) return db;
+  return getAtrasoConfigFromStorage();
+}
+
+export async function saveAtrasoConfigToDatabase(config: AtrasoConfig): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('school_settings')
+    .select('id, contract_templates')
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return false;
+  const row = data as SchoolSettingsLite;
+  const contractTemplates = parseObject(row.contract_templates);
+  contractTemplates[FINANCEIRO_ATRASO_CONFIG_KEY] = config;
+  const { error: upErr } = await supabase
+    .from('school_settings')
+    .update({ contract_templates: contractTemplates })
+    .eq('id', row.id);
+  return !upErr;
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function diffDaysLate(vencimentoIso: string, refIso: string): number {
+  const d1 = new Date(vencimentoIso + 'T00:00:00').getTime();
+  const d2 = new Date(refIso + 'T00:00:00').getTime();
+  if (Number.isNaN(d1) || Number.isNaN(d2)) return 0;
+  const days = Math.floor((d2 - d1) / 86400000);
+  return Math.max(0, days);
+}
+
+/**
+ * Calcula valor corrigido para parcela em atraso.
+ * Juros: aplicado por dia de atraso.
+ * Multa: aplicada uma única vez quando há atraso.
+ */
+export function calculateParcelaComAtraso(
+  parcela: ParcelaItem,
+  config: AtrasoConfig,
+  refDateIso: string = HOJE()
+): { valorCorrigido: number; juros: number; multa: number; diasAtraso: number } {
+  const base = Number(parcela.valor_parcela || 0);
+  if (!config.habilitado || parcela.status !== 'em_atraso' || base <= 0) {
+    return { valorCorrigido: round2(base), juros: 0, multa: 0, diasAtraso: 0 };
+  }
+  const diasAtraso = diffDaysLate(parcela.data_vencimento, refDateIso);
+  if (diasAtraso <= 0) {
+    return { valorCorrigido: round2(base), juros: 0, multa: 0, diasAtraso: 0 };
+  }
+  const juros =
+    config.jurosTipo === 'porcentagem'
+      ? base * (Number(config.jurosValor || 0) / 100) * diasAtraso
+      : Number(config.jurosValor || 0) * diasAtraso;
+  const multa =
+    config.multaTipo === 'porcentagem'
+      ? base * (Number(config.multaValor || 0) / 100)
+      : Number(config.multaValor || 0);
+  const valorCorrigido = round2(base + juros + multa);
+  return {
+    valorCorrigido,
+    juros: round2(juros),
+    multa: round2(multa),
+    diasAtraso,
+  };
+}
+
 export interface ParcelasSummary {
   total_parcelas: number;
   /** Total do curso com base no valor que será pago (com desconto se houver) */
@@ -114,39 +253,126 @@ export function computeParcelasFromEnrollment(enrollment: StudentEnrollment): Pa
   return parcelas;
 }
 
+/** Converte valor vindo do banco/UI (número ou string pt-BR/US) para número finito. */
+export function coerceFinanceNumber(value: unknown): number {
+  if (value == null || value === '') return NaN;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  if (typeof value === 'string') {
+    let t = value.trim().replace(/\u00A0/g, '');
+    t = t.replace(/R\$\s?/gi, '').trim().replace(/\s/g, '');
+    if (!t) return NaN;
+    // Inteiro ou decimal US simples
+    if (/^-?\d+(\.\d+)?$/.test(t)) {
+      const n = Number(t);
+      return Number.isFinite(n) ? n : NaN;
+    }
+    // Decimal BR simples: 344,84
+    if (/^-?\d+,\d+$/.test(t)) {
+      const n = Number(t.replace(',', '.'));
+      return Number.isFinite(n) ? n : NaN;
+    }
+    const lastComma = t.lastIndexOf(',');
+    const lastDot = t.lastIndexOf('.');
+    if (lastComma >= 0 && lastDot >= 0) {
+      if (lastComma > lastDot) {
+        // 1.344,84 → 1344.84
+        const intPart = t.slice(0, lastComma).replace(/\./g, '').replace(/[^\d-]/g, '');
+        const decPart = t.slice(lastComma + 1).replace(/[^\d]/g, '');
+        const n = Number(`${intPart}.${decPart}`);
+        return Number.isFinite(n) ? n : NaN;
+      }
+      // 1,344.84 → 1344.84
+      const intPart = t.slice(0, lastDot).replace(/,/g, '').replace(/[^\d-]/g, '');
+      const decPart = t.slice(lastDot + 1).replace(/[^\d]/g, '');
+      const n = Number(`${intPart}.${decPart}`);
+      return Number.isFinite(n) ? n : NaN;
+    }
+    if (lastComma >= 0) {
+      const parts = t.split(',');
+      if (parts.length === 2) {
+        const intPart = parts[0].replace(/\./g, '').replace(/[^\d-]/g, '');
+        const decPart = parts[1].replace(/[^\d]/g, '');
+        const n = Number(`${intPart}.${decPart}`);
+        return Number.isFinite(n) ? n : NaN;
+      }
+      const n = Number(t.replace(/,/g, ''));
+      return Number.isFinite(n) ? n : NaN;
+    }
+    if (lastDot >= 0) {
+      const parts = t.split('.');
+      const lastSeg = parts[parts.length - 1] ?? '';
+      if (parts.length === 2 && lastSeg.length <= 2) {
+        const n = Number(t);
+        return Number.isFinite(n) ? n : NaN;
+      }
+      const n = Number(parts.join('').replace(/[^\d-]/g, ''));
+      return Number.isFinite(n) ? n : NaN;
+    }
+    const n = Number(t);
+    return Number.isFinite(n) ? n : NaN;
+  }
+  const n = Number(value as number);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+export type ParcelaOverrideEntry = { data_vencimento_override: string; valor_override: number };
+
+/** Resolve override mesmo se a chave do Map vier inconsistente (número vs string). */
+export function getParcelaOverrideEntry(
+  overrides: Map<number, ParcelaOverrideEntry>,
+  parcelaNumero: number
+): ParcelaOverrideEntry | undefined {
+  const n = Math.trunc(Number(parcelaNumero));
+  if (!Number.isFinite(n) || n < 1) return undefined;
+  const direct = overrides.get(n);
+  if (direct) return direct;
+  for (const [k, v] of overrides.entries()) {
+    if (Math.trunc(Number(k)) === n) return v;
+  }
+  return undefined;
+}
+
 /** Busca overrides de renegociação para um enrollment. */
-export async function getParcelaOverrides(enrollmentId: string): Promise<Map<number, { data_vencimento_override: string; valor_override: number }>> {
+export async function getParcelaOverrides(enrollmentId: string): Promise<Map<number, ParcelaOverrideEntry>> {
   const { data } = await supabase
     .from('enrollment_parcela_overrides')
     .select('parcela_numero, data_vencimento_override, valor_override')
     .eq('enrollment_id', enrollmentId);
-  const map = new Map<number, { data_vencimento_override: string; valor_override: number }>();
+  const map = new Map<number, ParcelaOverrideEntry>();
   for (const row of (data || []) as { parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
-    map.set(row.parcela_numero, {
+    const pn = Math.trunc(Number(row.parcela_numero));
+    if (!Number.isFinite(pn) || pn < 1) continue;
+    const v = coerceFinanceNumber(row.valor_override);
+    if (!Number.isFinite(v)) continue;
+    map.set(pn, {
       data_vencimento_override: row.data_vencimento_override?.slice(0, 10) || '',
-      valor_override: Number(row.valor_override),
+      valor_override: v,
     });
   }
   return map;
 }
 
 /** Busca overrides para múltiplos enrollments (batch). */
-export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise<Map<string, Map<number, { data_vencimento_override: string; valor_override: number }>>> {
+export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise<Map<string, Map<number, ParcelaOverrideEntry>>> {
   if (enrollmentIds.length === 0) return new Map();
   const { data } = await supabase
     .from('enrollment_parcela_overrides')
     .select('enrollment_id, parcela_numero, data_vencimento_override, valor_override')
     .in('enrollment_id', enrollmentIds);
-  const result = new Map<string, Map<number, { data_vencimento_override: string; valor_override: number }>>();
+  const result = new Map<string, Map<number, ParcelaOverrideEntry>>();
   for (const row of (data || []) as { enrollment_id: string; parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
+    const pn = Math.trunc(Number(row.parcela_numero));
+    if (!Number.isFinite(pn) || pn < 1) continue;
+    const v = coerceFinanceNumber(row.valor_override);
+    if (!Number.isFinite(v)) continue;
     let map = result.get(row.enrollment_id);
     if (!map) {
       map = new Map();
       result.set(row.enrollment_id, map);
     }
-    map.set(row.parcela_numero, {
+    map.set(pn, {
       data_vencimento_override: row.data_vencimento_override?.slice(0, 10) || '',
-      valor_override: Number(row.valor_override),
+      valor_override: v,
     });
   }
   return result;
@@ -155,12 +381,12 @@ export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise
 /** Aplica overrides às parcelas base. Recalcula status quando data é alterada. */
 export function applyParcelaOverrides(
   parcelas: ParcelaItem[],
-  overrides: Map<number, { data_vencimento_override: string; valor_override: number }>
+  overrides: Map<number, ParcelaOverrideEntry>
 ): ParcelaItem[] {
   if (overrides.size === 0) return parcelas;
   const hoje = HOJE();
   return parcelas.map((p) => {
-    const ov = overrides.get(p.numero);
+    const ov = getParcelaOverrideEntry(overrides, p.numero);
     if (ov) {
       const status = ov.data_vencimento_override < hoje ? 'em_atraso' : 'pendente';
       return { ...p, data_vencimento: ov.data_vencimento_override, valor_parcela: ov.valor_override, status };
@@ -685,18 +911,20 @@ export interface ExportRow {
 
 export async function buildExportRows(students?: StudentItem[]): Promise<ExportRow[]> {
   const list = students ?? (await getStudentsWithContract());
+  const atrasoConfig = getAtrasoConfigFromStorage();
   const rows: ExportRow[] = [];
   for (const s of list) {
     const { summary } = await getParcelasWithStatus(s.id);
     const nome = s.name ?? '';
     const cpf = (s.cpf ?? '').replace(/\D/g, '');
     for (const p of summary.parcelas) {
+      const calcAtraso = calculateParcelaComAtraso(p, atrasoConfig);
       rows.push({
         nome_aluno: nome,
         cpf,
         total_parcelas: summary.total_parcelas,
         parcela: p.numero,
-        valor_parcela: p.valor_parcela,
+        valor_parcela: calcAtraso.valorCorrigido,
         valor_pago: p.valor_pago ?? 0,
         data_vencimento: p.data_vencimento,
         data_pagamento: p.data_pagamento ?? '',

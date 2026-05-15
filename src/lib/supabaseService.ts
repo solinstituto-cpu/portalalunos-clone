@@ -204,7 +204,7 @@ export interface EventItem {
   /** Agrupa ocorrências da mesma recorrência (edição: apenas este / todos / deste em diante) */
   recurrence_series_id?: string | null;
   attendance_list?: { studentId: string; present: boolean }[];
-  status: 'agendado' | 'concluido' | 'cancelado';
+  status: string;
   created_at?: string;
 }
 
@@ -412,6 +412,16 @@ export async function getTurmas(): Promise<TurmaItem[]> {
 /** Monta o objeto só com campos aceitos pela tabela turmas, sem undefined/NaN. */
 function buildTurmaRow(turma: Partial<TurmaItem>): Record<string, unknown> {
   const row: Record<string, unknown> = {};
+  const normalizeToken = (v: unknown): string => {
+    const base = String(v ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '_');
+    if (base === 'final' || base === 'fim_de_semana' || base === 'final_semana') return 'final_de_semana';
+    return base;
+  };
   if (turma.name !== undefined) row.name = turma.name === '' ? null : turma.name;
   if (turma.course_id !== undefined) row.course_id = turma.course_id === '' ? null : turma.course_id;
   if (turma.disciplina_id !== undefined) row.disciplina_id = turma.disciplina_id === '' ? null : turma.disciplina_id;
@@ -424,12 +434,18 @@ function buildTurmaRow(turma: Partial<TurmaItem>): Record<string, unknown> {
     const n = Number(turma.semester);
     row.semester = Number.isNaN(n) ? null : n;
   }
-  if (turma.shift !== undefined) row.shift = turma.shift || null;
+  if (turma.shift !== undefined) {
+    const normalizedShift = turma.shift ? normalizeToken(turma.shift) : '';
+    row.shift = normalizedShift || null;
+  }
   if (turma.max_students !== undefined) {
     const n = Number(turma.max_students);
     row.max_students = Number.isNaN(n) ? null : n;
   }
-  if (turma.status !== undefined) row.status = turma.status || null;
+  if (turma.status !== undefined) {
+    const normalizedStatus = turma.status ? normalizeToken(turma.status) : '';
+    row.status = normalizedStatus || null;
+  }
   // Permite salvar e também limpar datas na edição.
   if (turma.start_date !== undefined) {
     row.start_date = turma.start_date && String(turma.start_date).trim() ? turma.start_date : null;
@@ -936,8 +952,8 @@ const EVENT_STATUS_TO_FRONT: Record<string, EventItem['status']> = {
   concluido: 'concluido',
   cancelado: 'cancelado'
 };
-// Enviar para o banco em PORTUGUÊS (CHECK no Supabase: 'agendado'|'concluido'|'cancelado')
-const EVENT_STATUS_TO_DB: Record<EventItem['status'], string> = {
+// Enviar para o banco em PORTUGUÊS para os status-base; status customizado segue como está.
+const EVENT_STATUS_TO_DB: Record<string, string> = {
   agendado: 'agendado',
   concluido: 'concluido',
   cancelado: 'cancelado'
@@ -1451,6 +1467,8 @@ export type TurmaExamRow = {
   title: string;
   description?: string | null;
   disciplina_id: string;
+  /** União de `disciplinas.id` para o banco de questões (ex.: homônimos em outros cursos). Null/vazio = só `disciplina_id`. */
+  question_pool_disciplina_ids?: string[] | null;
   total_questions: number;
   duration_minutes: number;
   available_from: string;
@@ -1460,6 +1478,12 @@ export type TurmaExamRow = {
   is_active: boolean;
   created_at?: string;
   updated_at?: string;
+};
+
+export type TurmaExamAllowedStudentRow = {
+  exam_id: string;
+  student_id: string;
+  created_at?: string;
 };
 
 /** Todas as provas por turma (Supabase) — para a gestão de provas */
@@ -1497,6 +1521,8 @@ export async function upsertTurmaExamSupabase(row: {
   title: string;
   turma_id: string;
   disciplina_id: string;
+  /** Pool estendido de disciplinas para o banco; omitir ou null = só disciplina_id. */
+  question_pool_disciplina_ids?: string[] | null;
   total_questions: number;
   duration_minutes: number;
   available_from: string;
@@ -1505,7 +1531,18 @@ export async function upsertTurmaExamSupabase(row: {
   passing_score?: number;
   is_active?: boolean;
 }): Promise<TurmaExamRow | null> {
-  const body = {
+  const poolRaw = row.question_pool_disciplina_ids;
+  const poolDedup = poolRaw?.length
+    ? [...new Set(poolRaw.filter(Boolean))]
+    : null;
+  const poolSingle =
+    poolDedup &&
+    poolDedup.length === 1 &&
+    poolDedup[0] === row.disciplina_id;
+  const poolPayload =
+    poolDedup && poolDedup.length > 0 && !poolSingle ? poolDedup : null;
+
+  const body: Record<string, unknown> = {
     title: row.title,
     turma_id: row.turma_id,
     disciplina_id: row.disciplina_id,
@@ -1517,6 +1554,7 @@ export async function upsertTurmaExamSupabase(row: {
     passing_score: row.passing_score ?? 60,
     is_active: row.is_active !== false
   };
+  body.question_pool_disciplina_ids = poolPayload;
   if (row.id) {
     const { data, error } = await supabase.from('turma_exams').update(body).eq('id', row.id).select().single();
     if (error) { console.error('Erro ao atualizar prova por turma:', error); return null; }
@@ -1541,6 +1579,76 @@ export async function getTurmaExamById(id: string): Promise<TurmaExamRow | null>
   return data as TurmaExamRow | null;
 }
 
+/** Alunos com liberação individual para a prova; vazio = prova liberada para toda a turma. */
+export async function getTurmaExamAllowedStudentIds(examId: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('turma_exam_allowed_students')
+    .select('student_id')
+    .eq('exam_id', examId);
+  if (error) {
+    console.error('Erro ao carregar liberações individuais da prova:', error);
+    return [];
+  }
+  return (data || []).map((r: { student_id: string }) => r.student_id);
+}
+
+export type ReplaceTurmaExamAllowedStudentsResult = {
+  ok: boolean;
+  /** Tabela `turma_exam_allowed_students` ausente no Supabase — rode o script SQL do repositório. */
+  missingTable?: boolean;
+  errorMessage?: string;
+};
+
+function isMissingTurmaExamAllowedTable(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  if (err.code === 'PGRST205') return true;
+  const m = (err.message || '').toLowerCase();
+  return m.includes('turma_exam_allowed_students') && m.includes('could not find');
+}
+
+/** Substitui a lista de alunos liberados da prova. Lista vazia = liberar para turma toda. */
+export async function replaceTurmaExamAllowedStudents(
+  examId: string,
+  studentIds: string[]
+): Promise<ReplaceTurmaExamAllowedStudentsResult> {
+  const unique = [...new Set(studentIds.filter(Boolean))];
+  const del = await supabase.from('turma_exam_allowed_students').delete().eq('exam_id', examId);
+  if (del.error) {
+    console.error('Erro ao limpar liberações individuais da prova:', del.error);
+    return {
+      ok: false,
+      missingTable: isMissingTurmaExamAllowedTable(del.error),
+      errorMessage: del.error.message,
+    };
+  }
+  if (unique.length === 0) return { ok: true };
+  const payload = unique.map((student_id) => ({ exam_id: examId, student_id }));
+  const ins = await supabase.from('turma_exam_allowed_students').insert(payload);
+  if (ins.error) {
+    console.error('Erro ao salvar liberações individuais da prova:', ins.error);
+    return {
+      ok: false,
+      missingTable: isMissingTurmaExamAllowedTable(ins.error),
+      errorMessage: ins.error.message,
+    };
+  }
+  return { ok: true };
+}
+
+/** Busca liberações individuais para várias provas (uso no portal do aluno). */
+export async function getTurmaExamAllowedStudentsForExams(examIds: string[]): Promise<TurmaExamAllowedStudentRow[]> {
+  if (!examIds.length) return [];
+  const { data, error } = await supabase
+    .from('turma_exam_allowed_students')
+    .select('exam_id, student_id')
+    .in('exam_id', examIds);
+  if (error) {
+    console.error('Erro ao carregar liberações individuais por prova:', error);
+    return [];
+  }
+  return (data || []) as TurmaExamAllowedStudentRow[];
+}
+
 /** Questões do banco (exam_questions) por disciplina */
 export interface ExamQuestionRow {
   id: string;
@@ -1560,6 +1668,28 @@ export async function getQuestionsByDisciplina(disciplinaId: string): Promise<Ex
     ...r,
     options: Array.isArray(r.options) ? r.options : []
   })) as ExamQuestionRow[];
+}
+
+/** Questões do banco para várias disciplinas (pool de prova por turma), sem duplicar por `id`. */
+export async function getExamQuestionsForDisciplinaPool(disciplinaIds: string[]): Promise<ExamQuestionRow[]> {
+  const uniq = [...new Set((disciplinaIds || []).filter(Boolean))];
+  if (uniq.length === 0) return [];
+  if (uniq.length === 1) return getQuestionsByDisciplina(uniq[0]);
+  const { data, error } = await supabase.from('exam_questions').select('*').in('disciplina_id', uniq);
+  if (error) {
+    console.error('Erro ao carregar questões (pool):', error);
+    return [];
+  }
+  const rows = (data || []).map((r: { options?: unknown }) => ({
+    ...r,
+    options: Array.isArray(r.options) ? r.options : []
+  })) as ExamQuestionRow[];
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    if (seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
 }
 
 /** Mapear difficulty do Supabase (easy/medium/hard) para UI (facil/medio/dificil) */
@@ -1707,6 +1837,56 @@ export async function saveStudentExamAttempt(row: {
   completed_at: string;
   question_ids?: string[] | null;
 }): Promise<StudentAttemptRow | null> {
+  // Regra de segurança: tentativa só pode ser salva dentro da janela da prova por turma.
+  const examRes = await supabase
+    .from('turma_exams')
+    .select('id, available_from, available_until, is_active')
+    .eq('id', row.exam_id)
+    .maybeSingle();
+  if (examRes.error) {
+    console.error('Erro ao validar janela da prova:', examRes.error);
+    return null;
+  }
+  if (examRes.data) {
+    const exam = examRes.data as {
+      available_from?: string | null;
+      available_until?: string | null;
+      is_active?: boolean | null;
+    };
+    const start = exam.available_from ? new Date(exam.available_from).getTime() : NaN;
+    const end = exam.available_until ? new Date(exam.available_until).getTime() : NaN;
+    const now = Date.now();
+    const isOutsideWindow = Number.isNaN(start) || Number.isNaN(end) || now < start || now > end;
+    if (exam.is_active === false || isOutsideWindow) {
+      console.warn('Tentativa bloqueada fora da janela permitida da prova.', {
+        exam_id: row.exam_id,
+        now,
+        start,
+        end,
+        is_active: exam.is_active
+      });
+      return null;
+    }
+  }
+
+  // Se a prova possui liberações individuais, só os alunos listados podem responder.
+  const allowedRes = await supabase
+    .from('turma_exam_allowed_students')
+    .select('student_id')
+    .eq('exam_id', row.exam_id);
+  if (allowedRes.error) {
+    console.error('Erro ao validar liberação individual da prova:', allowedRes.error);
+    return null;
+  }
+  const allowedRows = (allowedRes.data || []) as Array<{ student_id: string }>;
+  if (allowedRows.length > 0 && !allowedRows.some((r) => r.student_id === row.student_id)) {
+    console.warn('Tentativa bloqueada: aluno sem liberação individual para esta prova.', {
+      exam_id: row.exam_id,
+      student_id: row.student_id
+    });
+    return null;
+  }
+
   const payload = { ...row };
   if (payload.question_ids && Array.isArray(payload.question_ids) && payload.question_ids.length === 0) {
     delete (payload as { question_ids?: string[] }).question_ids;
@@ -2019,6 +2199,7 @@ export interface AttendanceItem {
   registered_by?: string;
   registered_at?: string;
   created_at?: string;
+  updated_at?: string;
 }
 
 /** Busca TODAS as frequências com paginação (evita limite 1000 do Supabase). */
@@ -2203,6 +2384,28 @@ export async function deleteAttendanceByEventId(eventId: string): Promise<boolea
   return true;
 }
 
+export async function deleteAttendanceByEventIds(eventIds: string[]): Promise<boolean> {
+  const ids = Array.from(new Set((eventIds || []).filter(Boolean)));
+  if (ids.length === 0) return true;
+  const { error } = await supabase.from('attendance').delete().in('event_id', ids);
+  if (error) {
+    console.error('Erro ao remover frequências dos eventos:', error);
+    return false;
+  }
+  return true;
+}
+
+export async function deleteEventsByIds(eventIds: string[]): Promise<boolean> {
+  const ids = Array.from(new Set((eventIds || []).filter(Boolean)));
+  if (ids.length === 0) return true;
+  const { error } = await supabase.from('events').delete().in('id', ids);
+  if (error) {
+    console.error('Erro ao remover eventos em lote:', error);
+    return false;
+  }
+  return true;
+}
+
 // Função para obter estatísticas de frequência de um aluno
 export async function getStudentAttendanceStats(studentId: string): Promise<{
   total: number;
@@ -2269,10 +2472,13 @@ export interface StudentEnrollment {
   valor_sem_desconto?: number | null;
   valor_com_desconto?: number | null;
   valor_matricula?: number | null;
-  duracao_meses?: number | null;
+  /** Número ou texto livre (ex.: "18 meses", "Exc 4"); coluna no banco como text. */
+  duracao_meses?: number | string | null;
   numero_semestres?: number | null;
   quantidade_aulas?: number | null;
   vendido_por?: string | null;
+  /** Texto livre para contratos (placeholder {{MATRICULA_CURSO}}); se vazio, usa nome do curso. */
+  matricula_curso?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -2377,6 +2583,7 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
   if (enrollment.numero_semestres !== undefined) row.numero_semestres = enrollment.numero_semestres;
   if (enrollment.quantidade_aulas !== undefined) row.quantidade_aulas = enrollment.quantidade_aulas;
   if (enrollment.vendido_por !== undefined) row.vendido_por = enrollment.vendido_por;
+  if (enrollment.matricula_curso !== undefined) row.matricula_curso = enrollment.matricula_curso;
   
   // Verificar se o ID é um UUID válido (não aceita IDs sintéticos como "st-uuid-1")
   const isValidUUID = enrollment.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(enrollment.id);
@@ -2553,7 +2760,7 @@ export async function updateStudentDisciplinasForTurma(
   courseId: string,
   disciplinaIds: string[],
   options?: { newEnrollmentProgramType?: string; newEnrollmentAttendanceType?: string }
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<{ ok: boolean; message?: string; newEnrollment?: boolean }> {
   try {
     let { data: student } = await supabase
       .from('students')
@@ -2646,6 +2853,7 @@ export async function updateStudentDisciplinasForTurma(
       .eq('turma_id', turmaId)
       .maybeSingle();
 
+    let newEnrollment = false;
     if (enrRow?.id) {
       const { error: e2 } = await supabase
         .from('student_enrollments')
@@ -2666,7 +2874,11 @@ export async function updateStudentDisciplinasForTurma(
           (ex[idx] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type
         ),
       });
-      if (e3) console.error('student_enrollments insert:', e3);
+      if (e3) {
+        console.error('student_enrollments insert:', e3);
+        return { ok: false, message: e3.message || 'Erro ao criar matrícula.' };
+      }
+      newEnrollment = true;
     }
 
     const uid = row.user_id || row.id;
@@ -2678,7 +2890,7 @@ export async function updateStudentDisciplinasForTurma(
       if (uErr) console.error('users enrolled_disciplinas:', uErr);
     }
 
-    return { ok: true };
+    return { ok: true, newEnrollment };
   } catch (e) {
     console.error(e);
     return { ok: false, message: String(e) };
@@ -2850,7 +3062,7 @@ export async function enrollStudentViaPortalInscricao(
   studentRowId: string,
   userAuthId: string,
   turmaDestinoId: string
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<{ ok: boolean; message?: string; newEnrollment?: boolean }> {
   const disponiveis = await getTurmasDisponiveisPortalInscricao(studentRowId, userAuthId);
   if (!disponiveis.some((t) => t.id === turmaDestinoId)) {
     return {
@@ -2872,6 +3084,7 @@ export async function enrollStudentViaPortalInscricao(
     newEnrollmentProgramType: 'portal_inscricao',
   });
   if (!r.ok) return r;
+  const newEnrollment = Boolean(r.newEnrollment);
 
   const stRow = await resolveStudentRowForPortal(studentRowId);
   const studentPk = stRow?.id;
@@ -2884,7 +3097,7 @@ export async function enrollStudentViaPortalInscricao(
     sid.push(studentPk);
     await upsertTurma({ id: dest.id, student_ids: sid });
   }
-  return { ok: true };
+  return { ok: true, newEnrollment };
 }
 
 /** Busca matrículas da tabela student_enrollments (com campos financeiros). */
@@ -2916,6 +3129,10 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
     enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
       (row as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
     ),
+    status_id: (row as { status_id?: string | null }).status_id,
+    status_changed_at: (row as { status_changed_at?: string | null }).status_changed_at,
+    status_reason: (row as { status_reason?: string | null }).status_reason,
+    transferred_to_turma_id: (row as { transferred_to_turma_id?: string | null }).transferred_to_turma_id,
     num_parcelas: row.num_parcelas,
     data_inicio_prevista: row.data_inicio_prevista,
     data_vencimento: row.data_vencimento,
@@ -2927,6 +3144,7 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
     numero_semestres: row.numero_semestres,
     quantidade_aulas: row.quantidade_aulas,
     vendido_por: row.vendido_por,
+    matricula_curso: (row as { matricula_curso?: string | null }).matricula_curso ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   }));
@@ -2972,6 +3190,7 @@ export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
     numero_semestres: row.numero_semestres,
     quantidade_aulas: row.quantidade_aulas,
     vendido_por: row.vendido_por,
+    matricula_curso: (row as { matricula_curso?: string | null }).matricula_curso ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   }));
@@ -3020,6 +3239,7 @@ export async function getEnrollmentById(enrollmentId: string): Promise<StudentEn
     numero_semestres: data.numero_semestres,
     quantidade_aulas: data.quantidade_aulas,
     vendido_por: data.vendido_por,
+    matricula_curso: (data as { matricula_curso?: string | null }).matricula_curso ?? null,
     created_at: data.created_at,
     updated_at: data.updated_at,
   };
@@ -3852,7 +4072,7 @@ export async function getStudentPortalUniqueVisitors24h(): Promise<number> {
 // NOTIFICADORES (avisos por e-mail)
 // =============================================================================
 
-export type NotificationTypeKind = 'frequencia' | 'aniversario' | 'feriados_ferias' | 'financeiro' | 'custom';
+export type NotificationTypeKind = 'frequencia' | 'aniversario' | 'feriados_ferias' | 'financeiro' | 'matricula' | 'custom';
 
 export interface NotificationTypeItem {
   id: string;

@@ -19,6 +19,12 @@ import {
   applyParcelaOverrides,
   saveParcelaOverride,
   removeParcelaOverride,
+  calculateParcelaComAtraso,
+  DEFAULT_LATE_FEE_CONFIG,
+  LATE_FEE_STORAGE_KEY,
+  getAtrasoConfigEffective,
+  saveAtrasoConfigToDatabase,
+  type AtrasoConfig,
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
@@ -51,6 +57,10 @@ function formatCurrency(value: number): string {
 function formatDate(s: string): string {
   if (!s) return '—';
   return new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
+}
+
+function toInputMoney(v: number): string {
+  return (Math.round(v * 100) / 100).toFixed(2).replace('.', ',');
 }
 
 function resolveStudentUserIdForCharges(student: StudentItem): string {
@@ -123,6 +133,8 @@ export default function FinanceiroAlunosPage() {
   const [filterName, setFilterName] = useState('');
   const [filterCourse, setFilterCourse] = useState('');
   const [filterInadimplente, setFilterInadimplente] = useState(false);
+  const [atrasoConfig, setAtrasoConfig] = useState<AtrasoConfig>(DEFAULT_LATE_FEE_CONFIG);
+  const [atrasoConfigLoaded, setAtrasoConfigLoaded] = useState(false);
 
   // Filtrar enrollments com dados financeiros
   const enrollmentsWithFinance = studentEnrollments.filter(e => 
@@ -132,8 +144,23 @@ export default function FinanceiroAlunosPage() {
   );
   const selectedEnrollment = enrollmentsWithFinance.find(e => e.id === selectedEnrollmentId) || enrollmentsWithFinance[0];
   const selectedCourse = selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id) : null;
+  const getValorParcelaCorrigido = (p: ParcelaItem): number => calculateParcelaComAtraso(p, atrasoConfig).valorCorrigido;
 
   const { isDark } = useTheme();
+
+  useEffect(() => {
+    void (async () => {
+      const cfg = await getAtrasoConfigEffective();
+      setAtrasoConfig(cfg);
+      setAtrasoConfigLoaded(true);
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!atrasoConfigLoaded) return;
+    localStorage.setItem(LATE_FEE_STORAGE_KEY, JSON.stringify(atrasoConfig));
+    void saveAtrasoConfigToDatabase(atrasoConfig);
+  }, [atrasoConfig, atrasoConfigLoaded]);
   
   // Filtrar lista de alunos
   const filteredStudentsInfo = useMemo(() => {
@@ -385,6 +412,11 @@ export default function FinanceiroAlunosPage() {
       const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
       setSummary(s);
     } else alert('Erro ao lançar baixa.');
+  };
+
+  const openBaixaModal = (p: ParcelaItem) => {
+    setBaixaModal({ parcela: p });
+    setValorPago(toInputMoney(getValorParcelaCorrigido(p)));
   };
 
   const handleRemoverBaixa = async () => {
@@ -842,6 +874,49 @@ export default function FinanceiroAlunosPage() {
                 Fechar
               </button>
             </div>
+            <div className={`mb-6 rounded-xl border p-4 ${isDark ? 'border-orange-800 bg-orange-950/30' : 'border-orange-200 bg-orange-50'}`}>
+              <p className={`font-semibold mb-3 ${isDark ? 'text-orange-200' : 'text-gray-800'}`}>Configuração de juros/multa por atraso</p>
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                <label className={`inline-flex items-center gap-2 text-sm ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                  <input
+                    type="checkbox"
+                    checked={atrasoConfig.habilitado}
+                    onChange={(e) => setAtrasoConfig((prev) => ({ ...prev, habilitado: e.target.checked }))}
+                  />
+                  Aplicar correção automática
+                </label>
+                <select
+                  value={atrasoConfig.jurosTipo}
+                  onChange={(e) => setAtrasoConfig((prev) => ({ ...prev, jurosTipo: e.target.value as 'porcentagem' | 'valor' }))}
+                  className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-800 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+                >
+                  <option value="porcentagem">Juros (% ao dia)</option>
+                  <option value="valor">Juros (R$ ao dia)</option>
+                </select>
+                <input
+                  type="text"
+                  value={String(atrasoConfig.jurosValor).replace('.', ',')}
+                  onChange={(e) => setAtrasoConfig((prev) => ({ ...prev, jurosValor: parseFloat(e.target.value.replace(',', '.')) || 0 }))}
+                  className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-800 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+                  placeholder="Valor juros"
+                />
+                <select
+                  value={atrasoConfig.multaTipo}
+                  onChange={(e) => setAtrasoConfig((prev) => ({ ...prev, multaTipo: e.target.value as 'porcentagem' | 'valor' }))}
+                  className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-800 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+                >
+                  <option value="porcentagem">Multa (%)</option>
+                  <option value="valor">Multa (R$)</option>
+                </select>
+                <input
+                  type="text"
+                  value={String(atrasoConfig.multaValor).replace('.', ',')}
+                  onChange={(e) => setAtrasoConfig((prev) => ({ ...prev, multaValor: parseFloat(e.target.value.replace(',', '.')) || 0 }))}
+                  className={`px-3 py-2 rounded-lg border text-sm ${isDark ? 'bg-gray-800 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+                  placeholder="Valor multa"
+                />
+              </div>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
               {summary.tem_desconto && (
                 <div className="rounded-xl border-2 border-purple-200 p-4 bg-purple-50/50">
@@ -898,6 +973,15 @@ export default function FinanceiroAlunosPage() {
                     ) : (
                       <span>Valor: {formatCurrency(p.valor_parcela)}</span>
                     )}
+                    {p.status === 'em_atraso' && atrasoConfig.habilitado && (() => {
+                      const calc = calculateParcelaComAtraso(p, atrasoConfig);
+                      if (calc.valorCorrigido <= p.valor_parcela) return null;
+                      return (
+                        <span className="text-red-700 font-medium">
+                          Corrigido: {formatCurrency(calc.valorCorrigido)} ({calc.diasAtraso} dia(s), juros {formatCurrency(calc.juros)} + multa {formatCurrency(calc.multa)})
+                        </span>
+                      );
+                    })()}
                     {p.data_pagamento && <span>Pago em: {formatDate(p.data_pagamento)} ({formatCurrency(p.valor_pago ?? 0)})</span>}
                   </div>
                   <div className="flex items-center gap-2">
@@ -960,14 +1044,14 @@ export default function FinanceiroAlunosPage() {
                       <>
                         <button
                           type="button"
-                          onClick={() => void handleStaffGerarPix(p)}
+                          onClick={() => void handleStaffGerarPix({ ...p, valor_parcela: getValorParcelaCorrigido(p) })}
                           className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700 text-sm"
                         >
                           Gerar PIX
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleStaffGerarBoleto(p)}
+                          onClick={() => void handleStaffGerarBoleto({ ...p, valor_parcela: getValorParcelaCorrigido(p) })}
                           className="px-4 py-2 rounded-lg bg-amber-600 text-white font-medium hover:bg-amber-700 text-sm"
                           title={p.status === 'em_atraso' ? 'Nova cobrança se o boleto anterior expirou (2ª via)' : undefined}
                         >
@@ -975,7 +1059,7 @@ export default function FinanceiroAlunosPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setBaixaModal({ parcela: p })}
+                          onClick={() => openBaixaModal(p)}
                           className="px-4 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700 text-sm"
                         >
                           Dar baixa
@@ -1038,7 +1122,12 @@ export default function FinanceiroAlunosPage() {
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
               <h3 className="text-lg font-bold text-gray-800 mb-4">Dar baixa — Parcela {baixaModal.parcela.numero}</h3>
-              <p className="text-sm text-gray-600 mb-2">Vencimento: {formatDate(baixaModal.parcela.data_vencimento)} · Valor: {formatCurrency(baixaModal.parcela.valor_parcela)}</p>
+              <p className="text-sm text-gray-600 mb-2">
+                Vencimento: {formatDate(baixaModal.parcela.data_vencimento)} · Valor: {formatCurrency(baixaModal.parcela.valor_parcela)}
+                {baixaModal.parcela.status === 'em_atraso' && atrasoConfig.habilitado && (
+                  <> · Corrigido: <span className="font-semibold text-red-700">{formatCurrency(getValorParcelaCorrigido(baixaModal.parcela))}</span></>
+                )}
+              </p>
               <div className="space-y-3 mb-4">
                 <label className="block text-sm font-medium text-gray-700">
                   Valor pago (R$)

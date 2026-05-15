@@ -4,7 +4,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { getAllEnrollments, getFinancePaymentsForEnrollments } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from './financeService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective } from './financeService';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -36,6 +36,7 @@ export default function PrevisaoReceitaPage() {
     try {
       const enrollments = await getAllEnrollments();
       const hoje = new Date().toISOString().slice(0, 10);
+      const atrasoConfig = await getAtrasoConfigEffective();
 
       const porMes = new Map<string, { previsto: number; parcelas: number }>();
       const enrollmentIds = enrollments.map((e) => e.id);
@@ -62,10 +63,12 @@ export default function PrevisaoReceitaPage() {
 
         for (const p of parcelas) {
           if (payMap.has(p.numero)) continue;
+          const calc = calculateParcelaComAtraso(p, atrasoConfig, hoje);
+          const valorParcela = calc.valorCorrigido;
           if (p.data_vencimento < hoje) continue;
           const ym = p.data_vencimento.slice(0, 7);
           const cur = porMes.get(ym) || { previsto: 0, parcelas: 0 };
-          cur.previsto += p.valor_parcela;
+          cur.previsto += valorParcela;
           cur.parcelas += 1;
           porMes.set(ym, cur);
         }

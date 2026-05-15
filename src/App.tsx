@@ -91,6 +91,7 @@ import BoletoCobrancasPage from './features/financeiro-alunos/BoletoCobrancasPag
 import DashboardFinanceiroPage from './features/financeiro-alunos/DashboardFinanceiroPage';
 import InadimplenciaPage from './features/financeiro-alunos/InadimplenciaPage';
 import RecebimentosPage from './features/financeiro-alunos/RecebimentosPage';
+import NegociacoesPage from './features/financeiro-alunos/NegociacoesPage';
 import HistoricoFinanceiroPage from './features/financeiro-alunos/HistoricoFinanceiroPage';
 import PrevisaoReceitaPage from './features/financeiro-alunos/PrevisaoReceitaPage';
 import FluxoCaixaPage from './features/financeiro-alunos/FluxoCaixaPage';
@@ -215,6 +216,7 @@ function App() {
             <Route path="boletos" element={<BoletoCobrancasPage />} />
             <Route path="inadimplencia" element={<InadimplenciaPage />} />
             <Route path="recebimentos" element={<RecebimentosPage />} />
+            <Route path="negociacoes" element={<NegociacoesPage />} />
             <Route path="historico" element={<HistoricoFinanceiroPage />} />
             <Route path="previsao" element={<PrevisaoReceitaPage />} />
             <Route path="fluxo-caixa" element={<FluxoCaixaPage />} />
