@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { EnvelopeIcon, LockClosedIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 import { isSupabaseReady, supabase } from '../lib/supabase';
 import { validateLogin, sanitizeUserForStorage, safeSetItem } from '../lib/storage';
-import { fetchAuthToken } from '../lib/authApi';
+import { fetchAuthToken, logAuthTokenStatus } from '../lib/authApi';
+import { logApiError, logApiWarn } from '../lib/apiDebug';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
 import type { UserPermission } from '../lib/storage';
 
@@ -140,6 +141,12 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
 
       let user = null;
       const apiLogin = await fetchAuthToken(email, password);
+      if (!apiLogin.ok) {
+        logApiWarn('Login API (JWT) não concluído — tentando adapter/database', {
+          error: apiLogin.error,
+          url: apiLogin.url,
+        });
+      }
       if (apiLogin.ok && apiLogin.token && apiLogin.user) {
         const canonicalRole = toCanonicalUserRole(apiLogin.user.role);
         const rawP = (apiLogin.user as { permissions?: unknown }).permissions;
@@ -171,7 +178,10 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
           user = await loginFn(email, password);
           if (user) {
             const jwt = await fetchAuthToken(email, password);
-            if (!jwt.ok) console.warn('Login OK, mas token API não obtido:', jwt.error, jwt.url);
+            if (!jwt.ok) {
+              logApiError('Login adapter OK, mas JWT da API não obtido', { error: jwt.error, url: jwt.url });
+            }
+            logAuthTokenStatus();
             console.log('✅ Login realizado via adapter:', user);
           }
         }
@@ -184,7 +194,10 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
           user = await dbModule.loginUser(email, password);
           if (user) {
             const jwt = await fetchAuthToken(email, password);
-            if (!jwt.ok) console.warn('Login OK, mas token API não obtido:', jwt.error, jwt.url);
+            if (!jwt.ok) {
+              logApiError('Login database OK, mas JWT da API não obtido', { error: jwt.error, url: jwt.url });
+            }
+            logAuthTokenStatus();
             console.log('✅ Login realizado via database:', user);
           }
         }

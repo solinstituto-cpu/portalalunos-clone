@@ -229,7 +229,8 @@ export default function Notificadores() {
       alert(result.message || 'E-mail de teste enviado.');
       closeTestModal();
     } else {
-      alert(result.error || 'Falha ao enviar o teste.');
+      const detail = result.debug ? `\n\nDetalhe técnico:\n${result.debug}` : '';
+      alert(`${result.error || 'Falha ao enviar o teste.'}${detail}\n\nVeja também o console (F12) — filtro: Portal API`);
     }
   };
 

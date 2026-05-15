@@ -3,6 +3,7 @@
  * O SPA pode estar em `/portalsolalunos` (HostGator) enquanto a API está em outro host (ex.: portalalunos.vercel.app).
  */
 import { getBasePath } from './basePath';
+import { logApiError, logApiInfo, logApiWarn } from './apiDebug';
 
 const SOL_VERCEL_API = 'https://portalalunos.vercel.app';
 
@@ -51,7 +52,6 @@ export function getApiUrlCandidates(path: string): string[] {
 
   if (isSolHost && !runtimeApiBase && !envApiBase && !envApiUrl) {
     add(joinApiBaseWithEndpoint(SOL_VERCEL_API, endpoint));
-    return candidates;
   }
 
   if (origin) {
@@ -73,6 +73,16 @@ export type ApiJsonResult<T> = {
   status: number;
   data: T;
   url: string;
+  attempts?: ApiAttemptLog[];
+};
+
+export type ApiAttemptLog = {
+  url: string;
+  status: number;
+  contentType: string;
+  ok: boolean;
+  error?: string;
+  preview?: string;
 };
 
 /** POST JSON tentando cada candidato até resposta JSON (evita HTML do SPA em 404). */
@@ -82,10 +92,13 @@ export async function postApiJson<T extends Record<string, unknown>>(
   headers: Record<string, string> = {}
 ): Promise<ApiJsonResult<T>> {
   const urls = getApiUrlCandidates(path);
+  logApiInfo(`POST ${path} — tentando URLs`, urls);
+
   let lastStatus = 0;
   let lastData = {} as T;
   let lastUrl = urls[0] || getApiUrl(path);
   let lastHint = '';
+  const attempts: ApiAttemptLog[] = [];
 
   for (const url of urls) {
     lastUrl = url;
@@ -98,25 +111,38 @@ export async function postApiJson<T extends Record<string, unknown>>(
       lastStatus = res.status;
       const rawText = await res.text().catch(() => '');
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      const preview = rawText.slice(0, 120).replace(/\s+/g, ' ');
+
       if (!contentType.includes('application/json')) {
-        lastHint =
+        const hint =
           res.status === 200
             ? 'Resposta HTML (página do site), não JSON da API.'
             : `Resposta não-JSON (HTTP ${res.status}).`;
+        lastHint = hint;
+        const attempt: ApiAttemptLog = { url, status: res.status, contentType, ok: false, error: hint, preview };
+        attempts.push(attempt);
+        logApiWarn('Resposta ignorada (não é JSON)', attempt);
         continue;
       }
       const data = (rawText ? JSON.parse(rawText) : {}) as T;
       lastData = data;
-      return { ok: res.ok, status: res.status, data, url };
+      const attempt: ApiAttemptLog = { url, status: res.status, contentType, ok: res.ok };
+      attempts.push(attempt);
+      logApiInfo(res.ok ? 'Resposta JSON OK' : 'Resposta JSON com erro HTTP', { ...attempt, body: data });
+      return { ok: res.ok, status: res.status, data, url, attempts };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (/failed to fetch|cors|network/i.test(msg)) {
-        lastHint = 'Bloqueio de rede/CORS — faça redeploy no Vercel com middleware.ts.';
-      }
-      continue;
+      const hint = /failed to fetch|cors|network/i.test(msg)
+        ? 'Bloqueio de rede/CORS (confira deploy Vercel + middleware.ts).'
+        : msg;
+      lastHint = hint;
+      const attempt: ApiAttemptLog = { url, status: 0, contentType: '', ok: false, error: hint };
+      attempts.push(attempt);
+      logApiError('Falha de rede ao chamar API', attempt);
     }
   }
 
   const errBody = { ...lastData, error: lastHint || (lastData as { error?: string }).error } as T;
-  return { ok: false, status: lastStatus, data: errBody, url: lastUrl };
+  logApiError(`Todas as URLs falharam para ${path}`, { lastUrl, lastStatus, lastHint, attempts });
+  return { ok: false, status: lastStatus, data: errBody, url: lastUrl, attempts };
 }
