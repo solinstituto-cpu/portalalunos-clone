@@ -6,6 +6,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { requireStaff } from '../../server/lib/requireAuth.js';
 import { jsonResponseCors, optionsResponse } from '../../server/lib/cors.js';
+import { formatResendError } from '../../server/lib/resendErrors.js';
+import { normalizeResendFrom } from '../../server/lib/resendFrom.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
@@ -146,21 +148,22 @@ export async function POST(req: Request): Promise<Response> {
   const rawSubject = normalizeLegacyBracePlaceholders(String(row.subject_template || '(Sem assunto)'));
   let rawBody = normalizeLegacyBracePlaceholders(String(row.body_template || ''));
 
-  const { data: school } = await supabase
+  const { data: schoolSettings } = await supabase
     .from('school_settings')
     .select('name, email, phone, coordinator_name')
     .maybeSingle();
 
-  const emailContato = (school?.email || '').trim();
+  const emailContato = (schoolSettings?.email || '').trim();
   const linkEmailContato = emailContato ? `mailto:${emailContato}` : '#';
-  const nomeRemetente = (school?.coordinator_name || '').trim() || 'Secretaria Acadêmica';
+  const nomeRemetente = (schoolSettings?.coordinator_name || '').trim() || 'Secretaria Acadêmica';
+  const schoolName = (schoolSettings?.name || '').trim() || 'Sol Instituto Terapêutico';
 
   const varsRaw: Record<string, string> = {
     ...TEST_PLACEHOLDERS,
-    nome_escola: (school?.name || '').trim() || 'Escola (teste)',
+    nome_escola: schoolName || 'Escola (teste)',
     email_contato: emailContato || '—',
     link_email_contato: linkEmailContato,
-    telefone_contato: (school?.phone || '').trim() || '—',
+    telefone_contato: (schoolSettings?.phone || '').trim() || '—',
     nome_remetente: nomeRemetente,
     link_portal: resolvePortalAlunoUrl(req),
   };
@@ -177,7 +180,10 @@ export async function POST(req: Request): Promise<Response> {
   const bodyIsHtml = templateLooksHtml || looksLikeHtml(bodyText);
 
   const { data: senderRow } = await supabase.from('notification_config').select('value').eq('key', 'sender_email').maybeSingle();
-  const fromEmail = (senderRow?.value as string) || 'onboarding@resend.dev';
+  const fromEmail = normalizeResendFrom(
+    (senderRow?.value as string) || process.env.RESEND_FROM_EMAIL || '',
+    schoolName
+  );
 
   const res = await fetch(RESEND_API_URL, {
     method: 'POST',
@@ -195,11 +201,11 @@ export async function POST(req: Request): Promise<Response> {
 
   if (!res.ok) {
     const errText = await res.text();
-    return jsonResponseCors(req, { error: `Erro ao enviar: ${errText}` }, 502);
+    return jsonResponseCors(req, { error: formatResendError(errText, { from: fromEmail }) }, 502);
   }
 
   return jsonResponseCors(req, {
     ok: true,
-    message: `E-mail de teste enviado para ${toEmail} (modelo: ${row.name}).`,
+    message: `E-mail de teste enviado para ${toEmail} (modelo: ${row.name}). Remetente: ${fromEmail}`,
   });
 }

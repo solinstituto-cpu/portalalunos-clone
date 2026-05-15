@@ -5,6 +5,8 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { getAuthPayload, jsonResponse } from '../../server/lib/requireAuth.js';
+import { formatResendError } from '../../server/lib/resendErrors.js';
+import { normalizeResendFrom } from '../../server/lib/resendFrom.js';
 import { DEFAULT_MATRICULA_HTML } from './matriculaDefaultHtml.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
@@ -198,7 +200,10 @@ export async function POST(req: Request): Promise<Response> {
   const bodyIsHtml = templateLooksHtml || looksLikeHtml(bodyText);
 
   const { data: senderRow } = await supabase.from('notification_config').select('value').eq('key', 'sender_email').maybeSingle();
-  const fromEmail = (senderRow?.value as string) || 'onboarding@resend.dev';
+  const fromEmail = normalizeResendFrom(
+    (senderRow?.value as string) || process.env.RESEND_FROM_EMAIL || '',
+    (varsRaw.nome_escola || 'Sol Instituto Terapêutico').trim()
+  );
 
   const res = await fetch(RESEND_API_URL, {
     method: 'POST',
@@ -216,7 +221,7 @@ export async function POST(req: Request): Promise<Response> {
 
   if (!res.ok) {
     const errText = await res.text();
-    return jsonResponse({ error: `Erro ao enviar e-mail: ${errText}` }, 502);
+    return jsonResponse({ error: formatResendError(errText, { from: fromEmail }) }, 502);
   }
 
   return jsonResponse({ ok: true, message: 'E-mail de matrícula enviado.' });

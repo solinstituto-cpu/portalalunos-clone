@@ -383,6 +383,16 @@ export default function Notificadores() {
         {senderSavedOk && (
           <p className="text-sm text-green-600 font-medium mb-2">E-mail do remetente salvo com sucesso.</p>
         )}
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3 max-w-2xl">
+          Use um e-mail do domínio verificado na{' '}
+          <a href="https://resend.com/domains" target="_blank" rel="noopener noreferrer" className="underline font-medium">
+            Resend
+          </a>{' '}
+          (ex.: <code className="text-[11px]">solinformativos@solinstituto.com.br</code>). Teste rápido:{' '}
+          <code className="text-[11px]">onboarding@resend.dev</code>. Se o domínio já está Verified e ainda falha, a{' '}
+          <strong>RESEND_API_KEY no Vercel</strong> provavelmente é de outra conta Resend ou está restrita a outro domínio — crie uma chave com acesso a{' '}
+          <code className="text-[11px]">solinstituto.com.br</code> na mesma conta onde o domínio foi verificado.
+        </p>
         <button
           type="button"
           onClick={handleSendNow}
