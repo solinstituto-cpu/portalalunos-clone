@@ -135,14 +135,235 @@ function looksLikeHtml(s: string): boolean {
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, apikey, x-client-info, x-cron-secret, x-test-date",
+  "Access-Control-Allow-Headers":
+    "Authorization, Content-Type, apikey, x-client-info, x-cron-secret, x-test-date, x-portal-token",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const STAFF_ROLES = ["admin", "funcionario", "coordenador", "secretaria", "professor"];
+
+const DEFAULT_MATRICULA_HTML = `<p>Olá, <strong>{nome_aluno}</strong>!</p>
+<p>Sua matrícula em <strong>{nome_curso}</strong> — turma <strong>{nome_turma}</strong> foi confirmada em {data_matricula}.</p>
+<p>{nome_escola} — contato: {email_contato} | {telefone_contato}</p>
+<p><a href="{link_portal}">Acessar o portal do aluno</a></p>`;
+
+interface JwtPayload {
+  userId?: string;
+  role?: string;
+  email?: string;
+  exp?: number;
+}
+
+function jsonCors(body: object, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+  });
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function verifyPortalJwt(token: string, secret: string): Promise<JwtPayload | null> {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const [headerB64, payloadB64, sigB64] = parts;
+    const signingInput = `${headerB64}.${payloadB64}`;
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput));
+    if (sigB64 !== base64UrlEncode(new Uint8Array(sig))) return null;
+    const payloadJson = atob(payloadB64.replace(/-/g, "+").replace(/_/g, "/"));
+    const payload = JSON.parse(payloadJson) as JwtPayload;
+    if (payload.exp != null && payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeLegacyBracePlaceholders(text: string): string {
+  return text.replace(/\{\{([A-Za-z0-9_]+)\}\}/g, (_, key: string) => `{${key.toLowerCase()}}`);
+}
+
+function escapeHtml(s: string): string {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function resolvePortalAlunoUrl(req: Request): string {
+  const origin = (req.headers.get("origin") || "").trim().replace(/\/$/, "");
+  const base = (Deno.env.get("VITE_BASE_PATH") ?? "/portalsolalunos/").replace(/\/+$/, "") || "/";
+  const pathAluno = base === "/" ? "/aluno" : `${base.startsWith("/") ? base : `/${base}`}/aluno`;
+  if (origin) return `${origin}${pathAluno}`;
+  const pub = (Deno.env.get("PORTAL_PUBLIC_URL") || Deno.env.get("VITE_APP_URL") || "").trim().replace(/\/$/, "");
+  if (pub) return `${pub}${pathAluno}`;
+  return "https://solinstituto.com.br/portalsolalunos/aluno";
+}
+
+/** E-mail manual de matrícula (botão em Usuários). Usa a função já publicada como clever-worker. */
+async function handleEnviarMatricula(req: Request, body: Record<string, unknown>, portalToken: string): Promise<Response> {
+  const jwtSecret = Deno.env.get("JWT_SECRET") || "";
+  if (!jwtSecret) {
+    return jsonCors({ error: "JWT_SECRET não configurado na Edge Function (Secrets do Supabase)." }, 500);
+  }
+  const auth = await verifyPortalJwt(portalToken, jwtSecret);
+  if (!auth) {
+    return jsonCors({ error: "Sessão inválida ou expirada. Saia e entre de novo." }, 401);
+  }
+
+  const resendKey = Deno.env.get("RESEND_API_KEY");
+  if (!resendKey) {
+    return jsonCors({ error: "RESEND_API_KEY não configurada." }, 500);
+  }
+
+  const toEmail = String(body.toEmail || "").trim().toLowerCase();
+  if (!toEmail.includes("@")) {
+    return jsonCors({ error: "toEmail inválido" }, 400);
+  }
+
+  const role = String(auth.role || "").toLowerCase();
+  if (!STAFF_ROLES.includes(role)) {
+    const userEmail = (auth.email || "").trim().toLowerCase();
+    if (userEmail !== toEmail) {
+      return jsonCors({ error: "Só é permitido enviar para o próprio e-mail." }, 403);
+    }
+  }
+
+  const nomeAluno = String(body.nome_aluno || "").trim();
+  if (!nomeAluno) {
+    return jsonCors({ error: "nome_aluno é obrigatório" }, 400);
+  }
+
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+  const { data: tpl, error: tplErr } = await supabase
+    .from("notification_types")
+    .select("subject_template, body_template, config, is_active")
+    .eq("type", "matricula")
+    .eq("is_active", true)
+    .maybeSingle();
+
+  if (tplErr || !tpl) {
+    return jsonCors({
+      ok: true,
+      skipped: true,
+      message: "Aviso de matrícula inativo. Ative em Gestão → Notificadores.",
+    });
+  }
+
+  const cfg = (tpl.config || {}) as { body_is_html?: boolean };
+  const dataMatricula =
+    String(body.data_matricula || "").trim() ||
+    new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+  const { data: school } = await supabase
+    .from("school_settings")
+    .select("name, email, phone, coordinator_name")
+    .maybeSingle();
+
+  const emailContato = (school?.email || "").trim();
+  const varsRaw: Record<string, string> = {
+    nome_aluno: nomeAluno,
+    nome_curso: String(body.nome_curso || "—").trim() || "—",
+    nome_turma: String(body.nome_turma || "—").trim() || "—",
+    data_matricula: dataMatricula,
+    nome_escola: (school?.name || "").trim() || "—",
+    email_contato: emailContato || "—",
+    link_email_contato: emailContato ? `mailto:${emailContato}` : "#",
+    telefone_contato: (school?.phone || "").trim() || "—",
+    nome_remetente: (school?.coordinator_name || "").trim() || "Secretaria Acadêmica",
+    link_portal: resolvePortalAlunoUrl(req),
+  };
+
+  let rawBody = String(tpl.body_template || "").trim();
+  const usedDefaultHtml = !rawBody;
+  if (usedDefaultHtml) rawBody = DEFAULT_MATRICULA_HTML;
+
+  const rawSubject = normalizeLegacyBracePlaceholders(
+    String(tpl.subject_template || "Bem-vindo(a), {nome_aluno}! — Matrícula confirmada")
+  );
+  rawBody = normalizeLegacyBracePlaceholders(rawBody);
+  const templateLooksHtml = usedDefaultHtml || Boolean(cfg.body_is_html) || looksLikeHtml(rawBody);
+
+  const subject = replacePlaceholders(
+    rawSubject,
+    Object.fromEntries(Object.entries(varsRaw).map(([k, v]) => [k, v.replace(/\r?\n/g, " ").trim()]))
+  );
+
+  const bodyData = templateLooksHtml
+    ? Object.fromEntries(
+        Object.entries(varsRaw).map(([k, v]) => [
+          k,
+          k === "link_portal" || k === "link_email_contato" ? v : escapeHtml(v),
+        ])
+      )
+    : varsRaw;
+  const bodyText = replacePlaceholders(rawBody, bodyData);
+  const bodyIsHtml = templateLooksHtml || looksLikeHtml(bodyText);
+
+  const { data: senderRow } = await supabase
+    .from("notification_config")
+    .select("value")
+    .eq("key", "sender_email")
+    .maybeSingle();
+  const fromEmail = (senderRow?.value as string) || "onboarding@resend.dev";
+
+  const res = await fetch(RESEND_API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${resendKey}` },
+    body: JSON.stringify({
+      from: fromEmail,
+      to: toEmail,
+      subject,
+      ...buildResendBody(bodyText, bodyIsHtml),
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    return jsonCors({ error: errText.slice(0, 300) || "Falha ao enviar e-mail (Resend)." }, 502);
+  }
+
+  return jsonCors({ ok: true, message: "E-mail de matrícula enviado." });
+}
+
 Deno.serve(async (req) => {
-  // CORS preflight
   if (req.method === "OPTIONS") {
-    return new Response(null, { headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  const portalToken = (req.headers.get("x-portal-token") || "").trim();
+  let bodyJson: Record<string, unknown> = {};
+  const contentType = req.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    try {
+      bodyJson = (await req.json()) as Record<string, unknown>;
+    } catch {
+      bodyJson = {};
+    }
+  }
+
+  const isMatriculaRequest =
+    portalToken &&
+    (bodyJson.action === "enviar_matricula" ||
+      (typeof bodyJson.toEmail === "string" && typeof bodyJson.nome_aluno === "string"));
+
+  if (isMatriculaRequest) {
+    return handleEnviarMatricula(req, bodyJson, portalToken);
   }
 
   const authHeader = req.headers.get("Authorization");
@@ -150,7 +371,7 @@ Deno.serve(async (req) => {
   const hasAuth = authHeader?.startsWith("Bearer ");
   const hasCronSecret = cronSecret && req.headers.get("X-Cron-Secret") === cronSecret;
   if (!hasAuth && !hasCronSecret) {
-    return new Response(JSON.stringify({ error: "Não autorizado" }), { status: 401, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } });
+    return jsonCors({ error: "Não autorizado" }, 401);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;

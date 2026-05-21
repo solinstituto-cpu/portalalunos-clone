@@ -8,6 +8,7 @@ import { requireStaff } from '../../server/lib/requireAuth.js';
 import { jsonResponseCors, optionsResponse } from '../../server/lib/cors.js';
 import { formatResendError } from '../../server/lib/resendErrors.js';
 import { normalizeResendFrom } from '../../server/lib/resendFrom.js';
+import { DEFAULT_MATRICULA_HTML } from './matriculaDefaultHtml.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
@@ -116,7 +117,16 @@ export async function POST(req: Request): Promise<Response> {
     return jsonResponseCors(req, { error: 'Supabase não configurado' }, 500);
   }
 
-  let body: { notificationTypeId?: string; toEmail?: string };
+  let body: {
+    notificationTypeId?: string;
+    toEmail?: string;
+    /** true = envio real de matrícula (sem prefixo [TESTE], dados do aluno) */
+    producao?: boolean;
+    nome_aluno?: string;
+    nome_curso?: string;
+    nome_turma?: string;
+    data_matricula?: string;
+  };
   try {
     body = await req.json();
   } catch {
@@ -125,11 +135,15 @@ export async function POST(req: Request): Promise<Response> {
 
   const notificationTypeId = (body.notificationTypeId || '').trim();
   const toEmail = (body.toEmail || '').trim().toLowerCase();
+  const isProducao = Boolean(body.producao);
   if (!notificationTypeId) {
     return jsonResponseCors(req, { error: 'notificationTypeId é obrigatório' }, 400);
   }
   if (!toEmail || !toEmail.includes('@')) {
-    return jsonResponseCors(req, { error: 'Informe um e-mail válido para o teste' }, 400);
+    return jsonResponseCors(req, { error: 'Informe um e-mail válido' }, 400);
+  }
+  if (isProducao && !(body.nome_aluno || '').trim()) {
+    return jsonResponseCors(req, { error: 'nome_aluno é obrigatório no envio de produção' }, 400);
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
@@ -158,23 +172,44 @@ export async function POST(req: Request): Promise<Response> {
   const nomeRemetente = (schoolSettings?.coordinator_name || '').trim() || 'Secretaria Acadêmica';
   const schoolName = (schoolSettings?.name || '').trim() || 'Sol Instituto Terapêutico';
 
-  const varsRaw: Record<string, string> = {
-    ...TEST_PLACEHOLDERS,
-    nome_escola: schoolName || 'Escola (teste)',
-    email_contato: emailContato || '—',
-    link_email_contato: linkEmailContato,
-    telefone_contato: (schoolSettings?.phone || '').trim() || '—',
-    nome_remetente: nomeRemetente,
-    link_portal: resolvePortalAlunoUrl(req),
-  };
+  const dataMatricula =
+    (body.data_matricula || '').trim() ||
+    new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+  const varsRaw: Record<string, string> = isProducao
+    ? {
+        nome_aluno: (body.nome_aluno || '').trim(),
+        nome_curso: (body.nome_curso || '—').trim() || '—',
+        nome_turma: (body.nome_turma || '—').trim() || '—',
+        data_matricula: dataMatricula,
+        nome_escola: schoolName || '—',
+        email_contato: emailContato || '—',
+        link_email_contato: linkEmailContato,
+        telefone_contato: (schoolSettings?.phone || '').trim() || '—',
+        nome_remetente: nomeRemetente,
+        link_portal: resolvePortalAlunoUrl(req),
+      }
+    : {
+        ...TEST_PLACEHOLDERS,
+        nome_escola: schoolName || 'Escola (teste)',
+        email_contato: emailContato || '—',
+        link_email_contato: linkEmailContato,
+        telefone_contato: (schoolSettings?.phone || '').trim() || '—',
+        nome_remetente: nomeRemetente,
+        link_portal: resolvePortalAlunoUrl(req),
+      };
 
   if (!rawBody.trim()) {
-    rawBody = '<p>Este modelo não tem corpo definido. Edite o aviso em Notificadores e salve um texto ou HTML.</p>';
+    rawBody = isProducao && row.type === 'matricula'
+      ? DEFAULT_MATRICULA_HTML
+      : '<p>Este modelo não tem corpo definido. Edite o aviso em Notificadores e salve um texto ou HTML.</p>';
   }
 
-  const templateLooksHtml = Boolean(cfg.body_is_html) || looksLikeHtml(rawBody);
+  const templateLooksHtml = Boolean(cfg.body_is_html) || looksLikeHtml(rawBody) || (isProducao && row.type === 'matricula' && !String(row.body_template || '').trim());
   const subjectData = Object.fromEntries(Object.entries(varsRaw).map(([k, v]) => [k, subjectSafeValue(v)]));
-  const subject = `[TESTE] ${replacePlaceholders(rawSubject, subjectData)}`;
+  const subject = isProducao
+    ? replacePlaceholders(rawSubject, subjectData)
+    : `[TESTE] ${replacePlaceholders(rawSubject, subjectData)}`;
   const bodyData = templateLooksHtml ? applyEscapeForHtmlBody(varsRaw) : varsRaw;
   const bodyText = replacePlaceholders(rawBody, bodyData);
   const bodyIsHtml = templateLooksHtml || looksLikeHtml(bodyText);
@@ -206,6 +241,8 @@ export async function POST(req: Request): Promise<Response> {
 
   return jsonResponseCors(req, {
     ok: true,
-    message: `E-mail de teste enviado para ${toEmail} (modelo: ${row.name}). Remetente: ${fromEmail}`,
+    message: isProducao
+      ? `E-mail de matrícula enviado para ${toEmail}.`
+      : `E-mail de teste enviado para ${toEmail} (modelo: ${row.name}). Remetente: ${fromEmail}`,
   });
 }

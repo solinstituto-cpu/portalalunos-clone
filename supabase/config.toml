@@ -1,0 +1,11 @@
+# Configuração de deploy das Edge Functions (Supabase CLI).
+# Uso: npx supabase login && npx supabase functions deploy clever-worker --project-ref jfbduyvqrrtxymbjocdf
+
+[functions.clever-worker]
+verify_jwt = false
+
+[functions.send-notifications]
+verify_jwt = false
+
+[functions.enviar-matricula]
+verify_jwt = false

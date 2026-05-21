@@ -1,0 +1,128 @@
+# Onboarding Santander — Conta PJ (PIX + Boleto)
+
+Perfil atual do projeto:
+
+| Item | Situação |
+|------|----------|
+| Produtos | **PIX** e **Boleto (Cobrança)** |
+| Conta | **PJ** (Santander Empresas) |
+| Ambiente | **Sandbox ainda não verificado** |
+| Documentação técnica | **Não disponível** no portal (seção “Documentos de apoio” vazia) |
+
+O financeiro do portal **continua no Mercado Pago** até homologação. A camada `bank_charges` já prepara a troca de provedor.
+
+---
+
+## 1. O que fazer no Portal do Desenvolvedor
+
+URL: [https://developer.santander.com.br](https://developer.santander.com.br)
+
+Login com usuário vinculado à **conta PJ** da escola.
+
+### 1.1 Sandbox (homologação)
+
+Seguir o manual *Portal do Desenvolvedor v1.0.0*:
+
+1. **Criar aplicação em sandbox** (com empresa PJ vinculada).
+2. Na aplicação, habilitar/aderir aos produtos:
+   - **PIX** (geração de QR Code / cobrança imediata ou com vencimento, conforme oferta do banco).
+   - **Cobrança / Boletos** (registro e liquidação).
+3. Anotar na aplicação:
+   - **Client ID**
+   - **Client Secret**
+   - Ambiente (**sandbox** vs produção)
+4. **Certificado digital A1** (`.pfx` ou equivalente) + senha — exigido na maioria das integrações Santander (mTLS + OAuth).
+5. **Chave PIX** da conta PJ (CNPJ ou EVP cadastrada no banco).
+
+### 1.2 Webhook (quando a aplicação existir)
+
+Cadastrar URL de notificação (homologação):
+
+```text
+https://portalalunos.vercel.app/api/webhook-santander
+```
+
+(Substitua pelo domínio definitivo se for outro, ex.: `solinstituto.com.br`.)
+
+### 1.3 Produção
+
+Só após testes em sandbox:
+
+1. **Criar aplicação própria em produção** (ou **com parceiro**, se o contrato for via integrador).
+2. Repetir adesão PIX + Cobrança.
+3. Trocar credenciais e certificado de **produção** no Vercel.
+
+---
+
+## 2. O que pedir ao Santander (sem “documentos de apoio”)
+
+Abrir chamado com **gerente de relacionamento** ou **cash / API empresas** e solicitar por escrito:
+
+1. **Acesso ao sandbox** da aplicação com produtos **PIX** e **Cobrança (boleto)** habilitados.
+2. **Documentação técnica** (PDF ou OpenAPI/Swagger) para:
+   - OAuth 2.0 (token URL, escopos, mTLS).
+   - API **PIX cobrança** (criar cobrança, consultar, cancelar, webhook).
+   - API **Cobrança boleto** (registrar, linha digitável, PDF, baixa, webhook).
+3. **URLs base** de sandbox e produção.
+4. Formato de **webhook** (headers, assinatura, idempotência, códigos de status).
+5. Confirmação se o boleto usa o mesmo webhook do PIX ou endpoint separado.
+6. Prazo e processo de **homologação** antes de produção.
+
+Sem esses itens não é possível implementar a Fase 2 no código com segurança.
+
+---
+
+## 3. Credenciais que o portal precisará (Vercel)
+
+Quando o sandbox estiver ativo, configure (valores reais só em ambiente seguro):
+
+| Variável | Uso |
+|----------|-----|
+| `FINANCE_PROVIDER` | `mercado_pago` (até go-live) → depois `santander` |
+| `SANTANDER_ENABLED` | `true` só em homologação/produção Santander |
+| `SANTANDER_ENV` | `sandbox` ou `production` |
+| `SANTANDER_CLIENT_ID` | Portal → aplicação |
+| `SANTANDER_CLIENT_SECRET` | Portal → aplicação |
+| `SANTANDER_CERT_PFX_BASE64` | Certificado A1 em base64 (ou path em servidor dedicado) |
+| `SANTANDER_CERT_PASSWORD` | Senha do certificado |
+| `SANTANDER_PIX_KEY` | Chave PIX recebedora (CNPJ/EVP) |
+| `SANTANDER_WEBHOOK_SECRET` | Segredo para validar notificações (se o banco fornecer) |
+| `SANTANDER_API_BASE_URL` | URL base sandbox/produção (conforme doc técnica) |
+
+Manter **`MP_ACCESS_TOKEN`** para rollback rápido.
+
+---
+
+## 4. O que já pode fazer hoje (sem Santander)
+
+1. **Supabase:** executar `supabase-santander-prep.sql` e `supabase-santander-rls.sql`.
+2. **Vercel:** manter `FINANCE_PROVIDER=mercado_pago` e `SANTANDER_ENABLED=false`.
+3. **Operação:** continuar PIX/boleto via Mercado Pago normalmente.
+
+---
+
+## 5. O que implementaremos no código (Fase 2)
+
+Após receber credenciais sandbox + documentação técnica:
+
+1. Cliente HTTP Santander (OAuth + mTLS) em `server/lib/santander/`.
+2. Branch em `api/gerar-pix.ts` e `api/gerar-boleto.ts` quando `FINANCE_PROVIDER=santander`.
+3. Nova rota `api/webhook-santander.ts` → baixa em `student_finance_payments` + `bank_charges`.
+4. Testes: PIX pago, boleto pago, expirado, webhook duplicado.
+
+Checklist completo: `docs/CHECKLIST_GO_LIVE_SANTANDER.md`.
+
+---
+
+## 6. Informações para enviar quando o sandbox existir
+
+Para iniciar a implementação, envie (por canal seguro, não no chat público):
+
+- Client ID e Client Secret **sandbox**
+- Confirmação de produtos habilitados (PIX + Boleto)
+- Arquivo do certificado A1 (ou instrução de upload no Vercel)
+- Chave PIX da conta
+- PDF/link da **documentação técnica** das APIs
+- Print ou export da tela **Detalhes da aplicação** (URLs, webhook)
+
+Com isso a integração no portal segue o plano em `docs/PLANO_INTEGRACAO_SANTANDER.md`.

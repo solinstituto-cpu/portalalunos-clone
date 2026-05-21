@@ -18,6 +18,7 @@ import { getSchoolSettings, resolveEnrollmentAttendanceTypes, resolveEnrollmentP
 import { toCanonicalUserRole } from '../lib/roleNormalization';
 import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
+import { sendMatriculaCongratulationsEmail } from '../lib/matriculaEmailService';
 
 // Mapeamento de roles: Frontend (português) <-> Supabase (inglês)
 const ROLE_TO_SUPABASE: Record<string, string> = {
@@ -204,6 +205,7 @@ export default function Usuarios() {
     resolveEnrollmentAttendanceTypes(null)
   );
   const [enrollmentModeByUser, setEnrollmentModeByUser] = useState<Record<string, { complete: number; byDisciplina: number }>>({});
+  const [matriculaEmailSendingKey, setMatriculaEmailSendingKey] = useState<string | null>(null);
 
   // Form state
   const [formData, setFormData] = useState<{
@@ -483,6 +485,51 @@ export default function Usuarios() {
       setEnrollmentModeByUser(summary);
     } catch (err) {
       console.error('Erro ao carregar usuários:', err);
+    }
+  };
+
+  const handleSendMatriculaEmail = async (idx: number) => {
+    const enrollment = enrollments[idx];
+    if (!enrollment?.courseId || !enrollment?.turmaId) {
+      alert('Selecione curso e turma nesta matrícula antes de enviar o e-mail.');
+      return;
+    }
+    const toEmail = formData.email.trim();
+    if (!toEmail.includes('@')) {
+      alert('Informe um e-mail válido do aluno no cadastro antes de enviar.');
+      return;
+    }
+    const key = enrollment.id || `idx-${idx}`;
+    setMatriculaEmailSendingKey(key);
+    try {
+      const nomeCurso =
+        enrollment.matriculaCurso.trim() ||
+        courses.find((c) => c.id === enrollment.courseId)?.name ||
+        undefined;
+      const nomeTurma = turmas.find((t) => t.id === enrollment.turmaId)?.name;
+      const out = await sendMatriculaCongratulationsEmail({
+        toEmail,
+        nomeAluno: formData.name.trim() || 'Aluno',
+        nomeCurso,
+        nomeTurma,
+      });
+      if (out.skipped) {
+        alert(
+          'E-mail não enviado: o aviso de matrícula está inativo. Ative em Gestão → Notificadores (tipo Matrícula).'
+        );
+      } else if (out.ok) {
+        alert('E-mail de matrícula enviado com sucesso.');
+        logGestaoAuditoria(
+          'Edição',
+          'Usuários',
+          `Enviou e-mail de matrícula para "${formData.name.trim()}" — ${nomeCurso || 'curso'} / ${nomeTurma || 'turma'}`
+        );
+      } else {
+        const err = out.error || 'Não foi possível enviar o e-mail de matrícula.';
+        alert(`${err}\n\nSe o problema continuar, abra o console (F12) e filtre por [Portal API].`);
+      }
+    } finally {
+      setMatriculaEmailSendingKey(null);
     }
   };
 
@@ -2137,15 +2184,39 @@ export default function Usuarios() {
                               </div>
                             </div>
                             
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEnrollments(enrollments.filter((_, i) => i !== idx));
-                              }}
-                              className="text-red-600 text-xs hover:underline"
-                            >
-                              Remover esta matrícula
-                            </button>
+                            <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t border-gray-200">
+                              <button
+                                type="button"
+                                onClick={() => void handleSendMatriculaEmail(idx)}
+                                disabled={
+                                  matriculaEmailSendingKey === (enrollment.id || `idx-${idx}`) ||
+                                  !enrollment.courseId ||
+                                  !enrollment.turmaId ||
+                                  !formData.email.trim().includes('@')
+                                }
+                                className="px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                title={
+                                  !formData.email.trim().includes('@')
+                                    ? 'Cadastre o e-mail do aluno'
+                                    : !enrollment.courseId || !enrollment.turmaId
+                                      ? 'Selecione curso e turma'
+                                      : 'Envia o modelo de boas-vindas (Gestão → Notificadores → Matrícula)'
+                                }
+                              >
+                                {matriculaEmailSendingKey === (enrollment.id || `idx-${idx}`)
+                                  ? 'Enviando e-mail…'
+                                  : 'Enviar e-mail de matrícula'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEnrollments(enrollments.filter((_, i) => i !== idx));
+                                }}
+                                className="text-red-600 text-xs hover:underline"
+                              >
+                                Remover esta matrícula
+                              </button>
+                            </div>
                           </div>
                         ))}
                         

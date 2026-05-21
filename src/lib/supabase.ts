@@ -10,7 +10,7 @@ declare global {
 const FALLBACK_URL = 'https://jfbduyvqrrtxymbjocdf.supabase.co';
 const FALLBACK_KEY = 'sb_publishable_SS3GMlLldIjUvyBykDrxUw_7vfj90pb';
 
-function getSupabaseConfig() {
+export function getSupabaseConfig() {
   const url =
     (typeof window !== 'undefined' && window.__SUPABASE_URL__) ||
     import.meta.env.VITE_SUPABASE_URL ||

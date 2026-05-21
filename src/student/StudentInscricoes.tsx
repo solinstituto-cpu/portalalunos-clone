@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getCurrentUser } from '../lib/storage';
-import { sendMatriculaCongratulationsEmail } from '../lib/matriculaEmailService';
 import {
   countMatriculadosNaTurma,
   enrollStudentViaPortalInscricao,
@@ -163,22 +162,6 @@ export default function StudentInscricoes() {
       }
       const turmaRow = turmas.find((x) => x.id === turmaId);
       const turmaNome = turmaRow?.name?.trim() || 'Turma';
-      if (r.newEnrollment && !isPreviewMode) {
-        const u = getCurrentUser();
-        const role = (u?.role || '').toLowerCase();
-        const isAlunoPortal = role === 'aluno' || role === 'student';
-        const toEmail = (u?.email || '').trim();
-        if (isAlunoPortal && toEmail.includes('@')) {
-          void sendMatriculaCongratulationsEmail({
-            toEmail,
-            nomeAluno: (u?.name || '').trim() || 'Aluno',
-            nomeCurso: courseName(turmaRow?.course_id),
-            nomeTurma: turmaNome,
-          }).then((out) => {
-            if (!out.ok && !out.skipped) console.warn('E-mail de matrícula (congratulações):', out.error);
-          });
-        }
-      }
       appendConfirmacao(ids.authKey, turmaId, turmaNome);
       refreshConfirmacoes();
       await load();

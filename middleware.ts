@@ -22,7 +22,7 @@ function corsHeaders(origin: string | null): Headers {
   const h = new Headers();
   h.set('Access-Control-Allow-Origin', allow);
   h.set('Access-Control-Allow-Methods', 'OPTIONS, POST, GET, PUT, DELETE, PATCH');
-  h.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  h.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Portal-Token');
   h.set('Access-Control-Max-Age', '86400');
   h.set('Vary', 'Origin');
   return h;

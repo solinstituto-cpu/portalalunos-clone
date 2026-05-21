@@ -125,7 +125,11 @@ Use isto **antes** de ter Client ID / certificado do banco. Não altera o compor
 | `VITE_FINANCE_PROVIDER` | Vercel (build frontend) | `mercado_pago` ou omitir |
 | `SANTANDER_ENABLED` | Vercel | `false` ou omitir |
 
-Quando o banco liberar credenciais, siga `docs/PLANO_INTEGRACAO_SANTANDER.md` e `docs/CHECKLIST_GO_LIVE_SANTANDER.md`; as variáveis específicas da API Santander serão documentadas na mesma seção na Fase 2.
+Quando o banco liberar credenciais, siga `docs/PLANO_INTEGRACAO_SANTANDER.md`, `docs/SANTANDER_ONBOARDING_PJ.md` (roteiro conta PJ, PIX + boleto) e `docs/CHECKLIST_GO_LIVE_SANTANDER.md`.
+
+**Perfil atual:** conta **PJ**, produtos **PIX + Boleto**, sandbox **a confirmar**, documentação técnica **a solicitar ao banco** (portal sem “documentos de apoio”).
+
+Variáveis previstas na Fase 2 (preencher só após sandbox): `SANTANDER_ENV`, `SANTANDER_CLIENT_ID`, `SANTANDER_CLIENT_SECRET`, `SANTANDER_CERT_PFX_BASE64`, `SANTANDER_CERT_PASSWORD`, `SANTANDER_PIX_KEY`, `SANTANDER_WEBHOOK_SECRET`, `SANTANDER_API_BASE_URL` — detalhes em `docs/SANTANDER_ONBOARDING_PJ.md`.
 
 ### 8.3 Código de apoio (repositório)
 

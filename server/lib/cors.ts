@@ -49,7 +49,7 @@ export function corsHeaders(req: Request): Record<string, string> {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': resolveCorsOrigin(req),
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Portal-Token',
     Vary: 'Origin',
   };
 }

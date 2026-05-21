@@ -18,9 +18,11 @@
     {
       "source": "/api/(.*)",
       "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "https://solinstituto.com.br" },
         { "key": "Access-Control-Allow-Methods", "value": "OPTIONS, POST, GET, PUT, DELETE, PATCH" },
-        { "key": "Access-Control-Allow-Headers", "value": "Content-Type, Authorization" },
-        { "key": "Access-Control-Max-Age", "value": "86400" }
+        { "key": "Access-Control-Allow-Headers", "value": "Content-Type, Authorization, X-Portal-Token" },
+        { "key": "Access-Control-Max-Age", "value": "86400" },
+        { "key": "Vary", "value": "Origin" }
       ]
     }
   ]

@@ -1541,7 +1541,8 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     dia_vencimento_parcelas: enrollment?.dia_vencimento_parcelas ?? undefined,
     valor_sem_desconto: enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
     valor_com_desconto: enrollment?.valor_com_desconto ?? student?.valor_com_desconto ?? undefined,
-    valor_matricula: enrollment?.valor_matricula ?? enrollment?.valor_sem_desconto ?? student?.valor_sem_desconto ?? undefined,
+    valor_matricula:
+      enrollment?.valor_matricula != null ? enrollment.valor_matricula : undefined,
     vendido_por: enrollment?.vendido_por ?? student?.vendido_por ?? undefined,
   };
   

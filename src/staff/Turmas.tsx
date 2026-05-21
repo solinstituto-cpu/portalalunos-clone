@@ -17,7 +17,6 @@ import {
 import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import { DiarioClasseTemplate } from '../features/documentos/templates';
 import { currentUserHasPermission, logGestaoAuditoria } from '../lib/storage';
-import { sendMatriculaCongratulationsEmail } from '../lib/matriculaEmailService';
 import ConfirmActionModal from '../components/ConfirmActionModal';
 import EnrollmentStatusBadge from '../components/EnrollmentStatusBadge';
 import ChangeEnrollmentStatusModal from '../components/ChangeEnrollmentStatusModal';
@@ -453,13 +452,6 @@ export default function Turmas() {
     setDisciplinasSaving(true);
     try {
       const enrolled = getEnrolledStudents(turma);
-      const pendingMatriculaEmails: Array<{
-        toEmail: string;
-        nomeAluno: string;
-        nomeCurso: string;
-        nomeTurma: string;
-      }> = [];
-      const nomeCursoTurma = courses.find((c) => c.id === courseId)?.name?.trim() || '—';
       for (const es of enrolled) {
         const sid = resolveStudentRecordId(es, studentsFromTable);
         if (!sid) continue;
@@ -470,18 +462,6 @@ export default function Turmas() {
           setDisciplinasSaving(false);
           return;
         }
-        if (res.newEnrollment) {
-          const st = studentsFromTable.find((s) => s.id === sid);
-          const toEmail = (st?.email || '').trim();
-          if (toEmail.includes('@')) {
-            pendingMatriculaEmails.push({
-              toEmail,
-              nomeAluno: (st?.name || es.name).trim() || 'Aluno',
-              nomeCurso: nomeCursoTurma,
-              nomeTurma: turma.name?.trim() || 'Turma',
-            });
-          }
-        }
       }
       logGestaoAuditoria(
         'Edição',
@@ -490,11 +470,6 @@ export default function Turmas() {
       );
       alert('Matrículas em disciplinas atualizadas. Os dados foram sincronizados com Usuários e com o portal do aluno.');
       setDisciplinasModalTurma(null);
-      for (const p of pendingMatriculaEmails) {
-        void sendMatriculaCongratulationsEmail(p).then((out) => {
-          if (!out.ok && !out.skipped) console.warn('E-mail de matrícula (congratulações):', out.error);
-        });
-      }
       await loadData();
     } catch (e) {
       console.error(e);

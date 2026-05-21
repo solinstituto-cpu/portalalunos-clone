@@ -9,7 +9,7 @@ INSERT INTO notification_types (name, type, description, config, subject_templat
 SELECT
   'Boas-vindas à matrícula',
   'matricula',
-  'Enviado automaticamente quando o aluno é matriculado (secretaria ou inscrição no portal). Placeholders: {nome_aluno} {nome_curso} {nome_turma} {data_matricula} {nome_escola} {link_portal} {email_contato} {link_email_contato} {telefone_contato} {nome_remetente}. Também aceito {{CHAVE}} em maiúsculas. Se o corpo estiver vazio, a API usa HTML padrão.',
+  'Enviado manualmente em Usuários → cada matrícula do aluno (botão Enviar e-mail de matrícula). Placeholders: {nome_aluno} {nome_curso} {nome_turma} {data_matricula} {nome_escola} {link_portal} {email_contato} {link_email_contato} {telefone_contato} {nome_remetente}. Também aceito {{CHAVE}} em maiúsculas. Se o corpo estiver vazio, a API usa HTML padrão.',
   '{"body_is_html": false}',
   'Bem-vindo(a), {nome_aluno}! — Matrícula confirmada',
   'Olá {nome_aluno},
@@ -29,3 +29,8 @@ Um abraço,
 {nome_remetente}',
   true
 WHERE NOT EXISTS (SELECT 1 FROM notification_types WHERE type = 'matricula' AND is_system = true);
+
+-- E-mail de matrícula (botão em Usuários): usa Edge Function clever-worker.
+-- Após alterar supabase/functions/send-notifications/index.ts:
+--   npx supabase functions deploy clever-worker
+-- Secrets na clever-worker: RESEND_API_KEY, JWT_SECRET (igual ao Vercel), NOTIFICATION_CRON_SECRET

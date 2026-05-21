@@ -4,7 +4,8 @@
  * Staff: qualquer destinatário. Aluno: só para o próprio e-mail (igual recibo).
  */
 import { createClient } from '@supabase/supabase-js';
-import { getAuthPayload, jsonResponse } from '../../server/lib/requireAuth.js';
+import { getAuthPayload } from '../../server/lib/requireAuth.js';
+import { isOriginAllowed, jsonResponseCors, optionsResponse } from '../../server/lib/cors.js';
 import { formatResendError } from '../../server/lib/resendErrors.js';
 import { normalizeResendFrom } from '../../server/lib/resendFrom.js';
 import { DEFAULT_MATRICULA_HTML } from './matriculaDefaultHtml.js';
@@ -79,14 +80,18 @@ function applyEscapeForHtmlBody(data: Record<string, string>): Record<string, st
   return out;
 }
 
+export async function OPTIONS(req: Request): Promise<Response> {
+  return optionsResponse(req);
+}
+
 export async function POST(req: Request): Promise<Response> {
-  if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Método não permitido' }, 405);
+  if (!isOriginAllowed(req)) {
+    return jsonResponseCors(req, { error: 'Origem não permitida' }, 403);
   }
 
   const auth = getAuthPayload(req);
   if (!auth) {
-    return jsonResponse({ error: 'Token inválido ou ausente' }, 401);
+    return jsonResponseCors(req, { error: 'Token inválido ou ausente' }, 401);
   }
 
   const role = String(auth.role || '').toLowerCase();
@@ -94,13 +99,13 @@ export async function POST(req: Request): Promise<Response> {
 
   const resendKey = process.env.RESEND_API_KEY;
   if (!resendKey) {
-    return jsonResponse({ error: 'RESEND_API_KEY não configurada no servidor.' }, 500);
+    return jsonResponseCors(req, { error: 'RESEND_API_KEY não configurada no servidor.' }, 500);
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseKey) {
-    return jsonResponse({ error: 'Supabase não configurado' }, 500);
+    return jsonResponseCors(req, { error: 'Supabase não configurado' }, 500);
   }
 
   let body: {
@@ -113,24 +118,24 @@ export async function POST(req: Request): Promise<Response> {
   try {
     body = await req.json();
   } catch {
-    return jsonResponse({ error: 'Body JSON inválido' }, 400);
+    return jsonResponseCors(req, { error: 'Body JSON inválido' }, 400);
   }
 
   const toEmail = (body.toEmail || '').trim().toLowerCase();
   if (!toEmail || !toEmail.includes('@')) {
-    return jsonResponse({ error: 'toEmail obrigatório e deve ser um e-mail válido' }, 400);
+    return jsonResponseCors(req, { error: 'toEmail obrigatório e deve ser um e-mail válido' }, 400);
   }
 
   if (!isStaff) {
     const userEmail = (auth.email || '').trim().toLowerCase();
     if (userEmail !== toEmail) {
-      return jsonResponse({ error: 'Você só pode enviar este e-mail para o próprio endereço cadastrado.' }, 403);
+      return jsonResponseCors(req, { error: 'Você só pode enviar este e-mail para o próprio endereço cadastrado.' }, 403);
     }
   }
 
   const nomeAluno = (body.nome_aluno || '').trim();
   if (!nomeAluno) {
-    return jsonResponse({ error: 'nome_aluno é obrigatório' }, 400);
+    return jsonResponseCors(req, { error: 'nome_aluno é obrigatório' }, 400);
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
@@ -143,7 +148,7 @@ export async function POST(req: Request): Promise<Response> {
     .maybeSingle();
 
   if (tplErr || !tpl) {
-    return jsonResponse({
+    return jsonResponseCors(req, {
       ok: true,
       skipped: true,
       message:
@@ -221,8 +226,8 @@ export async function POST(req: Request): Promise<Response> {
 
   if (!res.ok) {
     const errText = await res.text();
-    return jsonResponse({ error: formatResendError(errText, { from: fromEmail }) }, 502);
+    return jsonResponseCors(req, { error: formatResendError(errText, { from: fromEmail }) }, 502);
   }
 
-  return jsonResponse({ ok: true, message: 'E-mail de matrícula enviado.' });
+  return jsonResponseCors(req, { ok: true, message: 'E-mail de matrícula enviado.' });
 }
