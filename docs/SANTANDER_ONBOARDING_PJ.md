@@ -101,6 +101,16 @@ Quando o sandbox estiver ativo, configure (valores reais só em ambiente seguro)
 | `SANTANDER_PIX_KEY` | Chave PIX recebedora (CNPJ/EVP) |
 | `SANTANDER_WEBHOOK_SECRET` | Segredo para validar notificações (se o banco fornecer) |
 | `SANTANDER_API_BASE_URL` | URL base sandbox/produção (conforme doc técnica) |
+| `SANTANDER_PIX_API_MODE` | `collection` (padrão — Hub de Cobrança / PixGerar) ou `bacen` (`/pix/v2/cob`) |
+| `SANTANDER_WORKSPACE_ID` | ID do workspace de cobrança (portal → após criar workspace) |
+| `SANTANDER_COVENANT_CODE` | Código do convênio de cobrança (gerente Santander) |
+| `SANTANDER_BENEFICIARY_NAME` | Razão social do beneficiário (escola) |
+| `SANTANDER_BENEFICIARY_DOCUMENT` | CNPJ do beneficiário (só números) |
+| `SANTANDER_BILLING_ENVIRONMENT` | `TESTE` (sandbox) ou `PRODUCAO` |
+
+### Erro HTTP 404 `ApplicationNotFound` em `/pix/v2/cob`
+
+A aplicação **PixGerar** no portal **não** usa a API BACEN `/pix/v2/cob`. Use `SANTANDER_PIX_API_MODE=collection` (já é o padrão no código) e preencha workspace + convênio.
 
 Manter **`MP_ACCESS_TOKEN`** para rollback rápido.
 

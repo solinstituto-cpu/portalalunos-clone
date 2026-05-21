@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { SantanderConfig } from './config.js';
 import { getSantanderAccessToken } from './auth.js';
+import { santanderJsonHeaders } from './apiHeaders.js';
+import { formatSantanderApiError } from './errors.js';
 import { santanderHttpsRequest } from './https.js';
 function buildFinanceSystemRef(enrollmentId: string | null | undefined, parcelaNumero: number): string {
   const e = enrollmentId && String(enrollmentId).trim() ? String(enrollmentId).trim() : '_';
@@ -83,10 +85,7 @@ export async function createSantanderPixCob(
   const res = await santanderHttpsRequest({
     method: 'PUT',
     url,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: santanderJsonHeaders(config, token),
     body: JSON.stringify(cobBody),
     tls: config.tls,
   });
@@ -99,12 +98,7 @@ export async function createSantanderPixCob(
   }
 
   if (res.status < 200 || res.status >= 300) {
-    const detail =
-      (parsed.message as string) ||
-      (parsed.detail as string) ||
-      (parsed.error as string) ||
-      res.body.slice(0, 400);
-    throw new Error(`PIX Santander (HTTP ${res.status}): ${detail}`);
+    throw new Error(formatSantanderApiError(res.status, res.body, parsed));
   }
 
   const qrCodeText =

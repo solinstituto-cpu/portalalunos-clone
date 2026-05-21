@@ -7,7 +7,7 @@ import { getAuthPayload } from '../server/lib/requireAuth.js';
 import { mirrorMercadoPagoBankCharge } from '../server/lib/mirrorMercadoPagoCharge.js';
 import { getServerFinanceProvider } from '../server/lib/financeProviderServer.js';
 import { loadSantanderConfig } from '../server/lib/santander/config.js';
-import { createSantanderPixCob } from '../server/lib/santander/pixCob.js';
+import { createSantanderPixCharge } from '../server/lib/santander/createPixCharge.js';
 import { insertBankCharge } from '../server/lib/bankChargesDb.js';
 import { isOriginAllowed } from '../server/lib/cors.js';
 
@@ -145,7 +145,7 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     try {
-      const pix = await createSantanderPixCob(cfg.config, {
+      const pix = await createSantanderPixCharge(cfg.config, {
         valor: amount,
         descricao: description,
         studentName: studentName || 'Aluno',
