@@ -51,18 +51,18 @@ export function loadSantanderConfig(): { ok: true; config: SantanderConfig } | {
   const beneficiaryDocument = (process.env.SANTANDER_BENEFICIARY_DOCUMENT || '').trim();
 
   if (pixApiMode === 'collection') {
-    if (!workspaceId || !covenantCode) {
-      return {
-        ok: false,
-        error:
-          'Modo collection: configure SANTANDER_WORKSPACE_ID e SANTANDER_COVENANT_CODE (Hub de Cobrança no portal Santander).',
-      };
-    }
     if (!beneficiaryName || !beneficiaryDocument) {
       return {
         ok: false,
         error:
           'Modo collection: configure SANTANDER_BENEFICIARY_NAME e SANTANDER_BENEFICIARY_DOCUMENT (CNPJ da escola).',
+      };
+    }
+    if (!workspaceId || !covenantCode) {
+      return {
+        ok: false,
+        error:
+          'Modo collection: configure SANTANDER_COVENANT_CODE (gerente/contrato) e SANTANDER_WORKSPACE_ID (crie via POST /api/santander-workspaces ou GET para listar). Veja docs/SANTANDER_ONBOARDING_PJ.md §1.1.1.',
       };
     }
   }

@@ -35,6 +35,43 @@ Seguir o manual *Portal do Desenvolvedor v1.0.0*:
 4. **Certificado digital A1** — ver seção **Arquivo .cer`** abaixo.
 5. **Chave PIX** da conta PJ (CNPJ ou EVP cadastrada no banco).
 
+### 1.1.1 Onde ficam `SANTANDER_WORKSPACE_ID` e `SANTANDER_COVENANT_CODE`?
+
+**Não há tela no portal que “gere” esses dois valores prontos.** É normal não achar.
+
+| Variável | Onde obter |
+|----------|------------|
+| **`SANTANDER_COVENANT_CODE`** | **Gerente Santander / contrato de cobrança registrada** (código do convênio da conta PJ). Também pode aparecer no **Santander Empresas (internet banking)** em Cobrança → Convênios. **Não** é Client ID. |
+| **`SANTANDER_WORKSPACE_ID`** | **Criado pela API** depois que você tem o convênio. No portal você só habilita o produto **Emissão de Boletos / Hub de Cobrança** na mesma aplicação (além do Pix QR Code). |
+
+**Produto no portal:** na aplicação sandbox, confirme adesão a **Cobrança / Emissão de Boletos** (não só “Pix - Geração de QR Code”). Sem isso, a API de workspace retorna erro.
+
+**Criar workspace pelo portal (API de apoio):**
+
+1. Coloque no Vercel pelo menos: `SANTANDER_CLIENT_ID`, `SANTANDER_CLIENT_SECRET`, certificado, `SANTANDER_COVENANT_CODE` (quando o banco passar).
+2. Com login de **staff** no portal, no navegador (F12 → Console), após deploy:
+
+```javascript
+// Listar workspaces existentes
+fetch('https://portalalunos.vercel.app/api/santander-workspaces', {
+  headers: { Authorization: 'Bearer ' + localStorage.getItem('authToken') }
+}).then(r => r.json()).then(console.log);
+
+// Criar workspace (substitua o convênio)
+fetch('https://portalalunos.vercel.app/api/santander-workspaces', {
+  method: 'POST',
+  headers: {
+    Authorization: 'Bearer ' + localStorage.getItem('authToken'),
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({ covenantCode: 'SEU_CONVENIO_AQUI', description: 'Portal Sol' })
+}).then(r => r.json()).then(console.log);
+```
+
+3. Na resposta, copie `workspaceId` → `SANTANDER_WORKSPACE_ID` no Vercel → **Redeploy**.
+
+**Sandbox:** o banco costuma informar um **convênio de teste**; em produção usa o convênio real da escola.
+
 #### Arquivo `.cer` (ex.: `Certificado para o banco- Sol.cer`)
 
 O `.cer` é **só o certificado público**. A API no Vercel precisa também da **chave privada** (`.key`) ou de um **`.pfx`/`.p12`** (certificado + chave + senha).
