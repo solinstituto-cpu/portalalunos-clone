@@ -1,107 +1,81 @@
 /**
- * API Vercel: gera cobrança PIX via Mercado Pago e registra em pix_charges.
+ * API Vercel: gera cobrança PIX (Santander ou Mercado Pago) e registra em pix_charges.
  * POST /api/gerar-pix
- * Body: { userId?, enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento }
- * Segurança: Origin; userId do JWT (Authorization) ou do body; studentId deve pertencer ao userId.
  */
 import { createClient } from '@supabase/supabase-js';
 import { getAuthPayload } from '../server/lib/requireAuth.js';
 import { mirrorMercadoPagoBankCharge } from '../server/lib/mirrorMercadoPagoCharge.js';
+import { getServerFinanceProvider } from '../server/lib/financeProviderServer.js';
+import { loadSantanderConfig } from '../server/lib/santander/config.js';
+import { createSantanderPixCob } from '../server/lib/santander/pixCob.js';
+import { insertBankCharge } from '../server/lib/bankChargesDb.js';
+import { isOriginAllowed } from '../server/lib/cors.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
 const MP_API = 'https://api.mercadopago.com/v1/payments';
 
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://drmschool.com.br,https://portalalunos.vercel.app,http://localhost:5173,http://localhost:3000').split(',').map((o) => o.trim());
-
-function isAllowedOrigin(origin: string | null): boolean {
-  if (!origin) return false;
-  return ALLOWED_ORIGINS.some((allowed) => origin === allowed || origin.startsWith(allowed.replace(/\/$/, '')));
-}
-
 export const config = {
   maxDuration: 30,
 };
 
+type GerarPixBody = {
+  userId?: string;
+  enrollmentId?: string;
+  studentId: string;
+  parcelaNumero: number;
+  valor: number;
+  studentName: string;
+  studentEmail: string;
+  dataVencimento?: string;
+};
+
+function jsonResponse(data: unknown, status: number): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 export async function POST(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Método não permitido' }), {
-      status: 405,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Método não permitido' }, 405);
   }
 
-  const origin = req.headers.get('origin') || req.headers.get('referer');
-  if (!isAllowedOrigin(origin)) {
-    return new Response(JSON.stringify({ error: 'Origem não permitida' }), {
-      status: 403,
-      headers: { 'Content-Type': 'application/json' },
-    });
+  if (!isOriginAllowed(req)) {
+    return jsonResponse({ error: 'Origem não permitida (ALLOWED_ORIGINS)' }, 403);
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  const mpToken = process.env.MP_ACCESS_TOKEN;
-
   if (!supabaseUrl || !supabaseKey) {
-    return new Response(JSON.stringify({ error: 'Supabase não configurado' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-  if (!mpToken) {
-    return new Response(JSON.stringify({ error: 'Mercado Pago não configurado (MP_ACCESS_TOKEN)' }), {
-      status: 503,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Supabase não configurado' }, 500);
   }
 
-  let body: {
-    userId?: string;
-    enrollmentId?: string;
-    studentId: string;
-    parcelaNumero: number;
-    valor: number;
-    studentName: string;
-    studentEmail: string;
-    dataVencimento?: string;
-  };
+  let body: GerarPixBody;
   try {
     body = await req.json();
   } catch {
-    return new Response(JSON.stringify({ error: 'Body JSON inválido' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Body JSON inválido' }, 400);
   }
 
   const { userId: bodyUserId, enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento } = body;
   if (!studentId || parcelaNumero == null || valor == null || !studentEmail) {
-    return new Response(JSON.stringify({ error: 'Campos obrigatórios: studentId, parcelaNumero, valor, studentEmail' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Campos obrigatórios: studentId, parcelaNumero, valor, studentEmail' }, 400);
   }
 
   const authPayload = getAuthPayload(req);
   const userId = (authPayload?.userId ?? (typeof bodyUserId === 'string' ? bodyUserId.trim() : '')).trim();
   if (!userId) {
-    return new Response(JSON.stringify({ error: 'Usuário não identificado (faça login ou envie userId)' }), {
-      status: 403,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Usuário não identificado (faça login ou envie userId)' }, 403);
   }
 
   const amount = Number(valor);
   if (isNaN(amount) || amount <= 0) {
-    return new Response(JSON.stringify({ error: 'Valor inválido' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Valor inválido' }, 400);
   }
 
   const description = `Parcela ${parcelaNumero} - ${studentName || 'Aluno'}`.slice(0, 255);
-
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   const { data: studentRow, error: studentError } = await supabase
@@ -110,32 +84,21 @@ export async function POST(req: Request): Promise<Response> {
     .eq('id', studentId)
     .maybeSingle();
   if (studentError || !studentRow) {
-    return new Response(JSON.stringify({ error: 'Aluno não encontrado' }), {
-      status: 404,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Aluno não encontrado' }, 404);
   }
   const studentUserId = (studentRow as { user_id?: string }).user_id;
   const isStaff = authPayload?.role && STAFF_ROLES.includes(String(authPayload.role).toLowerCase());
   const isOwner = studentUserId === userId.trim() || studentRow.id === userId.trim();
   if (!isStaff && !isOwner) {
-    return new Response(JSON.stringify({ error: 'Sem permissão para gerar cobrança para este aluno' }), {
-      status: 403,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Sem permissão para gerar cobrança para este aluno' }, 403);
   }
 
   let userCpf = '';
   if (studentUserId) {
-    const { data: userRow } = await supabase
-      .from('users')
-      .select('cpf')
-      .eq('id', studentUserId)
-      .maybeSingle();
-    userCpf = (userRow as any)?.cpf || '';
+    const { data: userRow } = await supabase.from('users').select('cpf').eq('id', studentUserId).maybeSingle();
+    userCpf = (userRow as { cpf?: string })?.cpf || '';
   }
 
-  // Verificar se já existe cobrança PENDENTE para esta parcela
   const { data: existingList, error: existingError } = await supabase
     .from('pix_charges')
     .select('*')
@@ -150,39 +113,114 @@ export async function POST(req: Request): Promise<Response> {
     console.error('Erro ao verificar cobranças PIX existentes:', existingError);
   }
 
-  const existing = Array.isArray(existingList) && existingList.length > 0 ? (existingList[0] as any) : null;
+  const existing = Array.isArray(existingList) && existingList.length > 0 ? (existingList[0] as Record<string, unknown>) : null;
   if (existing) {
     const now = new Date();
     const expires = existing.expires_at ? new Date(existing.expires_at as string) : null;
     if (expires && !Number.isNaN(expires.getTime()) && expires < now) {
-      // Se a cobrança pendente já estiver vencida, marca como expirada e segue para criar uma nova
-      await supabase
-        .from('pix_charges')
-        .update({ status: 'expired' })
-        .eq('id', existing.id)
-        .eq('status', 'pending');
+      await supabase.from('pix_charges').update({ status: 'expired' }).eq('id', existing.id).eq('status', 'pending');
     } else {
-      // Reaproveita cobrança pendente ainda válida
-      return new Response(
-        JSON.stringify({
-          qrCode: existing.qr_code || '',
-          qrCodeText: existing.qr_code_text || '',
-          expiresAt: existing.expires_at || null,
-          txid: existing.txid || '',
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }
-      );
+      const existingQrText = String(existing.qr_code_text || '').trim();
+      if (existingQrText) {
+        return jsonResponse(
+          {
+            qrCode: existing.qr_code || '',
+            qrCodeText: existingQrText,
+            expiresAt: existing.expires_at || null,
+            txid: existing.txid || '',
+          },
+          200
+        );
+      }
+      await supabase.from('pix_charges').update({ status: 'expired' }).eq('id', existing.id).eq('status', 'pending');
     }
+  }
+
+  const provider = getServerFinanceProvider();
+
+  if (provider === 'santander') {
+    const cfg = loadSantanderConfig();
+    if (!cfg.ok) {
+      return jsonResponse({ error: cfg.error }, 503);
+    }
+
+    try {
+      const pix = await createSantanderPixCob(cfg.config, {
+        valor: amount,
+        descricao: description,
+        studentName: studentName || 'Aluno',
+        studentEmail,
+        cpf: userCpf,
+        dataVencimento: dataVencimento || null,
+        enrollmentId: enrollmentId || null,
+        parcelaNumero,
+        studentId,
+      });
+
+      const { error: insertError } = await supabase.from('pix_charges').insert({
+        enrollment_id: enrollmentId || null,
+        student_id: studentId,
+        parcela_numero: parcelaNumero,
+        valor: amount,
+        data_vencimento: dataVencimento || null,
+        txid: pix.txid,
+        qr_code: pix.qrCodeBase64 || null,
+        qr_code_text: pix.qrCodeText,
+        status: 'pending',
+        expires_at: pix.expiresAt,
+        gateway_response: pix.raw,
+      });
+
+      if (insertError) {
+        return jsonResponse({ error: 'Erro ao salvar cobrança', details: insertError.message }, 500);
+      }
+
+      await insertBankCharge(supabase, {
+        provider: 'santander',
+        charge_type: 'pix',
+        student_id: studentId,
+        enrollment_id: enrollmentId || null,
+        parcela_numero: parcelaNumero,
+        valor: amount,
+        data_vencimento: dataVencimento || null,
+        provider_charge_id: pix.txid,
+        provider_txid: pix.txid,
+        request_payload: { descricao: description, valor: amount },
+        response_payload: pix.raw,
+        metadata: { provider: 'santander', student_id: studentId, parcela_numero: parcelaNumero },
+      });
+
+      return jsonResponse(
+        {
+          qrCode: pix.qrCodeBase64,
+          qrCodeText: pix.qrCodeText,
+          expiresAt: pix.expiresAt,
+          txid: pix.txid,
+        },
+        200
+      );
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('[gerar-pix] Santander:', msg);
+      return jsonResponse({ error: msg }, 502);
+    }
+  }
+
+  const mpToken = process.env.MP_ACCESS_TOKEN;
+  if (!mpToken) {
+    return jsonResponse(
+      {
+        error:
+          'Configure Santander (SANTANDER_CLIENT_ID, SANTANDER_CLIENT_SECRET, SANTANDER_PIX_KEY) ou MP_ACCESS_TOKEN.',
+      },
+      503
+    );
   }
 
   const nameParts = (studentName || 'Cliente').trim().split(/\s+/);
   const firstName = nameParts[0] || 'Cliente';
   const lastName = nameParts.slice(1).join(' ') || ' ';
   const cpfClean = userCpf.replace(/\D/g, '');
-
   const payerObj: Record<string, unknown> = {
     email: studentEmail,
     first_name: firstName,
@@ -199,32 +237,28 @@ export async function POST(req: Request): Promise<Response> {
     payer: payerObj,
   };
 
-  const idempotencyKey = crypto.randomUUID();
   const mpRes = await fetch(MP_API, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${mpToken}`,
       'Content-Type': 'application/json',
-      'X-Idempotency-Key': idempotencyKey,
+      'X-Idempotency-Key': crypto.randomUUID(),
     },
     body: JSON.stringify(mpBody),
   });
 
   const mpData = await mpRes.json().catch(() => ({}));
   if (!mpRes.ok) {
-    const msg = mpData.message || mpData.error || 'Erro ao criar cobrança PIX';
-    return new Response(JSON.stringify({ error: msg, details: mpData }), {
-      status: 502,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const msg = (mpData as { message?: string; error?: string }).message || (mpData as { error?: string }).error || 'Erro ao criar cobrança PIX';
+    return jsonResponse({ error: msg, details: mpData }, 502);
   }
 
-  const txid = String(mpData.id ?? '');
-  const poi = mpData.point_of_interaction || {};
+  const txid = String((mpData as { id?: unknown }).id ?? '');
+  const poi = (mpData as { point_of_interaction?: { transaction_data?: Record<string, unknown> } }).point_of_interaction || {};
   const txData = poi.transaction_data || {};
-  const qrCodeBase64 = txData.qr_code_base64 || '';
-  const qrCodeText = txData.qr_code || '';
-  const dateOfExpiration = mpData.date_of_expiration || null;
+  const qrCodeBase64 = (txData.qr_code_base64 as string) || '';
+  const qrCodeText = (txData.qr_code as string) || '';
+  const dateOfExpiration = (mpData as { date_of_expiration?: string }).date_of_expiration || null;
 
   const { error: insertError } = await supabase.from('pix_charges').insert({
     enrollment_id: enrollmentId || null,
@@ -241,10 +275,7 @@ export async function POST(req: Request): Promise<Response> {
   });
 
   if (insertError) {
-    return new Response(JSON.stringify({ error: 'Erro ao salvar cobrança', details: insertError.message }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Erro ao salvar cobrança', details: insertError.message }, 500);
   }
 
   await mirrorMercadoPagoBankCharge({
@@ -257,24 +288,17 @@ export async function POST(req: Request): Promise<Response> {
     data_vencimento: dataVencimento || null,
     provider_charge_id: txid || null,
     provider_txid: txid || null,
-    request_payload: {
-      transaction_amount: (mpBody as { transaction_amount?: number }).transaction_amount,
-      description: (mpBody as { description?: string }).description,
-      payment_method_id: (mpBody as { payment_method_id?: string }).payment_method_id,
-    },
+    request_payload: mpBody as Record<string, unknown>,
     response_payload: mpData as Record<string, unknown>,
   });
 
-  return new Response(
-    JSON.stringify({
+  return jsonResponse(
+    {
       qrCode: qrCodeBase64,
       qrCodeText,
       expiresAt: dateOfExpiration,
       txid,
-    }),
-    {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }
+    },
+    200
   );
 }

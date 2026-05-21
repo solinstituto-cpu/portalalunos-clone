@@ -1,7 +1,7 @@
 /**
- * Serviço para gerar cobrança PIX (chama API serverless).
+ * Serviço para gerar cobrança PIX (chama API no Vercel via postApiJson).
  */
-import { getBasePath } from '../../lib/basePath';
+import { postApiJson } from '../../lib/apiBase';
 import { getAuthToken } from '../../lib/authToken';
 
 export interface GerarPixParams {
@@ -22,39 +22,45 @@ export interface GerarPixResult {
   txid: string;
 }
 
-function getApiUrl(path: string): string {
-  const base = getBasePath();
-  const prefix = typeof window !== 'undefined' ? window.location.origin + (base || '') : '';
-  return `${prefix}/api${path}`;
-}
-
 export async function gerarCobrancaPix(params: GerarPixParams): Promise<GerarPixResult> {
-  const url = getApiUrl('/gerar-pix');
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = getAuthToken();
+  const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      userId: params.userId,
-      enrollmentId: params.enrollmentId || null,
-      studentId: params.studentId,
-      parcelaNumero: params.parcelaNumero,
-      valor: params.valor,
-      studentName: params.studentName,
-      studentEmail: params.studentEmail,
-      dataVencimento: params.dataVencimento || null,
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Erro ao gerar PIX (${res.status})`);
+
+  const result = await postApiJson<{
+    qrCode?: string;
+    qrCodeText?: string;
+    expiresAt?: string | null;
+    txid?: string;
+    error?: string;
+    details?: unknown;
+  }>('/gerar-pix', {
+    userId: params.userId,
+    enrollmentId: params.enrollmentId || null,
+    studentId: params.studentId,
+    parcelaNumero: params.parcelaNumero,
+    valor: params.valor,
+    studentName: params.studentName,
+    studentEmail: params.studentEmail,
+    dataVencimento: params.dataVencimento || null,
+  }, headers);
+
+  if (!result.ok) {
+    const msg = result.data.error || `Erro ao gerar PIX (HTTP ${result.status})`;
+    throw new Error(msg);
   }
+
+  const qrCodeText = (result.data.qrCodeText || '').trim();
+  if (!qrCodeText) {
+    throw new Error(
+      'A API respondeu sem código PIX. Confira no Vercel: SANTANDER_CLIENT_ID, SANTANDER_CLIENT_SECRET, SANTANDER_PIX_KEY e certificado; depois faça Redeploy.'
+    );
+  }
+
   return {
-    qrCode: data.qrCode || '',
-    qrCodeText: data.qrCodeText || '',
-    expiresAt: data.expiresAt || null,
-    txid: data.txid || '',
+    qrCode: result.data.qrCode || '',
+    qrCodeText,
+    expiresAt: result.data.expiresAt ?? null,
+    txid: result.data.txid || '',
   };
 }

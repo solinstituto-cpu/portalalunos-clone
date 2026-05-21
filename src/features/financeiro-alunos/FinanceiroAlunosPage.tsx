@@ -1406,6 +1406,11 @@ export default function FinanceiroAlunosPage() {
                       Válido até: {new Date(pixStaffData.expiresAt).toLocaleString('pt-BR')}
                     </p>
                   )}
+                  {!pixStaffData.qrCodeText && (
+                    <p className="text-amber-700 text-sm mt-2">
+                      Nenhum código PIX retornado. Veja o console (F12 → [Portal API]) ou tente novamente após o redeploy no Vercel.
+                    </p>
+                  )}
                 </>
               )}
               <div className="mt-6 flex justify-end">

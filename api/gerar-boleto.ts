@@ -53,6 +53,16 @@ export async function POST(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json' },
     });
   }
+  const useSantander = (process.env.FINANCE_PROVIDER || 'santander').trim().toLowerCase() !== 'mercado_pago';
+  if (useSantander && !(process.env.MP_ACCESS_TOKEN || '').trim()) {
+    return new Response(
+      JSON.stringify({
+        error:
+          'Boleto via Santander ainda não implementado. No portal, adicione o produto "Emissão de Boletos (sandbox)" e informe o convênio. PIX já funciona com a app PixGerar.',
+      }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
   if (!mpToken) {
     return new Response(JSON.stringify({ error: 'Mercado Pago não configurado (MP_ACCESS_TOKEN)' }), {
       status: 503,

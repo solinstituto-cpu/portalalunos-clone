@@ -6,8 +6,9 @@ Perfil atual do projeto:
 |------|----------|
 | Produtos | **PIX** e **Boleto (Cobrança)** |
 | Conta | **PJ** (Santander Empresas) |
-| Ambiente | **Sandbox ainda não verificado** |
-| Documentação técnica | **Não disponível** no portal (seção “Documentos de apoio” vazia) |
+| Ambiente | **Sandbox** — app **PixGerar** (PIX QR Code) |
+| Certificado | Inserido no portal pelo financeiro; **também** exportar `.pfx` para o Vercel (mTLS) |
+| Código PIX | Implementado em `api/gerar-pix.ts` + `api/webhook-santander.ts` |
 
 O financeiro do portal **continua no Mercado Pago** até homologação. A camada `bank_charges` já prepara a troca de provedor.
 
@@ -31,8 +32,19 @@ Seguir o manual *Portal do Desenvolvedor v1.0.0*:
    - **Client ID**
    - **Client Secret**
    - Ambiente (**sandbox** vs produção)
-4. **Certificado digital A1** (`.pfx` ou equivalente) + senha — exigido na maioria das integrações Santander (mTLS + OAuth).
+4. **Certificado digital A1** — ver seção **Arquivo .cer`** abaixo.
 5. **Chave PIX** da conta PJ (CNPJ ou EVP cadastrada no banco).
+
+#### Arquivo `.cer` (ex.: `Certificado para o banco- Sol.cer`)
+
+O `.cer` é **só o certificado público**. A API no Vercel precisa também da **chave privada** (`.key`) ou de um **`.pfx`/`.p12`** (certificado + chave + senha).
+
+**Peça ao financeiro:** `.pfx` com senha (melhor opção) **ou** o arquivo `.key` que foi gerado junto com este `.cer`.
+
+| No Vercel | Arquivo |
+|-----------|---------|
+| `SANTANDER_CERT_PFX_BASE64` + `SANTANDER_CERT_PASSWORD` | `.pfx` / `.p12` |
+| `SANTANDER_CERT_PEM_BASE64` + `SANTANDER_KEY_PEM_BASE64` | `.cer` convertido para PEM + `.key` em PEM |
 
 ### 1.2 Webhook (quando a aplicação existir)
 
@@ -78,7 +90,8 @@ Quando o sandbox estiver ativo, configure (valores reais só em ambiente seguro)
 
 | Variável | Uso |
 |----------|-----|
-| `FINANCE_PROVIDER` | `mercado_pago` (até go-live) → depois `santander` |
+| `FINANCE_PROVIDER` | `santander` |
+| `VITE_FINANCE_PROVIDER` | `santander` |
 | `SANTANDER_ENABLED` | `true` só em homologação/produção Santander |
 | `SANTANDER_ENV` | `sandbox` ou `production` |
 | `SANTANDER_CLIENT_ID` | Portal → aplicação |

@@ -107,6 +107,32 @@ function isMissingBankChargesTable(message: string): boolean {
  * Marca cobrança unificada como paga (webhook Mercado Pago).
  * Correlaciona por `provider_txid` ou `provider_charge_id` = id do pagamento no MP.
  */
+export async function markSantanderBankChargePaid(
+  supabase: SupabaseClient,
+  txid: string,
+  paidAtIso: string
+): Promise<void> {
+  const id = String(txid).trim();
+  if (!id) return;
+  const patch = { status: 'paid' as const, paid_at: paidAtIso };
+  for (const col of ['provider_txid', 'provider_charge_id'] as const) {
+    try {
+      const { error } = await supabase
+        .from('bank_charges')
+        .update(patch)
+        .eq('provider', 'santander')
+        .eq('status', 'pending')
+        .eq(col, id);
+      if (error) {
+        if (isMissingBankChargesTable(error.message)) return;
+        console.error('[bank_charges] Santander mark paid:', error.message);
+      }
+    } catch (e) {
+      console.error('[bank_charges] Santander mark paid (exceção):', e);
+    }
+  }
+}
+
 export async function markMercadoPagoBankChargePaid(
   supabase: SupabaseClient,
   mercadoPagoPaymentId: string,
