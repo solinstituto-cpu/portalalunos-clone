@@ -5,6 +5,7 @@ import { formatSantanderApiError } from './errors.js';
 import { santanderHttpsRequest } from './https.js';
 import { inferPixDictKeyType } from './pixKeyType.js';
 import { buildPixTxid, type CreateSantanderPixInput, type CreateSantanderPixResult } from './pixCob.js';
+import { buildSantanderBillId, extractPixEmvFromPayload, isPixEmvCopiaECola } from './pixEmv.js';
 
 function formatDateYmd(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -26,17 +27,62 @@ function buildBankSlipIds(studentId: string, parcelaNumero: number): {
   };
 }
 
-function extractQrFromResponse(parsed: Record<string, unknown>): { qrCodeText: string; qrCodeUrl: string } {
+function normalizeDictKey(pixKey: string, pixType: string): string {
+  const k = pixKey.trim();
+  if (pixType === 'CPF' || pixType === 'CNPJ' || pixType === 'PHONE') {
+    return k.replace(/\D/g, '');
+  }
+  return k;
+}
+
+async function fetchBillPixEmv(
+  config: SantanderConfig,
+  token: string,
+  billId: string,
+  payerDocumentNumber: string
+): Promise<Record<string, unknown>> {
+  const path = `/collection_bill_management/v2/bills/${encodeURIComponent(billId)}/bank_slips`;
+  const url = `${config.baseUrl}${path}`;
+
+  const res = await santanderHttpsRequest({
+    method: 'POST',
+    url,
+    headers: santanderJsonHeaders(config, token),
+    body: JSON.stringify({
+      payerDocumentNumber: payerDocumentNumber.replace(/\D/g, '').slice(0, 14),
+    }),
+    tls: config.tls,
+  });
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(res.body) as Record<string, unknown>;
+  } catch {
+    throw new Error(`PIX Santander (boleto/QR): resposta inválida (HTTP ${res.status}). ${res.body.slice(0, 300)}`);
+  }
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(formatSantanderApiError(res.status, res.body, parsed));
+  }
+
+  return parsed;
+}
+
+function extractQrImageBase64(parsed: Record<string, unknown>): string {
   const bs = (parsed.bankslipData || parsed.bankSlipData) as Record<string, unknown> | undefined;
-  const qrCodeText =
-    String(parsed.qrCodePix || parsed.qr_code_pix || bs?.qrCodePix || bs?.qr_code_pix || '').trim();
-  const qrCodeUrl = String(parsed.qrCodeUrl || parsed.qr_code_url || bs?.qrCodeUrl || '').trim();
-  return { qrCodeText, qrCodeUrl };
+  return String(
+    parsed.qrCodeBase64 ||
+      parsed.qr_code_base64 ||
+      parsed.qrCodeImage ||
+      bs?.qrCodeBase64 ||
+      ''
+  ).trim();
 }
 
 /**
  * PIX recebimento via Hub de Cobrança (produto "Pix - Geração de QR Code" / emissão de boletos).
  * POST /collection_bill_management/v2/workspaces/{workspaceId}/bank_slips
+ * e, se necessário, POST /collection_bill_management/v2/bills/{billId}/bank_slips para EMV válido.
  */
 export async function createSantanderPixCollection(
   config: SantanderConfig,
@@ -44,8 +90,7 @@ export async function createSantanderPixCollection(
 ): Promise<CreateSantanderPixResult> {
   if (!config.workspaceId || !config.covenantCode) {
     throw new Error(
-      'Configure SANTANDER_WORKSPACE_ID e SANTANDER_COVENANT_CODE no Vercel (Hub de Cobrança). ' +
-        'Crie o workspace no portal Santander ou peça o código do convênio ao gerente.'
+      'Configure SANTANDER_WORKSPACE_ID e SANTANDER_COVENANT_CODE no Vercel (Hub de Cobrança).'
     );
   }
   if (!config.beneficiaryName || !config.beneficiaryDocument) {
@@ -65,9 +110,10 @@ export async function createSantanderPixCollection(
       : formatDateYmd(new Date(today.getTime() + 7 * 86400000));
 
   const cpf = (input.cpf || '').replace(/\D/g, '');
-  const payerDoc = cpf.length >= 11 ? cpf.slice(0, 11) : '00000000000';
+  const payerDoc = cpf.length >= 11 ? cpf.slice(0, 11) : '';
   const payerName = (input.studentName || 'Pagador').slice(0, 40);
   const pixType = inferPixDictKeyType(config.pixKey);
+  const dictKey = normalizeDictKey(config.pixKey, pixType);
 
   const body: Record<string, unknown> = {
     environment: config.billingEnvironment,
@@ -83,7 +129,7 @@ export async function createSantanderPixCollection(
     payer: {
       name: payerName,
       documentType: 'CPF',
-      documentNumber: payerDoc,
+      documentNumber: payerDoc || '00000000191',
       address: 'Nao informado',
       neighborhood: 'Centro',
       city: 'Sao Paulo',
@@ -100,7 +146,7 @@ export async function createSantanderPixCollection(
     protestType: 'SEM_PROTESTO',
     key: {
       type: pixType,
-      dictKey: config.pixKey,
+      dictKey,
     },
     txId: txid,
     messages: [input.descricao.slice(0, 80)],
@@ -128,10 +174,37 @@ export async function createSantanderPixCollection(
     throw new Error(formatSantanderApiError(res.status, res.body, parsed));
   }
 
-  const { qrCodeText, qrCodeUrl } = extractQrFromResponse(parsed);
-  if (!qrCodeText) {
+  let qrCodeText = extractPixEmvFromPayload(parsed);
+  let qrCodeBase64 = extractQrImageBase64(parsed);
+  let billPayload: Record<string, unknown> | null = null;
+
+  if (!isPixEmvCopiaECola(qrCodeText)) {
+    const billId = buildSantanderBillId(parsed, config.covenantCode, ids.bankNumber);
+    if (billId) {
+      try {
+        billPayload = await fetchBillPixEmv(config, token, billId, payerDoc || '00000000191');
+        const fromBill = extractPixEmvFromPayload(billPayload);
+        if (isPixEmvCopiaECola(fromBill)) {
+          qrCodeText = fromBill;
+          const img = extractQrImageBase64(billPayload);
+          if (img) qrCodeBase64 = img;
+        }
+      } catch (e) {
+        console.warn('[santander] fetchBillPixEmv:', e instanceof Error ? e.message : e);
+      }
+    }
+  }
+
+  if (!isPixEmvCopiaECola(qrCodeText)) {
+    const preview = String(parsed.qrCodePix || parsed.qr_code_pix || '').slice(0, 80);
+    const envHint =
+      config.billingEnvironment.toLowerCase() === 'sandbox'
+        ? ' Em ambiente sandbox o QR pode não ser aceito em apps reais (Inter, Nubank etc.) — use homologação do banco ou PRODUCAO.'
+        : '';
     throw new Error(
-      'Cobrança registrada no Santander, mas sem qrCodePix na resposta. Confira convênio, workspace e chave PIX.'
+      `O Santander retornou um código que não é Pix copia e cola válido (EMV 000201…). ` +
+        `Defina SANTANDER_BILLING_ENVIRONMENT=sandbox (homologação) ou PRODUCAO. ` +
+        `Preview: ${preview || '(vazio)'}.${envHint}`
     );
   }
 
@@ -140,8 +213,12 @@ export async function createSantanderPixCollection(
   return {
     txid: (parsed.txId as string) || (parsed.txid as string) || txid,
     qrCodeText,
-    qrCodeBase64: '',
+    qrCodeBase64,
     expiresAt,
-    raw: { ...parsed, qrCodeUrl: qrCodeUrl || undefined },
+    raw: {
+      register: parsed,
+      billQr: billPayload || undefined,
+      billId: buildSantanderBillId(parsed, config.covenantCode, ids.bankNumber) || undefined,
+    },
   };
 }

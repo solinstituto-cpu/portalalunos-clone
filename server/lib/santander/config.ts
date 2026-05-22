@@ -82,7 +82,7 @@ export function loadSantanderConfig(
 
   const billingEnvironment =
     (process.env.SANTANDER_BILLING_ENVIRONMENT || '').trim() ||
-    (env === 'production' ? 'PRODUCAO' : 'TESTE');
+    (env === 'production' ? 'PRODUCAO' : 'sandbox');
 
   return {
     ok: true,

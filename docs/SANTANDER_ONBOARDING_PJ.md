@@ -143,7 +143,13 @@ Quando o sandbox estiver ativo, configure (valores reais só em ambiente seguro)
 | `SANTANDER_COVENANT_CODE` | Código do convênio de cobrança (gerente Santander) |
 | `SANTANDER_BENEFICIARY_NAME` | Razão social do beneficiário (escola) |
 | `SANTANDER_BENEFICIARY_DOCUMENT` | CNPJ do beneficiário (só números) |
-| `SANTANDER_BILLING_ENVIRONMENT` | `TESTE` (sandbox) ou `PRODUCAO` |
+| `SANTANDER_BILLING_ENVIRONMENT` | `sandbox` (homologação) ou `PRODUCAO` — **não** use `TESTE` |
+
+### QR rejeitado no app do banco (ex.: Inter — QR128H)
+
+- Código gerado em **sandbox** costuma **não funcionar** em apps reais (só homologação Santander).
+- O portal agora exige EMV válido (`000201…`). Se ainda falhar em **PRODUCAO**, confira chave PIX e convênio com o gerente.
+- Após mudar `SANTANDER_BILLING_ENVIRONMENT`, gere **nova** cobrança (parcela nova ou expire a pendente no Supabase).
 
 ### Erro HTTP 404 `ApplicationNotFound` em `/pix/v2/cob`
 

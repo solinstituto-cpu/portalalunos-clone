@@ -56,6 +56,11 @@ export async function gerarCobrancaPix(params: GerarPixParams): Promise<GerarPix
       'A API respondeu sem código PIX. Confira no Vercel: SANTANDER_CLIENT_ID, SANTANDER_CLIENT_SECRET, SANTANDER_PIX_KEY e certificado; depois faça Redeploy.'
     );
   }
+  if (!qrCodeText.startsWith('000201') || qrCodeText.length < 80) {
+    throw new Error(
+      'Código PIX inválido para pagamento (não é EMV copia e cola). No Vercel use SANTANDER_BILLING_ENVIRONMENT=sandbox ou PRODUCAO, gere uma cobrança nova e, em sandbox, não teste pagamento em app real (Inter/Nubank).'
+    );
+  }
 
   return {
     qrCode: result.data.qrCode || '',

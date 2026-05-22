@@ -121,7 +121,8 @@ export async function POST(req: Request): Promise<Response> {
       await supabase.from('pix_charges').update({ status: 'expired' }).eq('id', existing.id).eq('status', 'pending');
     } else {
       const existingQrText = String(existing.qr_code_text || '').trim();
-      if (existingQrText) {
+      const existingLooksEmv = existingQrText.startsWith('000201') && existingQrText.length >= 80;
+      if (existingQrText && existingLooksEmv) {
         return jsonResponse(
           {
             qrCode: existing.qr_code || '',

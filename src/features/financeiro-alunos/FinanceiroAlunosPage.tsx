@@ -1576,6 +1576,12 @@ export default function FinanceiroAlunosPage() {
                       Válido até: {new Date(pixStaffData.expiresAt).toLocaleString('pt-BR')}
                     </p>
                   )}
+                  {pixStaffData.qrCodeText.startsWith('000201') && (
+                    <p className="text-xs text-gray-500 mt-2">
+                      Se o banco recusar o QR (ex. QR128H), confira se o ambiente é produção. Códigos sandbox não
+                      pagam em apps reais.
+                    </p>
+                  )}
                   {!pixStaffData.qrCodeText && (
                     <p className="text-amber-700 text-sm mt-2">
                       Nenhum código PIX retornado. Veja o console (F12 → [Portal API]) ou tente novamente após o redeploy no Vercel.
