@@ -3,7 +3,7 @@
  * Disponível no portal financeiro. Design alinhado ao portal financeiro existente.
  * Atualizado para buscar dados financeiros de cada enrollment (matrícula).
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import {
   getStudentsWithContract,
@@ -31,6 +31,8 @@ import {
 import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import { gerarCobrancaPix } from './pixService';
 import { gerarCobrancaBoleto } from './boletoService';
+import { createSantanderWorkspace, listSantanderWorkspaces } from './santanderSetupService';
+import { getClientFinanceProvider } from '../../lib/financeProvider';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser, logGestaoAuditoria } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
@@ -128,6 +130,11 @@ export default function FinanceiroAlunosPage() {
     valor: number;
     parcelaNumero: number;
   } | null>(null);
+  const [santanderCovenantInput, setSantanderCovenantInput] = useState('000600010');
+  const [santanderSetupLoading, setSantanderSetupLoading] = useState(false);
+  const [santanderSetupMsg, setSantanderSetupMsg] = useState<string | null>(null);
+  const [santanderSetupError, setSantanderSetupError] = useState<string | null>(null);
+  const financeProvider = getClientFinanceProvider();
 
   // Filtros
   const [filterName, setFilterName] = useState('');
@@ -135,6 +142,13 @@ export default function FinanceiroAlunosPage() {
   const [filterInadimplente, setFilterInadimplente] = useState(false);
   const [atrasoConfig, setAtrasoConfig] = useState<AtrasoConfig>(DEFAULT_LATE_FEE_CONFIG);
   const [atrasoConfigLoaded, setAtrasoConfigLoaded] = useState(false);
+  const parcelasSectionRef = useRef<HTMLDivElement>(null);
+  const pendingScrollToParcelasRef = useRef(false);
+
+  const selectStudentAndScrollToParcelas = (student: StudentItem) => {
+    pendingScrollToParcelasRef.current = true;
+    setSelectedStudent(student);
+  };
 
   // Filtrar enrollments com dados financeiros
   const enrollmentsWithFinance = studentEnrollments.filter(e => 
@@ -332,6 +346,17 @@ export default function FinanceiroAlunosPage() {
     });
     return () => { cancelled = true; };
   }, [selectedEnrollment?.id, selectedStudent?.id]);
+
+  // Rola até a seção de parcelas após clicar em "Ver parcelas" (quando os dados carregarem)
+  useEffect(() => {
+    if (!pendingScrollToParcelasRef.current) return;
+    if (!selectedStudent || !summary || !selectedEnrollment) return;
+    pendingScrollToParcelasRef.current = false;
+    const id = window.requestAnimationFrame(() => {
+      parcelasSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [selectedStudent?.id, summary, selectedEnrollment?.id]);
 
   // Carregar última cobrança PIX por parcela (por matrícula selecionada)
   useEffect(() => {
@@ -572,8 +597,124 @@ export default function FinanceiroAlunosPage() {
     }
   };
 
+  const handleSantanderListWorkspaces = async () => {
+    setSantanderSetupLoading(true);
+    setSantanderSetupError(null);
+    setSantanderSetupMsg(null);
+    try {
+      const res = await listSantanderWorkspaces();
+      if (res.error) {
+        setSantanderSetupError(res.error);
+        return;
+      }
+      if (!res.workspaces.length) {
+        setSantanderSetupMsg('Nenhum workspace encontrado. Crie um com o botão abaixo.');
+        return;
+      }
+      const lines = res.workspaces.map((w) => {
+        const id = w.id || '(sem id)';
+        return `ID: ${id} — ${w.description || w.type || ''}`;
+      });
+      setSantanderSetupMsg(
+        (res.hint ? `${res.hint}\n\n` : '') +
+          lines.join('\n') +
+          '\n\nCopie o ID para SANTANDER_WORKSPACE_ID no Vercel e faça Redeploy.'
+      );
+    } catch (e) {
+      setSantanderSetupError(e instanceof Error ? e.message : 'Erro ao listar workspaces');
+    } finally {
+      setSantanderSetupLoading(false);
+    }
+  };
+
+  const handleSantanderCreateWorkspace = async () => {
+    const code = santanderCovenantInput.trim();
+    if (!code) {
+      setSantanderSetupError('Informe o código do convênio.');
+      return;
+    }
+    setSantanderSetupLoading(true);
+    setSantanderSetupError(null);
+    setSantanderSetupMsg(null);
+    try {
+      const res = await createSantanderWorkspace(code);
+      if (res.error) {
+        setSantanderSetupError(res.error);
+        return;
+      }
+      setSantanderSetupMsg(
+        (res.hint || 'Workspace criado.') +
+          (res.workspaceId ? `\n\nSANTANDER_WORKSPACE_ID=${res.workspaceId}` : '')
+      );
+    } catch (e) {
+      setSantanderSetupError(e instanceof Error ? e.message : 'Erro ao criar workspace');
+    } finally {
+      setSantanderSetupLoading(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-6">
+        {financeProvider === 'santander' && (
+          <div
+            className={`rounded-xl shadow-lg p-6 mb-8 border-2 border-dashed ${
+              isDark ? 'bg-gray-800 border-amber-600' : 'bg-amber-50 border-amber-400'
+            }`}
+          >
+            <h2 className={`text-xl font-bold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
+              Configuração Santander (workspace)
+            </h2>
+            <p className={`text-sm mb-4 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
+              Use esta página logada no portal da escola (não no site developer.santander.com.br). O convênio{' '}
+              <strong>000600010</strong> vai no Vercel como <code>SANTANDER_COVENANT_CODE</code>; o workspace ID é
+              obtido aqui e colocado como <code>SANTANDER_WORKSPACE_ID</code>.
+            </p>
+            <div className="flex flex-wrap items-end gap-3 mb-3">
+              <label className="block">
+                <span className={`text-sm font-medium ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                  Código do convênio
+                </span>
+                <input
+                  type="text"
+                  value={santanderCovenantInput}
+                  onChange={(e) => setSantanderCovenantInput(e.target.value)}
+                  className={`mt-1 block px-3 py-2 border rounded-lg text-sm ${
+                    isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'
+                  }`}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleSantanderCreateWorkspace()}
+                disabled={santanderSetupLoading}
+                className="px-4 py-2 rounded-lg bg-amber-600 text-white font-medium hover:bg-amber-700 disabled:opacity-50"
+              >
+                {santanderSetupLoading ? 'Aguarde…' : 'Criar workspace'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSantanderListWorkspaces()}
+                disabled={santanderSetupLoading}
+                className={`px-4 py-2 rounded-lg font-medium border ${
+                  isDark
+                    ? 'border-gray-500 text-gray-200 hover:bg-gray-700'
+                    : 'border-gray-300 text-gray-700 hover:bg-gray-100'
+                } disabled:opacity-50`}
+              >
+                Listar workspaces
+              </button>
+            </div>
+            {santanderSetupError && (
+              <p className="text-sm text-red-600 whitespace-pre-wrap">{santanderSetupError}</p>
+            )}
+            {santanderSetupMsg && (
+              <p className={`text-sm whitespace-pre-wrap ${isDark ? 'text-green-400' : 'text-green-800'}`}>
+                {santanderSetupMsg}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Relatórios e ações */}
         <div className={`rounded-xl shadow-lg p-6 mb-8 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
           <h2 className={`text-xl font-bold mb-4 ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Relatórios e exportação</h2>
@@ -801,6 +942,10 @@ export default function FinanceiroAlunosPage() {
                   {/* Botão ver parcelas */}
                   <button
                     type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectStudentAndScrollToParcelas(info.student);
+                    }}
                     className={`w-full mt-3 py-2 text-sm font-medium rounded-lg transition-colors ${isDark ? 'text-green-400 border border-green-700 hover:bg-green-900/50' : 'text-green-600 border border-green-300 hover:bg-green-50'}`}
                   >
                     Ver parcelas →
@@ -813,7 +958,10 @@ export default function FinanceiroAlunosPage() {
 
         {/* Detalhe do aluno: parcelas e dar baixa */}
         {selectedStudent && summary && selectedEnrollment && (
-          <div className={`rounded-xl shadow-lg p-6 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
+          <div
+            ref={parcelasSectionRef}
+            className={`rounded-xl shadow-lg p-6 scroll-mt-6 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <div>
                 <h2 className={`text-xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Parcelas — {selectedStudent.name}</h2>

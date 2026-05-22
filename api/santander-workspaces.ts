@@ -35,7 +35,7 @@ export async function GET(req: Request): Promise<Response> {
   const denied = requireStaff(req);
   if (denied) return denied;
 
-  const cfg = loadSantanderConfig();
+  const cfg = loadSantanderConfig({ requireChargeFields: false });
   if (!cfg.ok) return json(req, { error: cfg.error }, 503);
 
   try {
@@ -63,7 +63,7 @@ export async function POST(req: Request): Promise<Response> {
   const denied = requireStaff(req);
   if (denied) return denied;
 
-  const cfg = loadSantanderConfig();
+  const cfg = loadSantanderConfig({ requireChargeFields: false });
   if (!cfg.ok) return json(req, { error: cfg.error }, 503);
 
   let body: { covenantCode?: string; description?: string; webhookUrl?: string } = {};

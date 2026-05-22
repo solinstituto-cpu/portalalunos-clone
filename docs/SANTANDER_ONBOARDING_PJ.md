@@ -49,7 +49,7 @@ Seguir o manual *Portal do Desenvolvedor v1.0.0*:
 **Criar workspace pelo portal (API de apoio):**
 
 1. Coloque no Vercel pelo menos: `SANTANDER_CLIENT_ID`, `SANTANDER_CLIENT_SECRET`, certificado, `SANTANDER_COVENANT_CODE` (quando o banco passar).
-2. Com login de **staff** no portal, no navegador (F12 → Console), após deploy:
+2. Com login de **staff** no portal da escola (**https://solinstituto.com.br/portalsolalunos** — **não** no site developer.santander.com.br), use a seção **“Configuração Santander (workspace)”** em Financeiro Alunos, **ou** no console (F12) do mesmo site:
 
 ```javascript
 // Listar workspaces existentes

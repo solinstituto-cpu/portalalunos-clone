@@ -25,7 +25,15 @@ export type SantanderConfig = {
   webhookSecret: string | null;
 };
 
-export function loadSantanderConfig(): { ok: true; config: SantanderConfig } | { ok: false; error: string } {
+export type LoadSantanderConfigOptions = {
+  /** Só exige workspace/convênio/beneficiário ao gerar cobrança PIX (não na API de workspace). */
+  requireChargeFields?: boolean;
+};
+
+export function loadSantanderConfig(
+  opts: LoadSantanderConfigOptions = {}
+): { ok: true; config: SantanderConfig } | { ok: false; error: string } {
+  const requireCharge = opts.requireChargeFields !== false;
   const clientId = (process.env.SANTANDER_CLIENT_ID || '').trim();
   const clientSecret = (process.env.SANTANDER_CLIENT_SECRET || '').trim();
   const pixKey = (process.env.SANTANDER_PIX_KEY || '').trim();
@@ -50,7 +58,7 @@ export function loadSantanderConfig(): { ok: true; config: SantanderConfig } | {
   const beneficiaryName = (process.env.SANTANDER_BENEFICIARY_NAME || '').trim();
   const beneficiaryDocument = (process.env.SANTANDER_BENEFICIARY_DOCUMENT || '').trim();
 
-  if (pixApiMode === 'collection') {
+  if (pixApiMode === 'collection' && requireCharge) {
     if (!beneficiaryName || !beneficiaryDocument) {
       return {
         ok: false,

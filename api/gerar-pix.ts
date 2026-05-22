@@ -139,7 +139,7 @@ export async function POST(req: Request): Promise<Response> {
   const provider = getServerFinanceProvider();
 
   if (provider === 'santander') {
-    const cfg = loadSantanderConfig();
+    const cfg = loadSantanderConfig({ requireChargeFields: true });
     if (!cfg.ok) {
       return jsonResponse({ error: cfg.error }, 503);
     }
