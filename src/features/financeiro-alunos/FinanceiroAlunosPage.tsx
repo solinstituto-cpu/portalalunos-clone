@@ -547,6 +547,28 @@ export default function FinanceiroAlunosPage() {
     }
   };
 
+  const copyPixStaffCode = async () => {
+    const text = pixStaffData?.qrCodeText?.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      alert('Código PIX copiado.');
+    } catch {
+      alert('Não foi possível copiar automaticamente. Selecione o campo e use Ctrl+C.');
+    }
+  };
+
+  const copyBoletoStaffLine = async () => {
+    const text = boletoStaffData?.digitableLine?.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      alert('Linha digitável copiada.');
+    } catch {
+      alert('Não foi possível copiar automaticamente. Selecione o campo e use Ctrl+C.');
+    }
+  };
+
   const handleStaffGerarBoleto = async (p: ParcelaItem) => {
     if (!getAuthToken()) {
       alert('Faça login novamente pelo portal (com token) para gerar boleto.');
