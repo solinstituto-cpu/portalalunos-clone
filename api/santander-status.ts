@@ -1,6 +1,7 @@
 /**
  * Diagnóstico Santander: verifica variáveis, certificado e OAuth no Vercel.
  * GET /api/santander-status (staff-only).
+ * v2 — força rebuild da função no Vercel.
  */
 import { getAuthPayload } from '../server/lib/requireAuth.js';
 import { loadSantanderConfig } from '../server/lib/santander/config.js';
