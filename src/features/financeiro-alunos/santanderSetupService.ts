@@ -8,6 +8,22 @@ function authHeaders(): Record<string, string> {
   return h;
 }
 
+function authStatusError(status: number, error?: string): string {
+  if (status === 401) {
+    return (
+      (error || 'Token inválido ou ausente') +
+      ' — faça logout e login novamente no portal para renovar o JWT.'
+    );
+  }
+  if (status === 403) {
+    return (
+      (error || 'Acesso negado') +
+      ' — confira que o usuário tem papel admin / funcionário / coordenação / secretaria. Se sim, faça logout e login para renovar o JWT.'
+    );
+  }
+  return error || `Erro HTTP ${status}`;
+}
+
 export type SantanderWorkspaceItem = {
   id?: string;
   type?: string;
@@ -29,7 +45,7 @@ export async function listSantanderWorkspaces(): Promise<{
   }>('/santander-workspaces', {}, authHeaders());
 
   if (!result.ok) {
-    return { workspaces: [], error: result.data.error || `Erro HTTP ${result.status}` };
+    return { workspaces: [], error: authStatusError(result.status, result.data.error) };
   }
   return {
     workspaces: result.data.workspaces || [],
@@ -58,7 +74,7 @@ export type SantanderStatusResponse = {
 export async function getSantanderStatus(): Promise<{ data: SantanderStatusResponse | null; error?: string }> {
   const result = await getApiJson<SantanderStatusResponse>('/santander-status', authHeaders());
   if (!result.ok) {
-    return { data: null, error: result.data.error || `Erro HTTP ${result.status}` };
+    return { data: null, error: authStatusError(result.status, result.data.error) };
   }
   return { data: result.data };
 }
@@ -82,7 +98,7 @@ export async function createSantanderWorkspace(covenantCode: string, description
   );
 
   if (!result.ok) {
-    return { error: result.data.error || `Erro HTTP ${result.status}` };
+    return { error: authStatusError(result.status, result.data.error) };
   }
   return {
     workspaceId: result.data.workspaceId,

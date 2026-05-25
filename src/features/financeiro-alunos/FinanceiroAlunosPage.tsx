@@ -622,26 +622,34 @@ export default function FinanceiroAlunosPage() {
     }
   };
 
-  const handleSantanderReauthenticate = async () => {
+  const ensureSantanderJwt = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
     const user = getCurrentUser();
     if (!user?.email) {
-      setSantanderSetupError('Não há usuário logado. Faça logout e login novamente.');
-      return;
+      return { ok: false, error: 'Não há usuário logado. Faça logout e login novamente.' };
     }
-    const password = window.prompt(
-      `Para usar a configuração Santander preciso renovar o token de API.\n\nDigite a senha do usuário ${user.email}:`
-    );
-    if (!password) return;
+    const message = silent
+      ? `O token de API expirou. Digite a senha do usuário ${user.email} para renovar:`
+      : `Para usar a configuração Santander preciso renovar o token de API.\n\nDigite a senha do usuário ${user.email}:`;
+    const password = window.prompt(message);
+    if (!password) return { ok: false, error: 'Renovação cancelada.' };
+    const res = await fetchAuthToken(user.email, password);
+    if (!res.ok || !res.token) {
+      return { ok: false, error: res.error || 'Falha ao obter token. Confira a senha.' };
+    }
+    return { ok: true };
+  };
+
+  const handleSantanderReauthenticate = async () => {
     setSantanderStatusLoading(true);
     setSantanderSetupError(null);
     setSantanderSetupMsg(null);
     try {
-      const res = await fetchAuthToken(user.email, password);
-      if (!res.ok) {
-        setSantanderSetupError(res.error || 'Falha ao obter token. Confira a senha.');
+      const r = await ensureSantanderJwt(false);
+      if (!r.ok) {
+        setSantanderSetupError(r.error || 'Falha ao re-autenticar.');
         return;
       }
-      setSantanderSetupMsg('Token de API renovado. Clique em "Verificar configuração".');
+      setSantanderSetupMsg('Token de API renovado. Pode usar os botões agora.');
     } catch (e) {
       setSantanderSetupError(e instanceof Error ? e.message : 'Erro ao re-autenticar');
     } finally {
@@ -649,28 +657,32 @@ export default function FinanceiroAlunosPage() {
     }
   };
 
+  const isAuthErrorMessage = (msg?: string): boolean =>
+    !!msg && /restrito|equipe|token|HTTP 401|HTTP 403|jwt|unauthor/i.test(msg);
+
   const handleSantanderCheckStatus = async () => {
-    if (!getAuthToken()) {
-      setSantanderSetupError(
-        'Token de API ausente. Clique em "Renovar token" para autorizar antes de verificar.'
-      );
-      setSantanderStatus(null);
-      return;
-    }
     setSantanderStatusLoading(true);
     setSantanderSetupError(null);
     setSantanderSetupMsg(null);
     try {
-      const res = await getSantanderStatus();
-      if (res.error || !res.data) {
-        if (res.error && /restrito|equipe|token/i.test(res.error)) {
-          setSantanderSetupError(
-            res.error +
-              ' — clique em "Renovar token" para gerar um novo JWT (acontece quando o login antigo não obteve token da API).'
-          );
-        } else {
-          setSantanderSetupError(res.error || 'Erro ao verificar status');
+      if (!getAuthToken()) {
+        const auth = await ensureSantanderJwt(true);
+        if (!auth.ok) {
+          setSantanderSetupError(auth.error || 'Token de API ausente.');
+          return;
         }
+      }
+      let res = await getSantanderStatus();
+      if ((res.error || !res.data) && isAuthErrorMessage(res.error)) {
+        const auth = await ensureSantanderJwt(true);
+        if (auth.ok) res = await getSantanderStatus();
+        else {
+          setSantanderSetupError(auth.error || res.error || 'Falha ao autenticar');
+          return;
+        }
+      }
+      if (res.error || !res.data) {
+        setSantanderSetupError(res.error || 'Erro ao verificar status');
         return;
       }
       setSantanderStatus(res.data);
@@ -686,7 +698,22 @@ export default function FinanceiroAlunosPage() {
     setSantanderSetupError(null);
     setSantanderSetupMsg(null);
     try {
-      const res = await listSantanderWorkspaces();
+      if (!getAuthToken()) {
+        const auth = await ensureSantanderJwt(true);
+        if (!auth.ok) {
+          setSantanderSetupError(auth.error || 'Token de API ausente.');
+          return;
+        }
+      }
+      let res = await listSantanderWorkspaces();
+      if (res.error && isAuthErrorMessage(res.error)) {
+        const auth = await ensureSantanderJwt(true);
+        if (auth.ok) res = await listSantanderWorkspaces();
+        else {
+          setSantanderSetupError(auth.error || res.error);
+          return;
+        }
+      }
       if (res.error) {
         setSantanderSetupError(res.error);
         return;
@@ -721,7 +748,22 @@ export default function FinanceiroAlunosPage() {
     setSantanderSetupError(null);
     setSantanderSetupMsg(null);
     try {
-      const res = await createSantanderWorkspace(code);
+      if (!getAuthToken()) {
+        const auth = await ensureSantanderJwt(true);
+        if (!auth.ok) {
+          setSantanderSetupError(auth.error || 'Token de API ausente.');
+          return;
+        }
+      }
+      let res = await createSantanderWorkspace(code);
+      if (res.error && isAuthErrorMessage(res.error)) {
+        const auth = await ensureSantanderJwt(true);
+        if (auth.ok) res = await createSantanderWorkspace(code);
+        else {
+          setSantanderSetupError(auth.error || res.error);
+          return;
+        }
+      }
       if (res.error) {
         setSantanderSetupError(res.error);
         return;
