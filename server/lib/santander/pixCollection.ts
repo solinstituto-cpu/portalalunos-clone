@@ -19,12 +19,27 @@ function buildBankSlipIds(studentId: string, parcelaNumero: number): {
 } {
   const stamp = Date.now().toString().slice(-8);
   const sid = studentId.replace(/-/g, '').slice(0, 8);
+  const sidDigits = sid.replace(/\D/g, '').padStart(8, '0').slice(0, 8);
+  const clientNumberDigits = `${sidDigits}${String(parcelaNumero).padStart(2, '0')}`
+    .replace(/\D/g, '')
+    .slice(0, 15);
   return {
-    nsuCode: `${stamp}${parcelaNumero}`.slice(0, 20),
+    nsuCode: `${stamp}${parcelaNumero}`.replace(/\D/g, '').slice(0, 20),
     bankNumber: `${parcelaNumero}${sid}${stamp}`.replace(/\D/g, '').slice(0, 13).padStart(13, '0'),
-    clientNumber: `${sid}p${parcelaNumero}`.slice(0, 15),
-    participantCode: `parcela-${parcelaNumero}`.slice(0, 25),
+    clientNumber: clientNumberDigits.padStart(10, '0'),
+    participantCode: `${stamp}${String(parcelaNumero).padStart(2, '0')}`.replace(/\D/g, '').slice(0, 25),
   };
+}
+
+function formatZipCodeBR(raw: string | null | undefined): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  const padded = digits.length >= 8 ? digits.slice(0, 8) : '01001000';
+  return `${padded.slice(0, 5)}-${padded.slice(5, 8)}`;
+}
+
+function safeAddressText(value: string | null | undefined, fallback: string, maxLen = 40): string {
+  const v = (value || '').trim();
+  return (v || fallback).slice(0, maxLen);
 }
 
 function normalizeDictKey(pixKey: string, pixType: string): string {
@@ -115,6 +130,14 @@ export async function createSantanderPixCollection(
   const pixType = inferPixDictKeyType(config.pixKey);
   const dictKey = normalizeDictKey(config.pixKey, pixType);
 
+  const street = safeAddressText(input.streetName, 'Rua Sem Nome', 36);
+  const streetNum = safeAddressText(input.streetNumber, 'S/N', 6);
+  const fullAddress = safeAddressText(`${street}, ${streetNum}`, 'Rua Sem Nome, S/N', 40);
+  const neighborhood = safeAddressText(input.neighborhood, 'Centro', 30);
+  const city = safeAddressText(input.city, 'Sao Paulo', 30);
+  const state = safeAddressText(input.state, 'SP', 2).toUpperCase();
+  const zipCode = formatZipCodeBR(input.zipCode);
+
   const body: Record<string, unknown> = {
     environment: config.billingEnvironment,
     nsuCode: ids.nsuCode,
@@ -130,11 +153,11 @@ export async function createSantanderPixCollection(
       name: payerName,
       documentType: 'CPF',
       documentNumber: payerDoc || '00000000191',
-      address: 'Nao informado',
-      neighborhood: 'Centro',
-      city: 'Sao Paulo',
-      state: 'SP',
-      zipCode: '01001000',
+      address: fullAddress,
+      neighborhood,
+      city,
+      state,
+      zipCode,
     },
     beneficiary: {
       name: config.beneficiaryName.slice(0, 40),

@@ -19,6 +19,12 @@ export type CreateSantanderPixInput = {
   enrollmentId?: string | null;
   parcelaNumero: number;
   studentId: string;
+  zipCode?: string | null;
+  streetName?: string | null;
+  streetNumber?: string | null;
+  neighborhood?: string | null;
+  city?: string | null;
+  state?: string | null;
 };
 
 export type CreateSantanderPixResult = {

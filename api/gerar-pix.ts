@@ -94,9 +94,22 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   let userCpf = '';
+  let userAddress: {
+    zip_code?: string | null;
+    address?: string | null;
+    street_number?: string | null;
+    neighborhood?: string | null;
+    city?: string | null;
+    state?: string | null;
+  } = {};
   if (studentUserId) {
-    const { data: userRow } = await supabase.from('users').select('cpf').eq('id', studentUserId).maybeSingle();
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('cpf, zip_code, address, street_number, neighborhood, city, state')
+      .eq('id', studentUserId)
+      .maybeSingle();
     userCpf = (userRow as { cpf?: string })?.cpf || '';
+    userAddress = (userRow as typeof userAddress) || {};
   }
 
   const { data: existingList, error: existingError } = await supabase
@@ -156,6 +169,12 @@ export async function POST(req: Request): Promise<Response> {
         enrollmentId: enrollmentId || null,
         parcelaNumero,
         studentId,
+        zipCode: userAddress.zip_code || null,
+        streetName: userAddress.address || null,
+        streetNumber: userAddress.street_number || null,
+        neighborhood: userAddress.neighborhood || null,
+        city: userAddress.city || null,
+        state: userAddress.state || null,
       });
 
       const { error: insertError } = await supabase.from('pix_charges').insert({
