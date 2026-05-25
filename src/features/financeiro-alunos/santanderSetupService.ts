@@ -72,7 +72,10 @@ export type SantanderStatusResponse = {
 };
 
 export async function getSantanderStatus(): Promise<{ data: SantanderStatusResponse | null; error?: string }> {
-  const result = await getApiJson<SantanderStatusResponse>('/santander-status', authHeaders());
+  const result = await getApiJson<SantanderStatusResponse>(
+    '/santander-workspaces?action=status',
+    authHeaders()
+  );
   if (!result.ok) {
     return { data: null, error: authStatusError(result.status, result.data.error) };
   }

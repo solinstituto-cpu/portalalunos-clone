@@ -17,6 +17,11 @@ dist-ssr
 .env.local
 .env.*.local
 
+# Backups e caches locais
+*.zip
+scripts/__pycache__/
+**/__pycache__/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

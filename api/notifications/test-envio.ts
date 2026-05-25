@@ -8,7 +8,7 @@ import { requireStaff } from '../../server/lib/requireAuth.js';
 import { jsonResponseCors, optionsResponse } from '../../server/lib/cors.js';
 import { formatResendError } from '../../server/lib/resendErrors.js';
 import { normalizeResendFrom } from '../../server/lib/resendFrom.js';
-import { DEFAULT_MATRICULA_HTML } from './matriculaDefaultHtml.js';
+import { DEFAULT_MATRICULA_HTML } from '../../server/lib/matriculaDefaultHtml.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
