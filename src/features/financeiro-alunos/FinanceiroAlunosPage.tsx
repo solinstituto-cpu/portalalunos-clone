@@ -31,7 +31,7 @@ import {
 import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import { gerarCobrancaPix } from './pixService';
 import { gerarCobrancaBoleto } from './boletoService';
-import { createSantanderWorkspace, listSantanderWorkspaces } from './santanderSetupService';
+import { createSantanderWorkspace, getSantanderStatus, listSantanderWorkspaces, type SantanderStatusResponse } from './santanderSetupService';
 import { getClientFinanceProvider } from '../../lib/financeProvider';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser, logGestaoAuditoria } from '../../lib/storage';
@@ -134,6 +134,8 @@ export default function FinanceiroAlunosPage() {
   const [santanderSetupLoading, setSantanderSetupLoading] = useState(false);
   const [santanderSetupMsg, setSantanderSetupMsg] = useState<string | null>(null);
   const [santanderSetupError, setSantanderSetupError] = useState<string | null>(null);
+  const [santanderStatus, setSantanderStatus] = useState<SantanderStatusResponse | null>(null);
+  const [santanderStatusLoading, setSantanderStatusLoading] = useState(false);
   const financeProvider = getClientFinanceProvider();
 
   // Filtros
@@ -619,6 +621,24 @@ export default function FinanceiroAlunosPage() {
     }
   };
 
+  const handleSantanderCheckStatus = async () => {
+    setSantanderStatusLoading(true);
+    setSantanderSetupError(null);
+    setSantanderSetupMsg(null);
+    try {
+      const res = await getSantanderStatus();
+      if (res.error || !res.data) {
+        setSantanderSetupError(res.error || 'Erro ao verificar status');
+        return;
+      }
+      setSantanderStatus(res.data);
+    } catch (e) {
+      setSantanderSetupError(e instanceof Error ? e.message : 'Erro ao verificar status');
+    } finally {
+      setSantanderStatusLoading(false);
+    }
+  };
+
   const handleSantanderListWorkspaces = async () => {
     setSantanderSetupLoading(true);
     setSantanderSetupError(null);
@@ -707,6 +727,14 @@ export default function FinanceiroAlunosPage() {
               </label>
               <button
                 type="button"
+                onClick={() => void handleSantanderCheckStatus()}
+                disabled={santanderStatusLoading || santanderSetupLoading}
+                className="px-4 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50"
+              >
+                {santanderStatusLoading ? 'Verificando…' : 'Verificar configuração'}
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleSantanderCreateWorkspace()}
                 disabled={santanderSetupLoading}
                 className="px-4 py-2 rounded-lg bg-amber-600 text-white font-medium hover:bg-amber-700 disabled:opacity-50"
@@ -726,6 +754,37 @@ export default function FinanceiroAlunosPage() {
                 Listar workspaces
               </button>
             </div>
+            {santanderStatus && (
+              <div className={`text-sm mb-3 rounded-lg p-3 ${isDark ? 'bg-gray-900' : 'bg-white'} border ${isDark ? 'border-gray-700' : 'border-gray-200'}`}>
+                <p className="font-semibold mb-1">Status atual:</p>
+                {santanderStatus.config.ok ? (
+                  <ul className={`list-disc list-inside ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                    <li>
+                      Ambiente: <strong>{santanderStatus.config.billingEnvironment}</strong>{' '}
+                      ({santanderStatus.config.baseUrl.includes('open') ? 'PRODUÇÃO' : 'sandbox'})
+                    </li>
+                    <li>Workspace configurado: {santanderStatus.config.workspaceId || '— vazio —'}</li>
+                    <li>Convênio: {santanderStatus.config.covenantCode || '— vazio —'}</li>
+                    <li>Beneficiário: {santanderStatus.config.beneficiaryName || '— vazio —'} {santanderStatus.config.beneficiaryDocumentSet ? '(CNPJ ok)' : '(CNPJ faltando)'}</li>
+                    <li>Certificado: {santanderStatus.config.tlsKind}</li>
+                    <li>OAuth (token Santander): {santanderStatus.oauth?.ok ? 'OK' : `falhou — ${santanderStatus.oauth?.error || ''}`}</li>
+                    {santanderStatus.workspaces && santanderStatus.workspaces.ok && (
+                      <li>
+                        Workspaces no banco: {santanderStatus.workspaces.total ?? 0}{' '}
+                        {santanderStatus.workspaces.currentExists === false && (
+                          <strong className="text-red-600">(o ID configurado não existe nesta conta!)</strong>
+                        )}
+                      </li>
+                    )}
+                    {santanderStatus.workspaces && !santanderStatus.workspaces.ok && (
+                      <li className="text-red-600">Workspaces: {santanderStatus.workspaces.error}</li>
+                    )}
+                  </ul>
+                ) : (
+                  <p className="text-red-600">{santanderStatus.config.error}</p>
+                )}
+              </div>
+            )}
             {santanderSetupError && (
               <p className="text-sm text-red-600 whitespace-pre-wrap">{santanderSetupError}</p>
             )}

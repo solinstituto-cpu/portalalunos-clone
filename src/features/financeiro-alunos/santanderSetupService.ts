@@ -1,4 +1,4 @@
-import { postApiJson } from '../../lib/apiBase';
+import { getApiJson, postApiJson } from '../../lib/apiBase';
 import { getAuthToken } from '../../lib/authToken';
 
 function authHeaders(): Record<string, string> {
@@ -35,6 +35,32 @@ export async function listSantanderWorkspaces(): Promise<{
     workspaces: result.data.workspaces || [],
     hint: result.data.hint,
   };
+}
+
+export type SantanderStatusResponse = {
+  env: Record<string, { name: string; set: boolean; preview?: string }>;
+  config:
+    | { ok: true; baseUrl: string; billingEnvironment: string; pixApiMode: string; workspaceId: string | null; covenantCode: string | null; beneficiaryName: string | null; beneficiaryDocumentSet: boolean; tlsKind: string }
+    | { ok: false; error: string };
+  oauth?: { ok: boolean; error?: string; tokenLength?: number };
+  workspaces?: {
+    ok: boolean;
+    total?: number;
+    ids?: string[];
+    currentConfigured?: string;
+    currentExists?: boolean | null;
+    error?: string;
+  };
+  checklist?: Record<string, boolean>;
+  error?: string;
+};
+
+export async function getSantanderStatus(): Promise<{ data: SantanderStatusResponse | null; error?: string }> {
+  const result = await getApiJson<SantanderStatusResponse>('/santander-status', authHeaders());
+  if (!result.ok) {
+    return { data: null, error: result.data.error || `Erro HTTP ${result.status}` };
+  }
+  return { data: result.data };
 }
 
 export async function createSantanderWorkspace(covenantCode: string, description?: string): Promise<{

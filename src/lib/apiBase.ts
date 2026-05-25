@@ -85,6 +85,54 @@ export type ApiAttemptLog = {
   preview?: string;
 };
 
+/** GET JSON tentando cada candidato até resposta JSON. */
+export async function getApiJson<T extends Record<string, unknown>>(
+  path: string,
+  headers: Record<string, string> = {}
+): Promise<ApiJsonResult<T>> {
+  const urls = getApiUrlCandidates(path);
+  logApiInfo(`GET ${path} — tentando URLs`, urls);
+
+  let lastStatus = 0;
+  let lastData = {} as T;
+  let lastUrl = urls[0] || getApiUrl(path);
+  let lastHint = '';
+  const attempts: ApiAttemptLog[] = [];
+
+  for (const url of urls) {
+    lastUrl = url;
+    try {
+      const res = await fetch(url, { method: 'GET', headers });
+      lastStatus = res.status;
+      const rawText = await res.text().catch(() => '');
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      const preview = rawText.slice(0, 120).replace(/\s+/g, ' ');
+
+      if (!contentType.includes('application/json')) {
+        const hint =
+          res.status === 200
+            ? 'Resposta HTML (página do site), não JSON da API.'
+            : `Resposta não-JSON (HTTP ${res.status}).`;
+        lastHint = hint;
+        attempts.push({ url, status: res.status, contentType, ok: false, error: hint, preview });
+        continue;
+      }
+      const data = (rawText ? JSON.parse(rawText) : {}) as T;
+      lastData = data;
+      attempts.push({ url, status: res.status, contentType, ok: res.ok });
+      return { ok: res.ok, status: res.status, data, url, attempts };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      lastHint = /failed to fetch|cors|network/i.test(msg) ? 'Bloqueio de rede/CORS.' : msg;
+      attempts.push({ url, status: 0, contentType: '', ok: false, error: lastHint });
+    }
+  }
+
+  const errBody = { ...lastData, error: lastHint || (lastData as { error?: string }).error } as T;
+  logApiError(`Todas as URLs falharam para GET ${path}`, { lastUrl, lastStatus, lastHint, attempts });
+  return { ok: false, status: lastStatus, data: errBody, url: lastUrl, attempts };
+}
+
 /** POST JSON tentando cada candidato até resposta JSON (evita HTML do SPA em 404). */
 export async function postApiJson<T extends Record<string, unknown>>(
   path: string,
