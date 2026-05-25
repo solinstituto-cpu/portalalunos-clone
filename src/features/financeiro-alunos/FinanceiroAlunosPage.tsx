@@ -32,6 +32,7 @@ import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import { gerarCobrancaPix } from './pixService';
 import { gerarCobrancaBoleto } from './boletoService';
 import { createSantanderWorkspace, getSantanderStatus, listSantanderWorkspaces, type SantanderStatusResponse } from './santanderSetupService';
+import { fetchAuthToken } from '../../lib/authApi';
 import { getClientFinanceProvider } from '../../lib/financeProvider';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser, logGestaoAuditoria } from '../../lib/storage';
@@ -621,14 +622,55 @@ export default function FinanceiroAlunosPage() {
     }
   };
 
+  const handleSantanderReauthenticate = async () => {
+    const user = getCurrentUser();
+    if (!user?.email) {
+      setSantanderSetupError('Não há usuário logado. Faça logout e login novamente.');
+      return;
+    }
+    const password = window.prompt(
+      `Para usar a configuração Santander preciso renovar o token de API.\n\nDigite a senha do usuário ${user.email}:`
+    );
+    if (!password) return;
+    setSantanderStatusLoading(true);
+    setSantanderSetupError(null);
+    setSantanderSetupMsg(null);
+    try {
+      const res = await fetchAuthToken(user.email, password);
+      if (!res.ok) {
+        setSantanderSetupError(res.error || 'Falha ao obter token. Confira a senha.');
+        return;
+      }
+      setSantanderSetupMsg('Token de API renovado. Clique em "Verificar configuração".');
+    } catch (e) {
+      setSantanderSetupError(e instanceof Error ? e.message : 'Erro ao re-autenticar');
+    } finally {
+      setSantanderStatusLoading(false);
+    }
+  };
+
   const handleSantanderCheckStatus = async () => {
+    if (!getAuthToken()) {
+      setSantanderSetupError(
+        'Token de API ausente. Clique em "Renovar token" para autorizar antes de verificar.'
+      );
+      setSantanderStatus(null);
+      return;
+    }
     setSantanderStatusLoading(true);
     setSantanderSetupError(null);
     setSantanderSetupMsg(null);
     try {
       const res = await getSantanderStatus();
       if (res.error || !res.data) {
-        setSantanderSetupError(res.error || 'Erro ao verificar status');
+        if (res.error && /restrito|equipe|token/i.test(res.error)) {
+          setSantanderSetupError(
+            res.error +
+              ' — clique em "Renovar token" para gerar um novo JWT (acontece quando o login antigo não obteve token da API).'
+          );
+        } else {
+          setSantanderSetupError(res.error || 'Erro ao verificar status');
+        }
         return;
       }
       setSantanderStatus(res.data);
@@ -732,6 +774,19 @@ export default function FinanceiroAlunosPage() {
                 className="px-4 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50"
               >
                 {santanderStatusLoading ? 'Verificando…' : 'Verificar configuração'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSantanderReauthenticate()}
+                disabled={santanderStatusLoading || santanderSetupLoading}
+                className={`px-4 py-2 rounded-lg font-medium border ${
+                  isDark
+                    ? 'border-blue-500 text-blue-300 hover:bg-blue-900/30'
+                    : 'border-blue-300 text-blue-700 hover:bg-blue-50'
+                } disabled:opacity-50`}
+                title="Gera novo JWT para chamadas /api/* quando o login antigo não obteve token"
+              >
+                Renovar token
               </button>
               <button
                 type="button"
