@@ -124,6 +124,12 @@ export async function createSantanderBoleto(
 
   const cpf = (input.cpf || '').replace(/\D/g, '');
   const payerDoc = cpf.length >= 11 ? cpf.slice(0, 11) : '';
+  if (!payerDoc) {
+    throw new Error(
+      'CPF do pagador é obrigatório para gerar boleto no Santander (produção). ' +
+        'Cadastre o CPF do aluno antes de tentar novamente.'
+    );
+  }
   const payerName = (input.studentName || 'Pagador').slice(0, 40);
   const zip = (input.zipCode || '').replace(/\D/g, '').padStart(8, '0').slice(0, 8);
 
@@ -141,7 +147,7 @@ export async function createSantanderBoleto(
     payer: {
       name: payerName,
       documentType: 'CPF',
-      documentNumber: payerDoc || '00000000191',
+      documentNumber: payerDoc,
       address: input.streetName?.slice(0, 40) || 'Nao informado',
       neighborhood: input.neighborhood?.slice(0, 30) || 'Centro',
       city: input.city?.slice(0, 30) || 'Sao Paulo',
@@ -195,7 +201,7 @@ export async function createSantanderBoleto(
     const billId = buildSantanderBillId(parsed, config.covenantCode, ids.bankNumber);
     if (billId) {
       try {
-        billPayload = await fetchBillPdf(config, token, billId, payerDoc || '00000000191');
+        billPayload = await fetchBillPdf(config, token, billId, payerDoc);
         const fromBill = extractBoletoFields(billPayload);
         if (fromBill.digitableLine) digitableLine = fromBill.digitableLine;
         if (fromBill.barcode) barcode = fromBill.barcode;

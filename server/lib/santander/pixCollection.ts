@@ -126,6 +126,12 @@ export async function createSantanderPixCollection(
 
   const cpf = (input.cpf || '').replace(/\D/g, '');
   const payerDoc = cpf.length >= 11 ? cpf.slice(0, 11) : '';
+  if (!payerDoc) {
+    throw new Error(
+      'CPF do pagador é obrigatório para gerar cobrança PIX no Santander (produção). ' +
+        'Cadastre o CPF do aluno antes de tentar novamente.'
+    );
+  }
   const payerName = (input.studentName || 'Pagador').slice(0, 40);
   const pixType = inferPixDictKeyType(config.pixKey);
   const dictKey = normalizeDictKey(config.pixKey, pixType);
@@ -152,7 +158,7 @@ export async function createSantanderPixCollection(
     payer: {
       name: payerName,
       documentType: 'CPF',
-      documentNumber: payerDoc || '00000000191',
+      documentNumber: payerDoc,
       address: fullAddress,
       neighborhood,
       city,
@@ -205,7 +211,7 @@ export async function createSantanderPixCollection(
     const billId = buildSantanderBillId(parsed, config.covenantCode, ids.bankNumber);
     if (billId) {
       try {
-        billPayload = await fetchBillPixEmv(config, token, billId, payerDoc || '00000000191');
+        billPayload = await fetchBillPixEmv(config, token, billId, payerDoc);
         const fromBill = extractPixEmvFromPayload(billPayload);
         if (isPixEmvCopiaECola(fromBill)) {
           qrCodeText = fromBill;

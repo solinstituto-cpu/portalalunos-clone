@@ -10,6 +10,7 @@ import { loadSantanderConfig } from '../server/lib/santander/config.js';
 import { createSantanderBoleto } from '../server/lib/santander/boletoCollection.js';
 import { insertBankCharge } from '../server/lib/bankChargesDb.js';
 import { isOriginAllowed } from '../server/lib/cors.js';
+import { isValidCpf } from '../server/lib/cpf.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
@@ -105,13 +106,15 @@ export async function POST(req: Request): Promise<Response> {
 
   const { data: studentRow, error: studentError } = await supabase
     .from('students')
-    .select('id, user_id')
+    .select('id, user_id, cpf, name')
     .eq('id', studentId)
     .maybeSingle();
   if (studentError || !studentRow) {
     return jsonResponse({ error: 'Aluno não encontrado' }, 404);
   }
   const studentUserId = (studentRow as { user_id?: string }).user_id;
+  const studentCpfFromTable = (studentRow as { cpf?: string | null }).cpf || '';
+  const studentDisplayName = (studentRow as { name?: string | null }).name || studentName || 'aluno';
   const isStaff = authPayload?.role && STAFF_ROLES.includes(String(authPayload.role).toLowerCase());
   const isOwner = studentUserId === effectiveUserId || studentRow.id === effectiveUserId;
   if (!isStaff && !isOwner) {
@@ -127,7 +130,18 @@ export async function POST(req: Request): Promise<Response> {
       .maybeSingle();
     userRow = data as Record<string, unknown> | null;
   }
-  const cpf = onlyDigits(studentCpf || (userRow as { cpf?: string })?.cpf || '');
+  const cpf = onlyDigits(studentCpf || (userRow as { cpf?: string })?.cpf || studentCpfFromTable);
+  if (!isValidCpf(cpf)) {
+    return jsonResponse(
+      {
+        error:
+          `CPF do aluno ${studentDisplayName} está ausente ou inválido. ` +
+          'O Santander exige CPF válido do pagador para gerar a cobrança. ' +
+          'Cadastre o CPF correto na ficha do aluno e tente novamente.',
+      },
+      400
+    );
+  }
 
   const { data: existingList } = await supabase
     .from('boleto_charges')
