@@ -1,13 +1,14 @@
 /**
- * Payload EMV BR Code (Pix copia e cola) válido para apps de pagamento.
- * Pix dinâmico carrega URL do payload (com `.`, `/`, `-`, `+`) — só rejeita espaços e quebra de linha.
+ * Payload EMV BR Code (Pix copia e cola).
+ * Pix dinâmico carrega URL no payload (com `.`, `/`, `-`). Mantemos a validação propositalmente
+ * permissiva: começa com `000201` e tem comprimento mínimo. O cliente Pix do banco faz a checagem final.
  */
 export function isPixEmvCopiaECola(text: string): boolean {
   const t = text.trim();
   if (!t.startsWith('000201')) return false;
-  if (t.length < 80 || t.length > 1024) return false;
+  if (t.length < 80 || t.length > 2048) return false;
   if (/\s/.test(t)) return false;
-  return /^[\x20-\x7E]+$/.test(t);
+  return true;
 }
 
 export function extractPixEmvFromPayload(parsed: Record<string, unknown>): string {
