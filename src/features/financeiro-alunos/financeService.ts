@@ -21,6 +21,7 @@ import { supabase } from '../../lib/supabase';
 import { getBasePath } from '../../lib/basePath';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
+import { postApiJson } from '../../lib/apiBase';
 
 export type ParcelaStatus = 'pago' | 'pendente' | 'em_atraso';
 
@@ -638,19 +639,22 @@ export async function getParcelasWithStatusByEnrollment(
 /**
  * Cancela cobrança PIX ou boleto via API (requer JWT de staff).
  */
-export async function cancelarCobrancaViaApi(type: 'pix' | 'boleto', chargeId: string): Promise<boolean> {
-  const base = getBasePath();
-  const prefix = typeof window !== 'undefined' ? window.location.origin + (base || '') : '';
+export async function cancelarCobrancaViaApi(
+  type: 'pix' | 'boleto',
+  chargeId: string
+): Promise<{ ok: boolean; error?: string }> {
   const token = getAuthToken();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  const res = await fetch(`${prefix}/api/financeiro/cancelar-cobranca`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ type, chargeId }),
-  });
-  const data = await res.json().catch(() => ({}));
-  return res.ok && !!data.ok;
+  const result = await postApiJson<{ ok?: boolean; error?: string }>(
+    '/financeiro/cancelar-cobranca',
+    { type, chargeId },
+    headers
+  );
+  if (!result.ok) {
+    return { ok: false, error: result.data.error || `Erro HTTP ${result.status}` };
+  }
+  return { ok: !!result.data.ok };
 }
 
 /**

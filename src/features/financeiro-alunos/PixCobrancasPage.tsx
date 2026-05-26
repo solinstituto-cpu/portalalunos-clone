@@ -200,11 +200,19 @@ export default function PixCobrancasPage() {
     }
     setCancellingId(id);
     try {
-      const ok = hasToken
-        ? await cancelarCobrancaViaApi('pix', id)
-        : (await supabase.from('pix_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending')).error == null;
+      let ok = false;
+      let errMsg = '';
+      if (hasToken) {
+        const res = await cancelarCobrancaViaApi('pix', id);
+        ok = res.ok;
+        errMsg = res.error || '';
+      } else {
+        const upd = await supabase.from('pix_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending');
+        ok = upd.error == null;
+        errMsg = upd.error?.message || '';
+      }
       if (!ok) {
-        alert(hasToken ? 'Erro ao cancelar cobrança PIX. Faça login novamente.' : 'Erro ao cancelar cobrança PIX.');
+        alert(`Erro ao cancelar cobrança PIX: ${errMsg || 'verifique sua sessão (logout/login).'}`);
       } else {
         await loadCharges();
       }

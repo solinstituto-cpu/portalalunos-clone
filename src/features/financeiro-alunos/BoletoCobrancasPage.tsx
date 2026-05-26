@@ -138,10 +138,18 @@ export default function BoletoCobrancasPage() {
     if (!hasToken && !window.confirm('Sessão de API não encontrada. Deseja tentar o cancelamento direto no banco?')) return;
     setCancellingId(id);
     try {
-      const ok = hasToken
-        ? await cancelarCobrancaViaApi('boleto', id)
-        : (await supabase.from('boleto_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending')).error == null;
-      if (!ok) alert(hasToken ? 'Erro ao cancelar. Faça login novamente.' : 'Erro ao cancelar boleto.');
+      let ok = false;
+      let errMsg = '';
+      if (hasToken) {
+        const res = await cancelarCobrancaViaApi('boleto', id);
+        ok = res.ok;
+        errMsg = res.error || '';
+      } else {
+        const upd = await supabase.from('boleto_charges').update({ status: 'cancelled' }).eq('id', id).eq('status', 'pending');
+        ok = upd.error == null;
+        errMsg = upd.error?.message || '';
+      }
+      if (!ok) alert(`Erro ao cancelar boleto: ${errMsg || 'verifique sua sessão (logout/login).'}`);
       else await loadCharges();
     } finally {
       setCancellingId(null);
