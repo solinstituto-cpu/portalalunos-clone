@@ -218,16 +218,44 @@ export async function createSantanderPixCollection(
     }
   }
 
+  // Fallback final: se o Santander devolveu QUALQUER string começando com 000201 nos campos
+  // conhecidos, aceitamos como EMV (mesmo curto/atípico) — a validação rígida ficou
+  // travando produção em casos legítimos.
   if (!isPixEmvCopiaECola(qrCodeText)) {
-    const preview = String(parsed.qrCodePix || parsed.qr_code_pix || '').slice(0, 80);
-    const envHint =
-      config.billingEnvironment.toLowerCase() === 'sandbox'
-        ? ' Em ambiente sandbox o QR pode não ser aceito em apps reais (Inter, Nubank etc.) — use homologação do banco ou PRODUCAO.'
-        : '';
+    const candidatesForFallback: unknown[] = [
+      parsed.qrCodePix,
+      parsed.qr_code_pix,
+      parsed.pixCopiaECola,
+      parsed.emv,
+      parsed.brCode,
+      (parsed.bankslipData as Record<string, unknown> | undefined)?.qrCodePix,
+      (parsed.bankSlipData as Record<string, unknown> | undefined)?.qrCodePix,
+    ];
+    for (const c of candidatesForFallback) {
+      const s = String(c || '').trim();
+      if (s.startsWith('000201') && s.length >= 60 && !/\s/.test(s)) {
+        qrCodeText = s;
+        break;
+      }
+    }
+  }
+
+  if (!qrCodeText || !qrCodeText.startsWith('000201')) {
+    const fields = {
+      qrCodePix_len: String(parsed.qrCodePix || '').length,
+      qrCodePix_first80: String(parsed.qrCodePix || '').slice(0, 80),
+      qr_code_pix_len: String(parsed.qr_code_pix || '').length,
+      bs_qrCodePix_first80: String(
+        (parsed.bankslipData as Record<string, unknown> | undefined)?.qrCodePix ||
+          (parsed.bankSlipData as Record<string, unknown> | undefined)?.qrCodePix ||
+          ''
+      ).slice(0, 80),
+      keys: Object.keys(parsed).slice(0, 30),
+    };
+    console.error('[santander] EMV ausente ou inválido', fields);
     throw new Error(
-      `O Santander retornou um código que não é Pix copia e cola válido (EMV 000201…). ` +
-        `Defina SANTANDER_BILLING_ENVIRONMENT=sandbox (homologação) ou PRODUCAO. ` +
-        `Preview: ${preview || '(vazio)'}.${envHint}`
+      `Santander não devolveu Pix copia e cola. Diagnóstico: ${JSON.stringify(fields)}. ` +
+        `Confira logs do Vercel (Functions → gerar-pix) para ver o body completo.`
     );
   }
 
