@@ -166,7 +166,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const { data, error } = await supabase
     .from('student_finance_payments')
-    .upsert(insertPayload, { onConflict: 'student_id,parcela_numero' })
+    .upsert(insertPayload, { onConflict: 'student_id,enrollment_id,parcela_numero' })
     .select()
     .single();
 

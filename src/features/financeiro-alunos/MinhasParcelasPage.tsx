@@ -15,8 +15,11 @@ import { getStudents, getCourses, getStudent, getEnrollmentsFromTable, type Stud
 import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
 import {
   getParcelasWithStatusByEnrollment,
+  calculateParcelaComAtraso,
+  getAtrasoConfigEffective,
   type ParcelasSummary,
   type ParcelaItem,
+  type AtrasoConfig,
 } from './financeService';
 import { gerarCobrancaPix } from './pixService';
 import { gerarCobrancaBoleto } from './boletoService';
@@ -56,6 +59,9 @@ export default function MinhasParcelasPage() {
   const [boletoError, setBoletoError] = useState<string | null>(null);
   const [boletoData, setBoletoData] = useState<{ digitableLine: string; pdfUrl: string | null; valor: number; parcelaNumero: number } | null>(null);
   const [enviandoRecibo, setEnviandoRecibo] = useState<string | null>(null);
+  const [atrasoConfig, setAtrasoConfig] = useState<AtrasoConfig | null>(null);
+  const getValorCobranca = (p: ParcelaItem): number =>
+    atrasoConfig ? calculateParcelaComAtraso(p, atrasoConfig).valorCorrigido : p.valor_parcela;
   const isPreviewActive = useStudentPreviewStore((x) => x.isActive);
   const currentStudentPreview = useStudentPreview().currentStudent;
 
@@ -70,6 +76,13 @@ export default function MinhasParcelasPage() {
 
   const selectedEnrollment = enrollmentsWithFinance.find(e => e.id === selectedEnrollmentId) || enrollmentsWithFinance[0];
   const selectedCourse = selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id) : null;
+
+  useEffect(() => {
+    void (async () => {
+      const cfg = await getAtrasoConfigEffective();
+      setAtrasoConfig(cfg);
+    })();
+  }, []);
 
   useEffect(() => {
     if (!isVercel) return;
@@ -147,12 +160,13 @@ export default function MinhasParcelasPage() {
     setPixData(null);
     setPixOpen(true);
     try {
+      const valorCobranca = getValorCobranca(p);
       const result = await gerarCobrancaPix({
         userId: uid,
         enrollmentId: selectedEnrollment.id,
         studentId: student.id,
         parcelaNumero: p.numero,
-        valor: p.valor_parcela,
+        valor: valorCobranca,
         studentName: student.name ?? '',
         studentEmail: student.email ?? '',
         dataVencimento: p.data_vencimento,
@@ -161,7 +175,7 @@ export default function MinhasParcelasPage() {
         qrCode: result.qrCode,
         qrCodeText: result.qrCodeText,
         expiresAt: result.expiresAt,
-        valor: p.valor_parcela,
+        valor: valorCobranca,
         parcelaNumero: p.numero,
       });
     } catch (e) {
@@ -188,12 +202,13 @@ export default function MinhasParcelasPage() {
     setBoletoData(null);
     setBoletoOpen(true);
     try {
+      const valorCobranca = getValorCobranca(p);
       const result = await gerarCobrancaBoleto({
         userId: uid,
         enrollmentId: selectedEnrollment.id,
         studentId: student.id,
         parcelaNumero: p.numero,
-        valor: p.valor_parcela,
+        valor: valorCobranca,
         studentName: student.name ?? '',
         studentEmail: student.email ?? '',
         studentCpf: student.cpf ?? undefined,
@@ -206,7 +221,7 @@ export default function MinhasParcelasPage() {
       setBoletoData({
         digitableLine: result.digitableLine,
         pdfUrl: result.pdfUrl,
-        valor: p.valor_parcela,
+        valor: valorCobranca,
         parcelaNumero: p.numero,
       });
     } catch (e) {
@@ -422,6 +437,11 @@ export default function MinhasParcelasPage() {
                     )}
                     {(p.status === 'pendente' || p.status === 'em_atraso') && (
                       <div className="flex flex-wrap items-center gap-2">
+                        {p.status === 'em_atraso' && getValorCobranca(p) > p.valor_parcela && (
+                          <span className={`px-2 py-1 rounded-md text-xs font-semibold ${isDark ? 'bg-red-900/40 text-red-300 border border-red-700' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                            Cobrança será de {formatCurrency(getValorCobranca(p))} (com juros/multa)
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => handlePagarPix(p)}

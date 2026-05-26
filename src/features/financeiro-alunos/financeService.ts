@@ -201,6 +201,26 @@ function addMonths(dateStr: string, months: number): string {
 }
 
 /**
+ * Gera data da N-ésima parcela considerando o "dia de vencimento" fixo (1–31).
+ * - Parcela 1: mantém a `primeiraData` original.
+ * - Parcelas 2..N: mês N-1 à frente, dia = `diaVencimento` (se válido) ou o dia da `primeiraData`.
+ * - Se o dia alvo > último dia do mês (ex.: 31 em fevereiro), cai para o último dia do mês.
+ */
+function computeParcelaDate(primeiraData: string, parcelaIndex0: number, diaVencimento: number | null | undefined): string {
+  if (parcelaIndex0 === 0) return primeiraData;
+  const base = new Date(primeiraData + 'T12:00:00');
+  const targetYear = base.getFullYear();
+  const targetMonth = base.getMonth() + parcelaIndex0;
+  const ultimoDia = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const diaAlvo =
+    diaVencimento && Number.isFinite(Number(diaVencimento)) && Number(diaVencimento) >= 1 && Number(diaVencimento) <= 31
+      ? Math.min(Number(diaVencimento), ultimoDia)
+      : Math.min(base.getDate(), ultimoDia);
+  const d = new Date(targetYear, targetMonth, diaAlvo, 12, 0, 0);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
  * Gera a lista de parcelas a partir dos dados do contrato do aluno.
  * Valor sem/com desconto no cadastro são VALOR POR PARCELA (ex.: 12 x 490), não total — não divide por num_parcelas.
  */
@@ -210,11 +230,12 @@ export function computeParcelasFromStudent(student: StudentItem): ParcelaItem[] 
   const primeiraData = student.data_vencimento?.slice(0, 10);
   if (n <= 0 || !primeiraData) return [];
 
+  const diaVenc = (student as { dia_vencimento_parcelas?: number | null }).dia_vencimento_parcelas ?? null;
   const parcelas: ParcelaItem[] = [];
   const hoje = HOJE();
 
   for (let i = 1; i <= n; i++) {
-    const dataVenc = addMonths(primeiraData, i - 1);
+    const dataVenc = computeParcelaDate(primeiraData, i - 1, diaVenc);
     parcelas.push({
       numero: i,
       data_vencimento: dataVenc,
@@ -237,11 +258,12 @@ export function computeParcelasFromEnrollment(enrollment: StudentEnrollment): Pa
   const primeiraData = enrollment.data_vencimento?.slice(0, 10);
   if (n <= 0 || !primeiraData) return [];
 
+  const diaVenc = (enrollment as { dia_vencimento_parcelas?: number | null }).dia_vencimento_parcelas ?? null;
   const parcelas: ParcelaItem[] = [];
   const hoje = HOJE();
 
   for (let i = 1; i <= n; i++) {
-    const dataVenc = addMonths(primeiraData, i - 1);
+    const dataVenc = computeParcelaDate(primeiraData, i - 1, diaVenc);
     parcelas.push({
       numero: i,
       data_vencimento: dataVenc,
@@ -497,7 +519,8 @@ export async function darBaixa(
   if (!student) return false;
   const primeiraData = student.data_vencimento?.slice(0, 10);
   if (!primeiraData) return false;
-  const dataVenc = addMonths(primeiraData, parcelaNumero - 1);
+  const diaVenc = (student as { dia_vencimento_parcelas?: number | null }).dia_vencimento_parcelas ?? null;
+  const dataVenc = computeParcelaDate(primeiraData, parcelaNumero - 1, diaVenc);
   const res = await insertFinancePayment({
     student_id: studentId,
     parcela_numero: parcelaNumero,
@@ -859,7 +882,8 @@ export async function darBaixaEnrollment(
   if (!enrollment) return false;
   const primeiraData = enrollment.data_vencimento?.slice(0, 10);
   if (!primeiraData) return false;
-  const dataVenc = addMonths(primeiraData, parcelaNumero - 1);
+  const diaVenc = (enrollment as { dia_vencimento_parcelas?: number | null }).dia_vencimento_parcelas ?? null;
+  const dataVenc = computeParcelaDate(primeiraData, parcelaNumero - 1, diaVenc);
   const res = await insertFinancePayment({
     student_id: studentId,
     parcela_numero: parcelaNumero,
@@ -1050,7 +1074,8 @@ export async function importBaixas(rows: ImportRow[]): Promise<{ ok: number; err
       errors.push(`Aluno ${aluno.name} sem data de vencimento`);
       continue;
     }
-    const dataVenc = addMonths(primeiraData, row.parcela_paga - 1);
+    const diaVencAluno = (aluno as { dia_vencimento_parcelas?: number | null }).dia_vencimento_parcelas ?? null;
+    const dataVenc = computeParcelaDate(primeiraData, row.parcela_paga - 1, diaVencAluno);
     const dataPag = row.data_pagamento?.slice(0, 10) || HOJE();
     const res = await insertFinancePayment({
       student_id: aluno.id,

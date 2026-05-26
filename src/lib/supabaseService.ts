@@ -839,7 +839,7 @@ export async function insertFinancePayment(payment: Omit<StudentFinancePaymentRo
       valor_pago: payment.valor_pago,
       data_vencimento: payment.data_vencimento,
       data_pagamento: payment.data_pagamento,
-    }, { onConflict: 'student_id,parcela_numero' })
+    }, { onConflict: 'student_id,enrollment_id,parcela_numero' })
     .select()
     .single();
   if (error) {
@@ -1730,6 +1730,7 @@ export interface ExamQuestionRow {
   options: string[];
   correct_answer: number;
   difficulty?: string;
+  image_url?: string | null;
 }
 export async function getQuestionsByDisciplina(disciplinaId: string): Promise<ExamQuestionRow[]> {
   const { data, error } = await supabase
@@ -1789,6 +1790,7 @@ export interface QuestionItemForExam {
   points: number;
   difficulty: 'facil' | 'medio' | 'dificil';
   createdAt: number;
+  imageUrl?: string | null;
 }
 
 /** Linha bruta de exam_questions retornada pelo Supabase */
@@ -1800,6 +1802,7 @@ interface ExamQuestionDbRow {
   correct_answer: number;
   difficulty?: string;
   created_at?: string;
+  image_url?: string | null;
 }
 
 function mapExamQuestionRowToItem(r: ExamQuestionDbRow): QuestionItemForExam {
@@ -1813,7 +1816,8 @@ function mapExamQuestionRowToItem(r: ExamQuestionDbRow): QuestionItemForExam {
     correctAnswer: r.correct_answer,
     points: 1,
     difficulty: mapDifficultyFromDb(r.difficulty),
-    createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()
+    createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
+    imageUrl: r.image_url ?? null
   };
 }
 
@@ -1826,15 +1830,43 @@ export async function getAllExamQuestions(): Promise<QuestionItemForExam[]> {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Faz upload de imagem para uma questão de prova.
+ * Reutiliza o bucket público "photos", em uma subpasta "exam-questions/".
+ */
+export const MAX_QUESTION_IMAGE_SIZE_MB = 4;
+const MAX_QUESTION_IMAGE_SIZE_BYTES = MAX_QUESTION_IMAGE_SIZE_MB * 1024 * 1024;
+
+export async function uploadExamQuestionImage(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('O arquivo deve ser uma imagem (JPG, PNG, WEBP, etc.).');
+  }
+  if (file.size > MAX_QUESTION_IMAGE_SIZE_BYTES) {
+    throw new Error(`A imagem deve ter no máximo ${MAX_QUESTION_IMAGE_SIZE_MB}MB. Tamanho atual: ${(file.size / 1024 / 1024).toFixed(1)}MB.`);
+  }
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
+  const path = `exam-questions/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const { data, error } = await supabase.storage
+    .from(PHOTOS_BUCKET)
+    .upload(path, file, { upsert: false, contentType: file.type });
+  if (error) {
+    console.error('Erro ao fazer upload da imagem da questão:', error);
+    throw new Error(error.message || 'Falha no upload. Verifique se o bucket "photos" existe e é público.');
+  }
+  const { data: urlData } = supabase.storage.from(PHOTOS_BUCKET).getPublicUrl(data.path);
+  return urlData.publicUrl;
+}
+
 /** Salvar ou atualizar questão no Supabase (exam_questions) */
 export async function upsertExamQuestion(question: QuestionItemForExam): Promise<QuestionItemForExam | null> {
   const correctAnswer = typeof question.correctAnswer === 'string' ? parseInt(question.correctAnswer, 10) : (question.correctAnswer ?? 0);
-  const payload = {
+  const payload: Record<string, unknown> = {
     disciplina_id: question.disciplinaId,
     question: question.question,
     options: question.options && question.options.length > 0 ? question.options : ['', '', '', ''],
     correct_answer: Number.isNaN(correctAnswer) ? 0 : correctAnswer,
-    difficulty: mapDifficultyToDb(question.difficulty)
+    difficulty: mapDifficultyToDb(question.difficulty),
+    image_url: question.imageUrl ?? null
   };
   const isUuid = question.id && UUID_REGEX.test(question.id);
   let row: ExamQuestionDbRow | null = null;
@@ -1853,8 +1885,16 @@ export async function upsertExamQuestion(question: QuestionItemForExam): Promise
 
 /** Excluir questão do Supabase */
 export async function deleteExamQuestion(id: string): Promise<boolean> {
-  const { error } = await supabase.from('exam_questions').delete().eq('id', id);
+  const { data, error } = await supabase
+    .from('exam_questions')
+    .delete()
+    .eq('id', id)
+    .select('id');
   if (error) { console.error('Erro ao excluir questão:', error); return false; }
+  if (!data || data.length === 0) {
+    console.error('Exclusão da questão não afetou nenhuma linha (verifique RLS de exam_questions).');
+    return false;
+  }
   return true;
 }
 

@@ -876,6 +876,20 @@ export default function FinanceiroAlunosPage() {
                     {santanderStatus.workspaces && !santanderStatus.workspaces.ok && (
                       <li className="text-red-600">Workspaces: {santanderStatus.workspaces.error}</li>
                     )}
+                    {santanderStatus.tables && (
+                      <li>
+                        Tabelas Supabase:{' '}
+                        <span className={santanderStatus.tables.pix_charges ? '' : 'text-red-600 font-semibold'}>
+                          pix_charges {santanderStatus.tables.pix_charges ? '✓' : '✗'}
+                        </span>{' '}·{' '}
+                        <span className={santanderStatus.tables.boleto_charges ? '' : 'text-red-600 font-semibold'}>
+                          boleto_charges {santanderStatus.tables.boleto_charges ? '✓' : '✗'}
+                        </span>{' '}·{' '}
+                        <span className={santanderStatus.tables.bank_charges ? '' : 'text-amber-600 font-semibold'}>
+                          bank_charges {santanderStatus.tables.bank_charges ? '✓' : '✗ (rode supabase-santander-prep.sql)'}
+                        </span>
+                      </li>
+                    )}
                   </ul>
                 ) : (
                   <p className="text-red-600">{santanderStatus.config.error}</p>

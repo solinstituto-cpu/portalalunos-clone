@@ -82,15 +82,20 @@ export async function POST(req: Request): Promise<Response> {
     data_pagamento: now.slice(0, 10),
   };
 
-  await supabase.from('student_finance_payments').insert({
-    student_id: paymentRow.student_id,
-    enrollment_id: paymentRow.enrollment_id ?? null,
-    parcela_numero: paymentRow.parcela_numero,
-    valor_parcela: paymentRow.valor_parcela,
-    valor_pago: paymentRow.valor_pago,
-    data_vencimento: paymentRow.data_vencimento,
-    data_pagamento: paymentRow.data_pagamento,
-  });
+  await supabase
+    .from('student_finance_payments')
+    .upsert(
+      {
+        student_id: paymentRow.student_id,
+        enrollment_id: paymentRow.enrollment_id ?? null,
+        parcela_numero: paymentRow.parcela_numero,
+        valor_parcela: paymentRow.valor_parcela,
+        valor_pago: paymentRow.valor_pago,
+        data_vencimento: paymentRow.data_vencimento,
+        data_pagamento: paymentRow.data_pagamento,
+      },
+      { onConflict: 'student_id,enrollment_id,parcela_numero' }
+    );
 
   return new Response(JSON.stringify({ received: true }), {
     status: 200,

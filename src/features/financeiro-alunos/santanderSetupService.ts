@@ -67,6 +67,13 @@ export type SantanderStatusResponse = {
     currentExists?: boolean | null;
     error?: string;
   };
+  tables?: {
+    bank_charges: boolean;
+    bank_webhook_events: boolean;
+    pix_charges: boolean;
+    boleto_charges: boolean;
+    errors: string[];
+  };
   checklist?: Record<string, boolean>;
   error?: string;
 };

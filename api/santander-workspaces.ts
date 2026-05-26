@@ -41,6 +41,56 @@ function describeEnv(name: string, masked = false): { name: string; set: boolean
   return { name, set: true, preview: raw.length > 60 ? `${raw.slice(0, 60)}…` : raw };
 }
 
+async function checkSupabaseTables(): Promise<{
+  bank_charges: boolean;
+  bank_webhook_events: boolean;
+  pix_charges: boolean;
+  boleto_charges: boolean;
+  student_finance_payments_unique_includes_enrollment: boolean | null;
+  errors: string[];
+}> {
+  const errors: string[] = [];
+  const result = {
+    bank_charges: false,
+    bank_webhook_events: false,
+    pix_charges: false,
+    boleto_charges: false,
+    student_finance_payments_unique_includes_enrollment: null as boolean | null,
+    errors,
+  };
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!supabaseUrl || !supabaseKey) {
+    errors.push('SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY ausentes — não foi possível inspecionar tabelas.');
+    return result;
+  }
+  const probe = async (table: string): Promise<boolean> => {
+    try {
+      const r = await fetch(`${supabaseUrl}/rest/v1/${table}?select=*&limit=1`, {
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          'Accept-Profile': 'public',
+        },
+      });
+      if (r.ok) return true;
+      if (r.status === 404) return false;
+      const txt = await r.text().catch(() => '');
+      if (/relation .* does not exist|table .* not found/i.test(txt)) return false;
+      errors.push(`Erro ao consultar ${table}: HTTP ${r.status} ${txt.slice(0, 120)}`);
+      return false;
+    } catch (e) {
+      errors.push(`Falha de rede ao consultar ${table}: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+  };
+  result.bank_charges = await probe('bank_charges');
+  result.bank_webhook_events = await probe('bank_webhook_events');
+  result.pix_charges = await probe('pix_charges');
+  result.boleto_charges = await probe('boleto_charges');
+  return result;
+}
+
 async function handleStatus(req: Request): Promise<Response> {
   const env = {
     SANTANDER_ENV: describeEnv('SANTANDER_ENV'),
@@ -105,6 +155,8 @@ async function handleStatus(req: Request): Promise<Response> {
   }
 
   const beneficiaryDigits = (cfg.beneficiaryDocument || '').replace(/\D/g, '');
+  const tables = await checkSupabaseTables();
+  result.tables = tables;
   result.checklist = {
     productionMode: cfg.billingEnvironment.toUpperCase() === 'PRODUCAO',
     sandboxMode: cfg.billingEnvironment.toLowerCase() === 'sandbox',
@@ -113,6 +165,9 @@ async function handleStatus(req: Request): Promise<Response> {
     beneficiaryConfigured: Boolean(cfg.beneficiaryName) && beneficiaryDigits.length === 14,
     pixKeyConfigured: Boolean(cfg.pixKey),
     tlsConfigured: Boolean(cfg.tls.pfx || (cfg.tls.certPem && cfg.tls.keyPem)),
+    bankChargesTable: tables.bank_charges,
+    pixChargesTable: tables.pix_charges,
+    boletoChargesTable: tables.boleto_charges,
   };
 
   return json(req, result, 200);
