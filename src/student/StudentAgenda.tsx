@@ -3,7 +3,7 @@ import { getCurrentUser } from '../lib/storage';
 import { 
   getEvents, getDisciplinas, getTurmas, getTeachers,
   getPortalStudentEnrollments, getCourses, getRooms, eventMatchesStudentEnrollments,
-  type EventItem, type DisciplinaItem, type TurmaItem, type TeacherItem, type StudentEnrollment
+  type EventItem, type DisciplinaItem, type TurmaItem, type TeacherItem, type StudentEnrollment,
 } from '../lib/supabaseService';
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import { useTheme } from '../contexts/ThemeContext';
@@ -74,6 +74,7 @@ export default function StudentAgenda() {
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [agendaStartHour, setAgendaStartHour] = useState(7);
   const [agendaEndHour, setAgendaEndHour] = useState(22);
+  const [studentEnrollments, setStudentEnrollments] = useState<StudentEnrollment[]>([]);
   const { theme } = useTheme();
   const isDark = theme === 'dark';
 
@@ -103,6 +104,8 @@ export default function StudentAgenda() {
         getRooms(),
         getSchoolSettings()
       ]);
+
+      setStudentEnrollments(enrollments);
 
       setDisciplinas(disciplinasData);
       setTurmas(turmasData);
@@ -202,6 +205,15 @@ export default function StudentAgenda() {
     const courseName = turma?.course_id ? courses.find(c => c.id === turma.course_id)?.name : courses.find(c => c.id === event.course_id)?.name;
     const roomName = rooms.find(r => r.id === event.room_id)?.name;
     return { disciplina, turma, teacher, courseName: courseName ?? null, roomName: roomName ?? null };
+  };
+
+  const buildEventHoverTitle = (event: EventItem, disciplinaName?: string) => {
+    const lines = [
+      event.title,
+      disciplinaName,
+      `${formatTime(event.start_time)} - ${formatTime(event.end_time)}`,
+    ].filter(Boolean);
+    return lines.join('\n');
   };
 
   const formatDate = (isoString: string) => {
@@ -350,7 +362,7 @@ export default function StudentAgenda() {
                           const colors = typeColors[event.modality || 'presencial'] || typeColors.presencial;
                           const canJoin = canJoinOnlineClass(event);
                           const { disciplina } = getEventInfo(event);
-                          const detailTitle = [event.title, disciplina?.name, formatTime(event.start_time) + ' - ' + formatTime(event.end_time)].filter(Boolean).join(' · ');
+                          const detailTitle = buildEventHoverTitle(event, disciplina?.name);
                           
                           return (
                             <div
@@ -435,6 +447,7 @@ export default function StudentAgenda() {
                     <div className="space-y-0.5 mt-0.5">
                       {toShow.map((event) => {
                         const colors = typeColors[event.modality || 'presencial'] || typeColors.presencial;
+                        const { disciplina } = getEventInfo(event);
                         return (
                           <div
                             key={event.id}
@@ -443,7 +456,7 @@ export default function StudentAgenda() {
                             className={`p-1 rounded text-white text-[11px] cursor-pointer truncate ${colors.bg} hover:opacity-90`}
                             onClick={() => setSelectedEvent(event)}
                             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedEvent(event); } }}
-                            title={event.title}
+                            title={buildEventHoverTitle(event, disciplina?.name)}
                           >
                             {event.title}
                           </div>

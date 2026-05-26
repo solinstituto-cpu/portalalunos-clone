@@ -28,11 +28,18 @@ import type {
   BoletimData,
   HistoricoData,
   DeclaracaoData,
+  DeclaracaoMatriculaPosData,
+  CertifyingInstitution,
+  DeclaracaoMatriculaPosTemplateConfig,
   AtestadoFrequenciaData,
   ContratoData,
   ContractTemplate,
   FichaMatriculaData,
   TermoQuitacaoData,
+  RequerimentoCancelamentoData,
+  RequerimentoCancelamentoOverrides,
+  TermoTrancamentoData,
+  TermoTrancamentoOverrides,
   AutorizacaoImagemData,
   DeclaracaoConclusaoData,
   CertificadoConclusaoData,
@@ -47,6 +54,19 @@ import { DEFAULT_ENROLLMENT_ATTENDANCE_TYPES, DEFAULT_ENROLLMENT_PROGRAM_TYPES }
 
 const CONTRACT_TEMPLATES_KEY = 'contract_templates';
 const SUPABASE_PAGE_SIZE = 1000;
+
+const MESES_EXTENSO = [
+  'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
+  'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+];
+
+function formatRequerimentoDateBr(isoOrDate: string | undefined): string {
+  if (!isoOrDate) return '';
+  const raw = String(isoOrDate).slice(0, 10);
+  const [y, m, d] = raw.split('-');
+  if (!y || !m || !d) return '';
+  return `${d}/${m}/${y}`;
+}
 
 // Interfaces auxiliares para Supabase
 interface SupabaseUser {
@@ -124,6 +144,7 @@ const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
 ];
 const DEFAULT_AGENDA_EVENT_STATUSES: AgendaStatusConfig[] = [
+  { value: 'pendente', label: 'Não definido', color: '#94a3b8' },
   { value: 'agendado', label: 'Agendada', color: '#f59e0b' },
   { value: 'concluido', label: 'Aula dada', color: '#16a34a' },
   { value: 'cancelado', label: 'Cancelada', color: '#ef4444' },
@@ -332,7 +353,97 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
   );
   normalized.enrollment_attendance_types =
     dedupeEnrollmentTypeConfig(attendanceTypes.length > 0 ? attendanceTypes : [...DEFAULT_ENROLLMENT_ATTENDANCE_TYPES]);
+  const certRaw = (data as { certifying_institutions?: unknown }).certifying_institutions;
+  if (typeof certRaw === 'string') {
+    try {
+      const arr = JSON.parse(certRaw);
+      normalized.certifying_institutions = Array.isArray(arr) ? (arr as CertifyingInstitution[]) : [];
+    } catch {
+      normalized.certifying_institutions = [];
+    }
+  } else if (Array.isArray(certRaw)) {
+    normalized.certifying_institutions = certRaw as CertifyingInstitution[];
+  } else {
+    normalized.certifying_institutions = [];
+  }
+  const tplRaw = (data as { declaracao_matricula_pos_template?: unknown }).declaracao_matricula_pos_template;
+  if (typeof tplRaw === 'string') {
+    try {
+      normalized.declaracao_matricula_pos_template = JSON.parse(tplRaw) as DeclaracaoMatriculaPosTemplateConfig;
+    } catch {
+      normalized.declaracao_matricula_pos_template = undefined;
+    }
+  } else if (tplRaw && typeof tplRaw === 'object') {
+    normalized.declaracao_matricula_pos_template = tplRaw as DeclaracaoMatriculaPosTemplateConfig;
+  }
   return normalized;
+}
+
+export const DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE: DeclaracaoMatriculaPosTemplateConfig = {
+  document_title: 'Declaração de Matrícula',
+  body:
+    'Declaramos para os devidos fins que {{NOME_ALUNO}}, inscrito(a) sob o número: {{CODIGO_MATRICULA_ALUNO}}, portador(a) do CPF: {{CPF_ALUNO}}, é aluno(a) regularmente matriculado(a) no Curso de Pós-Graduação em {{CURSO_MATRICULADO}} da {{INSTITUICAO_NOME}}, CNPJ. {{INSTITUICAO_CNPJ}}, {{INSTITUICAO_PORTARIA_MEC}}. As aulas são ministradas no {{POLO_TEXTO}} {{POLO_NOME}}.',
+  line_workload: 'O curso tem carga horária total de {{CARGA_HORARIA}}.',
+  line_start: 'Curso iniciado em: {{DATA_INICIO_ALUNO_TURMA}}',
+  line_duration: 'Duração prevista: {{DURACAO_PREVISTA}}',
+  closing: 'Sem mais,',
+  polo_text: 'polo Vila Azevedo – SP, denominado',
+  polo_name: '{{RAZAO_SOCIAL_POLO}}',
+  director_title: 'Diretor do Sol Instituto Terapêutico',
+};
+
+export function resolveDeclaracaoMatriculaPosTemplate(
+  school: SchoolSettings | null
+): DeclaracaoMatriculaPosTemplateConfig {
+  const t = school?.declaracao_matricula_pos_template;
+  if (!t || typeof t !== 'object') return { ...DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE };
+  return {
+    ...DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE,
+    ...t,
+    document_title: String(t.document_title || DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.document_title),
+    body: String(t.body || DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.body),
+    line_workload: String(t.line_workload ?? DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.line_workload),
+    line_start: String(t.line_start ?? DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.line_start),
+    line_duration: String(t.line_duration ?? DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.line_duration),
+    closing: String(t.closing ?? DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.closing),
+    polo_text: String(t.polo_text ?? DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.polo_text),
+    polo_name: String(t.polo_name ?? DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.polo_name),
+    director_title: String(t.director_title ?? DEFAULT_DECLARACAO_MATRICULA_POS_TEMPLATE.director_title),
+  };
+}
+
+export function resolveCertifyingInstitutions(school: SchoolSettings | null): CertifyingInstitution[] {
+  const list = school?.certifying_institutions;
+  return Array.isArray(list) ? list.filter((i) => i?.id && i?.name) : [];
+}
+
+export function applyDocumentPlaceholders(text: string, vars: Record<string, string>): string {
+  let out = text;
+  for (const [key, value] of Object.entries(vars)) {
+    out = out.split(`{{${key}}}`).join(value ?? '');
+  }
+  return out;
+}
+
+export async function saveDeclaracaoMatriculaPosSettings(
+  schoolId: string,
+  data: {
+    certifying_institutions: CertifyingInstitution[];
+    declaracao_matricula_pos_template: DeclaracaoMatriculaPosTemplateConfig;
+  }
+): Promise<boolean> {
+  const { error } = await supabase
+    .from('school_settings')
+    .update({
+      certifying_institutions: JSON.stringify(data.certifying_institutions),
+      declaracao_matricula_pos_template: JSON.stringify(data.declaracao_matricula_pos_template),
+    })
+    .eq('id', schoolId);
+  if (error) {
+    console.error('Erro ao salvar declaração pós:', error);
+    return false;
+  }
+  return true;
 }
 
 export async function updateSchoolSettings(settings: Partial<SchoolSettings>): Promise<boolean> {
@@ -1225,6 +1336,110 @@ export async function buildHistoricoData(studentId: string, context?: DocumentCo
   };
 }
 
+export async function buildDeclaracaoMatriculaPosData(
+  studentId: string,
+  institutionId: string,
+  context?: DocumentContext
+): Promise<DeclaracaoMatriculaPosData | null> {
+  const school = await getSchoolSettings();
+  const institutions = resolveCertifyingInstitutions(school);
+  const institution = institutions.find((i) => i.id === institutionId);
+  if (!institution) return null;
+
+  const { data: user } = await supabase.from('users').select('*').eq('id', studentId).single();
+  if (!user) return null;
+
+  const extraData = await getStudentExtraData(studentId);
+  const student = await getStudent(studentId);
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+  const { data: disciplinas } = await supabase.from('disciplinas').select('*');
+
+  let enrollment: {
+    data_inicio_prevista?: string;
+    created_at?: string;
+    duracao_meses?: number | string | null;
+  } | null = null;
+  if (courseId && turmaId) {
+    const { data: enrollmentData } = await supabase
+      .from('student_enrollments')
+      .select('data_inicio_prevista, created_at, duracao_meses')
+      .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+      .eq('course_id', courseId)
+      .eq('turma_id', turmaId)
+      .maybeSingle();
+    if (enrollmentData) enrollment = enrollmentData;
+  }
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
+    student,
+    courseId,
+    turmaId,
+    enrollmentMini: enrollmentMini ?? { disciplina_ids: [], matricula_curso: null },
+    course,
+    allDisciplinas: (disciplinas as SupabaseDisciplina[] | null) || [],
+  });
+
+  const courseDisciplinas =
+    (disciplinas as SupabaseDisciplina[] | null)?.filter((d: SupabaseDisciplina) => d.course_id === courseId) || [];
+  const cargaHoraria = courseDisciplinas.reduce((s: number, d: { hours?: number }) => s + (d.hours || 0), 0);
+  const workloadLabel = `${resolveCourseWorkloadHours(course?.workload_hours, cargaHoraria)} horas`;
+
+  const dataInicioRaw = enrollment?.data_inicio_prevista || enrollment?.created_at;
+  const enrollmentStartDate = formatRequerimentoDateBr(
+    typeof dataInicioRaw === 'string' ? dataInicioRaw.slice(0, 10) : undefined
+  );
+  const duracaoPrevista =
+    formatDuracaoMesesContratoLabel(enrollment?.duracao_meses) || '_______________';
+
+  const poloSchoolName =
+    school?.name?.trim() || 'Sol Instituto - Escola de Formação Profissional LTDA.';
+  const template = resolveDeclaracaoMatriculaPosTemplate(school);
+
+  const templateVars: Record<string, string> = {
+    NOME_ALUNO: user.name,
+    CPF_ALUNO: extraData?.cpf || user.cpf || '_______________',
+    CODIGO_MATRICULA_ALUNO:
+      extraData?.matricula || generateMatricula(user.id, user.created_at),
+    CURSO_MATRICULADO: courseDisplayName,
+    TURMANOME: (turmas as SupabaseTurma[] | null)?.find((t) => t.id === turmaId)?.name || '—',
+    DATA_INICIO_ALUNO_TURMA: enrollmentStartDate || '_______________',
+    INSTITUICAO_NOME: institution.name,
+    INSTITUICAO_RAZAO: institution.legal_name || institution.name,
+    INSTITUICAO_CNPJ: institution.cnpj,
+    INSTITUICAO_PORTARIA_MEC: institution.mec_portaria,
+    POLO_TEXTO: template.polo_text,
+    POLO_NOME: applyDocumentPlaceholders(template.polo_name, { RAZAO_SOCIAL_POLO: poloSchoolName }),
+    RAZAO_SOCIAL_POLO: poloSchoolName,
+    CARGA_HORARIA: workloadLabel,
+    DURACAO_PREVISTA: duracaoPrevista,
+  };
+
+  const now = new Date();
+  const issueLocation = school?.city?.trim() || 'São Paulo';
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    institution,
+    school_logo: school?.logo_url,
+    template,
+    template_vars: templateVars,
+    director_name: school?.director_name || 'Rogério Fernando dos Santos',
+    director_signature_url: school?.director_signature_url,
+    issue_location: issueLocation,
+    issue_day: now.getDate(),
+    issue_month: MESES_EXTENSO[now.getMonth()],
+    issue_year: now.getFullYear(),
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
 export async function buildDeclaracaoData(studentId: string, context?: DocumentContext): Promise<DeclaracaoData | null> {
   const { data: user } = await supabase
     .from('users')
@@ -1866,6 +2081,235 @@ export async function buildTermoQuitacaoData(studentId: string, context?: Docume
     school_logo: school?.logo_url,
     director_name: school?.director_name,
     director_signature_url: school?.director_signature_url,
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+export const REQUERIMENTO_CANCELAMENTO_OBS_PADRAO =
+  'Tendo o seu financeiro do restante das parcelas canceladas.';
+
+export const REQUERIMENTO_CANCELAMENTO_TX_TAXA_PADRAO = 'Quitada';
+
+type RequerimentoCancelamentoVariant = 'padrao' | 'tx_quitada';
+
+function formatRequerimentoMoney(n: number | null | undefined): string {
+  if (n == null || Number.isNaN(n)) return '';
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
+}
+
+export async function buildRequerimentoCancelamentoData(
+  studentId: string,
+  context?: DocumentContext,
+  overrides?: RequerimentoCancelamentoOverrides
+): Promise<RequerimentoCancelamentoData | null> {
+  return buildRequerimentoCancelamentoCore(studentId, context, overrides, 'padrao');
+}
+
+export async function buildRequerimentoCancelamentoTxQuitadaData(
+  studentId: string,
+  context?: DocumentContext,
+  overrides?: RequerimentoCancelamentoOverrides
+): Promise<RequerimentoCancelamentoData | null> {
+  return buildRequerimentoCancelamentoCore(studentId, context, overrides, 'tx_quitada');
+}
+
+async function buildRequerimentoCancelamentoCore(
+  studentId: string,
+  context?: DocumentContext,
+  overrides?: RequerimentoCancelamentoOverrides,
+  variant: RequerimentoCancelamentoVariant = 'padrao'
+): Promise<RequerimentoCancelamentoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const student = await getStudent(studentId);
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+
+  let enrollment: {
+    data_inicio_prevista?: string;
+    created_at?: string;
+    valor_matricula?: number | null;
+    enrollment_attendance_type?: string;
+    matricula_curso?: string | null;
+    disciplina_ids?: string[];
+  } | null = null;
+
+  if (courseId && turmaId) {
+    const { data: enrollmentData } = await supabase
+      .from('student_enrollments')
+      .select(
+        'data_inicio_prevista, created_at, valor_matricula, enrollment_attendance_type, matricula_curso, disciplina_ids'
+      )
+      .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+      .eq('course_id', courseId)
+      .eq('turma_id', turmaId)
+      .maybeSingle();
+    if (enrollmentData) enrollment = enrollmentData;
+  }
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  const { data: allDiscReq } = await supabase.from('disciplinas').select('*');
+  const enrollmentMiniReq = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
+    student,
+    courseId,
+    turmaId,
+    enrollmentMini: enrollmentMiniReq ?? { disciplina_ids: [], matricula_curso: null },
+    course,
+    allDisciplinas: (allDiscReq as SupabaseDisciplina[] | null) || [],
+  });
+
+  const attendanceTypes = resolveEnrollmentAttendanceTypes(school);
+  const attendanceId = normalizeEnrollmentAttendanceTypeId(enrollment?.enrollment_attendance_type);
+  const attendanceLabel = attendanceTypes.find((t) => t.id === attendanceId)?.name || attendanceId;
+
+  const dataInicioRaw = enrollment?.data_inicio_prevista || enrollment?.created_at;
+  const enrollmentStartDate = formatRequerimentoDateBr(
+    typeof dataInicioRaw === 'string' ? dataInicioRaw.slice(0, 10) : undefined
+  );
+
+  const courseLocal =
+    (turma?.name && String(turma.name).trim()) ||
+    (attendanceLabel && String(attendanceLabel).trim()) ||
+    (school?.city && String(school.city).trim()) ||
+    undefined;
+
+  const taxaDefault =
+    variant === 'tx_quitada'
+      ? REQUERIMENTO_CANCELAMENTO_TX_TAXA_PADRAO
+      : formatRequerimentoMoney(enrollment?.valor_matricula ?? undefined);
+
+  const now = new Date();
+  const issueLocation = school?.city?.trim() || 'São Paulo';
+  const fullAddress = school?.address
+    ? [school.address, school?.city, school?.state].filter(Boolean).join(' - ')
+    : '';
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    matricula: extraData?.matricula || generateMatricula(user.id, user.created_at),
+    enrollment_start_date: enrollmentStartDate || undefined,
+    course_name: courseDisplayName,
+    course_local: courseLocal,
+    motivo_cancelamento: overrides?.motivo_cancelamento?.trim() || undefined,
+    taxa_cancelamento: overrides?.taxa_cancelamento?.trim() || taxaDefault || undefined,
+    observacoes: overrides?.observacoes?.trim() || REQUERIMENTO_CANCELAMENTO_OBS_PADRAO,
+    school_name: school?.name || 'SOL INSTITUTO TERAPÊUTICO',
+    school_logo: school?.logo_url,
+    school_cnpj: school?.cnpj,
+    school_address: fullAddress || undefined,
+    issue_location: issueLocation,
+    issue_day: now.getDate(),
+    issue_month: MESES_EXTENSO[now.getMonth()],
+    issue_year: now.getFullYear(),
+    issue_date: now.toLocaleDateString('pt-BR'),
+  };
+}
+
+function formatSchoolLocationText(
+  school: SchoolSettings | null,
+  issueLocation: string
+): string {
+  const street = school?.address?.trim();
+  const city = school?.city?.trim() || issueLocation;
+  if (street && city) return `${street} em ${city}`;
+  if (street) return street;
+  if (city) return city;
+  return 'endereço não informado';
+}
+
+export async function buildTermoTrancamentoData(
+  studentId: string,
+  context?: DocumentContext,
+  overrides?: TermoTrancamentoOverrides
+): Promise<TermoTrancamentoData | null> {
+  const { data: user } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', studentId)
+    .single();
+  if (!user) return null;
+
+  const student = await getStudent(studentId);
+  const extraData = await getStudentExtraData(studentId);
+  const school = await getSchoolSettings();
+
+  const { data: courses } = await supabase.from('courses').select('*');
+  const { data: turmas } = await supabase.from('turmas').select('*');
+
+  const courseId = context?.course_id ?? user.course_id;
+  const turmaId = context?.turma_id ?? user.turma_id;
+
+  let enrollment: { data_inicio_prevista?: string; created_at?: string } | null = null;
+  if (courseId && turmaId) {
+    const { data: enrollmentData } = await supabase
+      .from('student_enrollments')
+      .select('data_inicio_prevista, created_at')
+      .or(`student_id.eq.${studentId},user_id.eq.${studentId}`)
+      .eq('course_id', courseId)
+      .eq('turma_id', turmaId)
+      .maybeSingle();
+    if (enrollmentData) enrollment = enrollmentData;
+  }
+
+  const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
+  const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
+
+  const { data: allDisc } = await supabase.from('disciplinas').select('*');
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
+    student,
+    courseId,
+    turmaId,
+    enrollmentMini: enrollmentMini ?? { disciplina_ids: [], matricula_curso: null },
+    course,
+    allDisciplinas: (allDisc as SupabaseDisciplina[] | null) || [],
+  });
+
+  const dataInicioRaw = enrollment?.data_inicio_prevista || enrollment?.created_at;
+  const enrollmentStartDate = formatRequerimentoDateBr(
+    typeof dataInicioRaw === 'string' ? dataInicioRaw.slice(0, 10) : undefined
+  );
+
+  const now = new Date();
+  const issueLocation = school?.city?.trim() || 'São Paulo';
+  const schoolDisplayName = school?.name?.trim() || 'SOL INSTITUTO TERAPÊUTICO';
+  const schoolLegalName =
+    school?.name?.trim() || 'Sol Instituto - Escola de Formação Profissional LTDA.';
+
+  return {
+    student_id: user.id,
+    student_name: user.name,
+    student_cpf: extraData?.cpf || user.cpf,
+    course_name: courseDisplayName,
+    turma_name: turma?.name || 'Não informado',
+    enrollment_start_date: enrollmentStartDate || undefined,
+    periodo_trancamento: overrides?.periodo_trancamento?.trim() || undefined,
+    motivo_trancamento: overrides?.motivo_trancamento?.trim() || undefined,
+    school_name: schoolDisplayName,
+    school_legal_name: schoolLegalName,
+    school_cnpj: school?.cnpj,
+    school_logo: school?.logo_url,
+    school_location_text: formatSchoolLocationText(school, issueLocation),
+    issue_location: issueLocation,
+    issue_day: now.getDate(),
+    issue_month: MESES_EXTENSO[now.getMonth()],
+    issue_year: now.getFullYear(),
     issue_date: now.toLocaleDateString('pt-BR'),
   };
 }
@@ -2646,7 +3090,7 @@ export async function buildDocumentData(
   studentId: string,
   options?: { modalidade?: string },
   context?: DocumentContext
-): Promise<CarteirinhaData | BoletimData | HistoricoData | DeclaracaoData | AtestadoFrequenciaData | ContratoData | FichaMatriculaData | TermoQuitacaoData | AutorizacaoImagemData | DeclaracaoConclusaoData | CertificadoConclusaoData | PlanoEstudosData | FichaCadastralData | null> {
+): Promise<CarteirinhaData | BoletimData | HistoricoData | DeclaracaoData | AtestadoFrequenciaData | ContratoData | FichaMatriculaData | TermoQuitacaoData | RequerimentoCancelamentoData | TermoTrancamentoData | AutorizacaoImagemData | DeclaracaoConclusaoData | CertificadoConclusaoData | PlanoEstudosData | FichaCadastralData | null> {
   switch (type) {
     case 'carteirinha':
       return await buildCarteirinhaData(studentId, context);
@@ -2656,6 +3100,8 @@ export async function buildDocumentData(
       return await buildHistoricoData(studentId, context);
     case 'declaracao':
       return await buildDeclaracaoData(studentId, context);
+    case 'declaracao_matricula_pos':
+      return null;
     case 'atestado':
       return await buildAtestadoData(studentId, context);
     case 'contrato':
@@ -2664,6 +3110,13 @@ export async function buildDocumentData(
       return await buildFichaMatriculaData(studentId, context);
     case 'termo_quitacao':
       return await buildTermoQuitacaoData(studentId, context);
+    case 'requerimento_cancelamento':
+      return await buildRequerimentoCancelamentoData(studentId, context);
+    case 'requerimento_cancelamento_tx_quitada':
+      return await buildRequerimentoCancelamentoTxQuitadaData(studentId, context);
+    case 'termo_trancamento':
+    case 'termo_trancamento_ped_fin':
+      return await buildTermoTrancamentoData(studentId, context);
     case 'autorizacao_imagem':
       return await buildAutorizacaoImagemData(studentId, context);
     case 'declaracao_conclusao':

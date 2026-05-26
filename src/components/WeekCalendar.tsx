@@ -84,6 +84,319 @@ function eventCardStyle(event: CalendarEvent): { className: string; style?: Reac
   return { className: typeColors[event.type] || 'bg-purple-500', style: undefined };
 }
 
+function openMeetLink(e: React.MouseEvent, url: string) {
+  e.preventDefault();
+  e.stopPropagation();
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+const portalChipButtonClass =
+  'pointer-events-auto inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold shadow-[0_2px_8px_rgba(0,0,0,0.35)] ring-2 ring-white border cursor-pointer shrink-0';
+
+/** Botão de link da aula — no portal usa fundo branco/sky para contraste no card colorido */
+function MeetLinkButton({
+  meetLink,
+  portalMode,
+  variant = 'card',
+}: {
+  meetLink?: string;
+  portalMode: boolean;
+  variant?: 'card' | 'inline' | 'chip';
+}) {
+  const url = meetLink?.trim();
+  if (!url) return null;
+
+  if (variant === 'inline') {
+    return (
+      <button
+        type="button"
+        className={
+          portalMode
+            ? 'inline-flex items-center gap-1.5 mt-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 text-white shadow-md hover:bg-sky-700 ring-2 ring-sky-200 border-0 cursor-pointer'
+            : 'inline-flex items-center gap-1 mt-1 text-sm text-blue-600 hover:text-blue-800 hover:underline bg-transparent border-0 cursor-pointer p-0'
+        }
+        title="Abrir link da aula"
+        onClick={(e) => openMeetLink(e, url)}
+      >
+        🔗 Abrir link da aula
+      </button>
+    );
+  }
+
+  if (variant === 'chip') {
+    return (
+      <button
+        type="button"
+        className={`${portalChipButtonClass} bg-white text-sky-800 hover:bg-sky-50 hover:text-sky-900 border-sky-200/80`}
+        title="Abrir link da aula"
+        onClick={(e) => openMeetLink(e, url)}
+      >
+        <span aria-hidden>🔗</span>
+        <span>Link</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className={
+        portalMode
+          ? `absolute bottom-1.5 right-1.5 z-10 ${portalChipButtonClass} bg-white text-sky-800 hover:bg-sky-50 hover:text-sky-900 border-sky-200/80`
+          : 'absolute bottom-1 right-1 p-1 bg-white/25 hover:bg-white/40 rounded text-xs'
+      }
+      title="Abrir link da aula"
+      onClick={(e) => openMeetLink(e, url)}
+    >
+      {portalMode ? (
+        <>
+          <span aria-hidden>🔗</span>
+          <span>Link</span>
+        </>
+      ) : (
+        '🔗'
+      )}
+    </button>
+  );
+}
+
+function PortalStudentsButton({ onClick }: { onClick: (e: React.MouseEvent) => void }) {
+  return (
+    <button
+      type="button"
+      className={`${portalChipButtonClass} bg-white text-violet-900 hover:bg-violet-50 border-violet-200/80`}
+      title="Ver lista completa de alunos"
+      onClick={onClick}
+    >
+      <span aria-hidden>👥</span>
+      <span>Alunos</span>
+    </button>
+  );
+}
+
+function PortalCardActionBar({
+  event,
+  hasLink,
+  getEventStudentNames,
+  onStudentsClick,
+}: {
+  event: CalendarEvent;
+  hasLink: boolean;
+  getEventStudentNames?: (event: CalendarEvent) => string[];
+  onStudentsClick?: (e: React.MouseEvent, event: CalendarEvent) => void;
+}) {
+  const showStudents = Boolean(getEventStudentNames && onStudentsClick);
+  if (!hasLink && !showStudents) return null;
+
+  return (
+    <div className="absolute bottom-1.5 left-1.5 right-1.5 z-10 flex justify-end items-center gap-1 flex-wrap pointer-events-none">
+      {showStudents && (
+        <PortalStudentsButton
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onStudentsClick?.(e, event);
+          }}
+        />
+      )}
+      {hasLink && <MeetLinkButton meetLink={event.meetLink} portalMode variant="chip" />}
+    </div>
+  );
+}
+
+type CalendarEventCardProps = {
+  event: CalendarEvent;
+  density: 'week' | 'month';
+  portalMode: boolean;
+  draggable: boolean;
+  getEventStudentNames?: (event: CalendarEvent) => string[];
+  onFrequencia?: (event: CalendarEvent) => void;
+  onEdit?: (event: CalendarEvent) => void;
+  onDelete?: (id: string) => void;
+  statusLabels: Record<string, string>;
+  statusColors: Record<string, string>;
+  onCardClick: (event: CalendarEvent) => void;
+  onPortalStudentsClick: (e: React.MouseEvent, event: CalendarEvent) => void;
+  onDragStart?: (e: React.DragEvent) => void;
+  onDragEnd?: () => void;
+};
+
+function CalendarEventCard({
+  event,
+  density,
+  portalMode,
+  draggable,
+  getEventStudentNames,
+  onFrequencia,
+  onEdit,
+  onDelete,
+  statusLabels,
+  statusColors,
+  onCardClick,
+  onPortalStudentsClick,
+  onDragStart,
+  onDragEnd,
+}: CalendarEventCardProps) {
+  const isMonth = density === 'month';
+  const start = new Date(event.start);
+  const end = new Date(event.end);
+  const hasLink = Boolean(event.meetLink?.trim());
+  const titleFull = [
+    event.title,
+    isMonth ? formatTime(start) : `${formatTime(start)} - ${formatTime(end)}`,
+    eventDetails(event, getEventStudentNames),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const cardStyle = eventCardStyle(event);
+  const statusKey = String(event.status || 'agendado');
+  const statusLabel = statusLabels[statusKey] || statusKey;
+  const statusColor = /^#[0-9A-Fa-f]{6}$/.test(statusColors[statusKey] || '')
+    ? statusColors[statusKey]
+    : '#ffffff';
+
+  const titleClass = isMonth ? 'text-[11px] leading-snug' : 'text-[13px] leading-snug';
+  const metaClass = isMonth ? 'text-[10px] leading-snug' : 'text-[12px] leading-snug';
+  const subMetaClass = isMonth ? 'text-[10px] leading-snug' : 'text-[11px] leading-snug';
+  const timeRowClass = isMonth ? 'text-[10px] mt-0.5' : 'text-[11px] mt-0.5';
+  const statusBadgeClass = isMonth
+    ? 'inline-flex items-center rounded-full px-1 py-0.5 text-[9px] font-semibold leading-none'
+    : 'inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none';
+  const actionBtnClass = isMonth
+    ? 'p-1 rounded text-[10px] font-medium'
+    : 'p-1.5 rounded text-xs font-medium';
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      className={`min-w-0 overflow-hidden rounded text-white cursor-pointer group relative hover:opacity-90 ${
+        isMonth ? 'p-1.5 min-h-[58px]' : 'p-2 min-h-[52px]'
+      } ${portalMode ? 'pb-9' : isMonth ? 'pb-8' : ''} ${draggable ? 'cursor-grab active:cursor-grabbing' : ''} ${cardStyle.className}`}
+      style={cardStyle.style}
+      onClick={() => onCardClick(event)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onCardClick(event);
+        }
+      }}
+      title={titleFull}
+    >
+      <div className={`font-medium truncate pr-1 ${titleClass}`}>{event.title}</div>
+      {event.teacherName && <div className={`opacity-95 truncate ${metaClass}`}>{event.teacherName}</div>}
+      {event.disciplinaName && (
+        <div className={`opacity-90 truncate ${subMetaClass}`}>
+          {event.disciplinaName}
+          {event.courseName ? ` • ${event.courseName}` : ''}
+        </div>
+      )}
+      <div className={`opacity-90 flex items-center gap-1 flex-wrap ${timeRowClass}`}>
+        <span>{formatTime(start)}</span>
+        <span className="opacity-90">•</span>
+        <span>{typeLabels[event.type] || event.type || 'Presencial'}</span>
+        {!portalMode && (
+          <>
+            <span className="opacity-90">•</span>
+            <span
+              className={statusBadgeClass}
+              style={{
+                backgroundColor: 'rgba(255, 255, 255, 0.9)',
+                color: statusColor,
+                border: `1px solid ${statusColor}66`,
+              }}
+            >
+              {statusLabel}
+            </span>
+          </>
+        )}
+      </div>
+      {portalMode ? (
+        <PortalCardActionBar
+          event={event}
+          hasLink={hasLink}
+          getEventStudentNames={getEventStudentNames}
+          onStudentsClick={onPortalStudentsClick}
+        />
+      ) : (
+        hasLink && <MeetLinkButton meetLink={event.meetLink} portalMode={false} variant="card" />
+      )}
+      {!portalMode && event.recordingLink?.trim() && (
+        <button
+          type="button"
+          className={`absolute p-1 bg-white/25 hover:bg-white/40 rounded text-xs ${
+            isMonth ? 'bottom-1 right-6' : 'bottom-1 right-7'
+          }`}
+          title="Link gravação da aula"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (event.recordingLink) window.open(event.recordingLink, '_blank', 'noopener,noreferrer');
+          }}
+        >
+          🎬
+        </button>
+      )}
+      {!portalMode && (
+        <div
+          className={`absolute flex gap-0.5 ${
+            isMonth
+              ? 'top-0.5 right-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
+              : 'top-1 right-1 opacity-0 group-hover:opacity-100'
+          }`}
+        >
+          {onFrequencia && (
+            <button
+              type="button"
+              disabled={isLessonCancelled(event)}
+              className={`${actionBtnClass} ${
+                isLessonCancelled(event)
+                  ? 'opacity-40 cursor-not-allowed bg-white/15'
+                  : 'bg-white/25 hover:bg-white/40'
+              }`}
+              title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isLessonCancelled(event)) onFrequencia(event);
+              }}
+            >
+              {isMonth ? '👥' : '👥 Alunos'}
+            </button>
+          )}
+          <button
+            type="button"
+            className={`${actionBtnClass} bg-white/25 hover:bg-white/40`}
+            title="Editar"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onEdit?.(event);
+            }}
+          >
+            {isMonth ? '✏️' : '✏️ Editar'}
+          </button>
+          <button
+            type="button"
+            className={`${actionBtnClass} bg-white/25 hover:bg-red-500/80`}
+            title="Excluir"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onDelete?.(event.id);
+            }}
+          >
+            {isMonth ? '🗑️' : '🗑️ Excluir'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function WeekCalendar({
   events,
   weekStart,
@@ -101,6 +414,10 @@ export default function WeekCalendar({
   endHour = 22,
   statusLabels = {},
   statusColors = {},
+  /** Portal professor/aluno: card limpo, sem status nem botões de gestão */
+  portalMode = false,
+  /** Clique no card (portal); se omitido no portal, usa onEdit */
+  onEventClick,
 }: {
   events: CalendarEvent[];
   weekStart?: Date;
@@ -114,6 +431,8 @@ export default function WeekCalendar({
   onFrequencia?: (event: CalendarEvent) => void;
   /** Retorna os nomes dos alunos da turma do evento para exibir no tooltip ao passar o mouse */
   getEventStudentNames?: (event: CalendarEvent) => string[];
+  /** Clique no card no modo portal (ex.: abrir lista de alunos) */
+  onEventClick?: (event: CalendarEvent) => void;
   /** Chamado ao soltar um evento em outro dia (arrastar e soltar); altera a data do evento */
   onEventDrop?: (eventId: string, targetDay: Date) => void;
   compact?: boolean;
@@ -125,8 +444,25 @@ export default function WeekCalendar({
   statusLabels?: Record<string, string>;
   /** Cores dos status em hex (ex.: agendado -> #f59e0b). */
   statusColors?: Record<string, string>;
+  portalMode?: boolean;
 }) {
   const isDraggingRef = useRef(false);
+
+  const handleEventCardClick = (event: CalendarEvent) => {
+    if (isDraggingRef.current) return;
+    if (portalMode) {
+      if (onEventClick) onEventClick(event);
+      else onEdit?.(event);
+      return;
+    }
+    onEdit?.(event);
+  };
+
+  const handlePortalStudentsClick = (e: React.MouseEvent, event: CalendarEvent) => {
+    e.stopPropagation();
+    if (onEventClick) onEventClick(event);
+    else if (onFrequencia) onFrequencia(event);
+  };
   const [viewMode, setViewMode] = useState<'week' | 'list' | 'month'>('week');
   const [monthStart, setMonthStart] = useState<Date>(() => startOfMonth(weekStart || new Date()));
   const base = weekStart ? startOfWeek(weekStart) : startOfWeek(new Date());
@@ -263,7 +599,7 @@ export default function WeekCalendar({
                   <div 
                     key={event.id} 
                     className="flex items-center gap-3 px-4 py-4 hover:bg-gray-50 cursor-pointer group"
-                    onClick={() => onEdit?.(event)}
+                    onClick={() => handleEventCardClick(event)}
                   >
                     <div className="flex-shrink-0 w-16 text-center">
                       <div className="text-sm text-gray-500">{start.toLocaleDateString('pt-BR', { weekday: 'short' })}</div>
@@ -276,16 +612,18 @@ export default function WeekCalendar({
                         <span>{formatTime(start)} - {formatTime(end)}</span>
                         <span>|</span>
                         <span>{typeLabels[event.type]}</span>
-                        <span
-                          className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
-                          style={{
-                            backgroundColor: 'rgba(255, 255, 255, 0.92)',
-                            color: statusColor,
-                            border: `1px solid ${statusColor}55`
-                          }}
-                        >
-                          {statusLabel}
-                        </span>
+                        {!portalMode && (
+                          <span
+                            className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                            style={{
+                              backgroundColor: 'rgba(255, 255, 255, 0.92)',
+                              color: statusColor,
+                              border: `1px solid ${statusColor}55`
+                            }}
+                          >
+                            {statusLabel}
+                          </span>
+                        )}
                       </div>
                       {(event.teacherName || event.disciplinaName || event.courseName) && (
                         <div className="text-sm text-gray-600 mt-1.5 space-y-0.5">
@@ -294,20 +632,13 @@ export default function WeekCalendar({
                           {event.courseName && <div>Curso: {event.courseName}</div>}
                         </div>
                       )}
-                      {hasLink && (
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 mt-1 text-sm text-blue-600 hover:text-blue-800 hover:underline bg-transparent border-0 cursor-pointer p-0"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (event.meetLink) window.open(event.meetLink, '_blank', 'noopener,noreferrer');
-                          }}
-                        >
-                          🔗 Abrir link da aula
-                        </button>
+                      <MeetLinkButton meetLink={event.meetLink} portalMode={portalMode} variant="inline" />
+                      {portalMode && getEventStudentNames && (onEventClick || onFrequencia) && (
+                        <PortalStudentsButton
+                          onClick={(e) => handlePortalStudentsClick(e, event)}
+                        />
                       )}
-                      {event.recordingLink?.trim() && (
+                      {event.recordingLink?.trim() && !portalMode && (
                         <button
                           type="button"
                           className="inline-flex items-center gap-1 mt-1 ml-3 text-sm text-blue-600 hover:text-blue-800 hover:underline bg-transparent border-0 cursor-pointer p-0"
@@ -321,19 +652,21 @@ export default function WeekCalendar({
                         </button>
                       )}
                     </div>
-                    <div className="opacity-0 group-hover:opacity-100 flex gap-1 flex-shrink-0">
-                      {onFrequencia && (
-                        <button
-                          type="button"
-                          disabled={isLessonCancelled(event)}
-                          onClick={(e) => { e.stopPropagation(); if (!isLessonCancelled(event)) onFrequencia(event); }}
-                          className={`p-1 rounded text-xs ${isLessonCancelled(event) ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-200'}`}
-                          title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'}
-                        >👥</button>
-                      )}
-                      <button onClick={(e) => { e.stopPropagation(); onEdit?.(event); }} className="p-1 hover:bg-gray-200 rounded text-xs">✏️</button>
-                      <button onClick={(e) => { e.stopPropagation(); onDelete?.(event.id); }} className="p-1 hover:bg-red-100 rounded text-xs">🗑️</button>
-                    </div>
+                    {!portalMode && (
+                      <div className="opacity-0 group-hover:opacity-100 flex gap-1 flex-shrink-0">
+                        {onFrequencia && (
+                          <button
+                            type="button"
+                            disabled={isLessonCancelled(event)}
+                            onClick={(e) => { e.stopPropagation(); if (!isLessonCancelled(event)) onFrequencia(event); }}
+                            className={`p-1 rounded text-xs ${isLessonCancelled(event) ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-200'}`}
+                            title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'}
+                          >👥</button>
+                        )}
+                        <button onClick={(e) => { e.stopPropagation(); onEdit?.(event); }} className="p-1 hover:bg-gray-200 rounded text-xs">✏️</button>
+                        <button onClick={(e) => { e.stopPropagation(); onDelete?.(event.id); }} className="p-1 hover:bg-red-100 rounded text-xs">🗑️</button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -403,72 +736,56 @@ export default function WeekCalendar({
             {monthGridDays.map((d) => {
               const isCurrentMonth = d.getMonth() === monthStart.getMonth();
               const dayEvents = getEventsForDay(d);
-              const maxShow = 3;
-              const toShow = dayEvents.slice(0, maxShow);
-              const rest = dayEvents.length - maxShow;
               return (
                 <div
                   key={d.toDateString()}
-                  className={`min-h-[70px] max-h-[90px] overflow-hidden p-1 border-r border-b last:border-r-0 ${!isCurrentMonth ? 'bg-gray-50' : ''} ${isToday(d) ? 'bg-orange-50' : ''}`}
+                  className={`min-h-[160px] p-1.5 border-r border-b last:border-r-0 flex flex-col ${!isCurrentMonth ? 'bg-gray-50' : ''} ${isToday(d) ? 'bg-orange-50' : ''}`}
                 >
-                  <div className={`text-right text-sm font-medium ${!isCurrentMonth ? 'text-gray-400' : isToday(d) ? 'text-orange-600' : 'text-gray-700'}`}>
-                    {d.getDate()}
-                  </div>
-                  <div className="space-y-0.5 mt-0.5">
-                    {toShow.map((event) => {
-                      const start = new Date(event.start);
-                      const titleFull = [event.title, formatTime(start), eventDetails(event, getEventStudentNames)].filter(Boolean).join('\n');
-                      const statusKey = String(event.status || 'agendado');
-                      const statusLabel = statusLabels[statusKey] || statusKey;
-                      const statusColor = /^#[0-9A-Fa-f]{6}$/.test(statusColors[statusKey] || '')
-                        ? statusColors[statusKey]
-                        : '#ffffff';
-                      return (
-                        <div
-                          key={event.id}
-                          role="button"
-                          tabIndex={0}
-                          className={`p-1 rounded text-white text-[11px] cursor-pointer truncate hover:opacity-90 ${eventCardStyle(event).className}`}
-                          style={eventCardStyle(event).style}
-                          onClick={() => onEdit?.(event)}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onEdit?.(event); } }}
-                          title={titleFull}
-                        >
-                          <div className="flex items-center justify-between gap-0.5">
-                            <span className="truncate">{event.title}</span>
-                            {onFrequencia && (
-                              <button type="button" disabled={isLessonCancelled(event)} className={`flex-shrink-0 p-0.5 rounded ${isLessonCancelled(event) ? 'opacity-40 cursor-not-allowed bg-white/10' : 'bg-white/20 hover:bg-white/30'}`} title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'} onClick={(e) => { e.stopPropagation(); if (!isLessonCancelled(event)) onFrequencia(event); }}>👥</button>
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1">
-                            <span className="text-[10px] opacity-95">{formatTime(start)}</span>
-                            <span
-                              className="inline-flex items-center rounded-full px-1 py-0.5 text-[9px] font-semibold leading-none"
-                              style={{
-                                backgroundColor: 'rgba(255, 255, 255, 0.9)',
-                                color: statusColor,
-                                border: `1px solid ${statusColor}66`
-                              }}
-                            >
-                              {statusLabel}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {rest > 0 && (
-                      <div className="text-[10px] text-gray-500 pl-0.5">+{rest}</div>
+                  <div className="flex items-start justify-between gap-1 shrink-0 mb-1">
+                    <span
+                      className={`text-sm font-medium ${!isCurrentMonth ? 'text-gray-400' : isToday(d) ? 'text-orange-600' : 'text-gray-700'}`}
+                    >
+                      {d.getDate()}
+                    </span>
+                    {isCurrentMonth && onAdd && !portalMode && (
+                      <button
+                        type="button"
+                        className="text-[10px] text-orange-600 hover:text-orange-700 hover:underline shrink-0"
+                        onClick={() => onAdd(d)}
+                      >
+                        + Novo
+                      </button>
                     )}
                   </div>
-                  {isCurrentMonth && onAdd && (
-                    <button
-                      type="button"
-                      className="text-[10px] text-orange-600 hover:underline mt-0.5"
-                      onClick={() => onAdd(d)}
-                    >
-                      + Novo
-                    </button>
-                  )}
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-1">
+                    {dayEvents.map((event) => (
+                      <CalendarEventCard
+                        key={event.id}
+                        event={event}
+                        density="month"
+                        portalMode={portalMode}
+                        draggable={!!onEventDrop && !portalMode}
+                        getEventStudentNames={getEventStudentNames}
+                        onFrequencia={onFrequencia}
+                        onEdit={onEdit}
+                        onDelete={onDelete}
+                        statusLabels={statusLabels}
+                        statusColors={statusColors}
+                        onCardClick={handleEventCardClick}
+                        onPortalStudentsClick={handlePortalStudentsClick}
+                        onDragStart={
+                          onEventDrop && !portalMode
+                            ? (e) => {
+                                e.dataTransfer.setData('text/plain', event.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                                isDraggingRef.current = true;
+                              }
+                            : undefined
+                        }
+                        onDragEnd={onEventDrop && !portalMode ? () => { isDraggingRef.current = false; } : undefined}
+                      />
+                    ))}
+                  </div>
                 </div>
               );
             })}
@@ -532,12 +849,14 @@ export default function WeekCalendar({
               >
                 <div className="text-xs text-gray-500">{d.toLocaleDateString('pt-BR', { weekday: 'short' })}</div>
                 <div className={`text-lg font-bold ${isToday(d) ? 'text-orange-600' : 'text-gray-700'}`}>{d.getDate()}</div>
-                <button 
-                  className="text-xs text-orange-600 hover:text-orange-700 hover:underline"
-                  onClick={() => onAdd(d)}
-                >
-                  + Novo
-                </button>
+                {!portalMode && (
+                  <button 
+                    className="text-xs text-orange-600 hover:text-orange-700 hover:underline"
+                    onClick={() => onAdd(d)}
+                  >
+                    + Novo
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -572,114 +891,33 @@ export default function WeekCalendar({
                     } : undefined}
                   >
                     <div className="flex flex-col gap-1 min-w-0 overflow-hidden">
-                    {hourEvents.map(event => {
-                      const start = new Date(event.start);
-                      const end = new Date(event.end);
-                      const hasLink = event.meetLink?.trim();
-                      const titleFull = [event.title, formatTime(start) + ' - ' + formatTime(end), eventDetails(event, getEventStudentNames)].filter(Boolean).join('\n');
-                      const cardStyle = eventCardStyle(event);
-                      const statusKey = String(event.status || 'agendado');
-                      const statusLabel = statusLabels[statusKey] || statusKey;
-                      const statusColor = /^#[0-9A-Fa-f]{6}$/.test(statusColors[statusKey] || '')
-                        ? statusColors[statusKey]
-                        : '#ffffff';
-                      return (
-                        <div
-                          key={event.id}
-                          role="button"
-                          tabIndex={0}
-                          draggable={!!onEventDrop}
-                          onDragStart={onEventDrop ? (e) => {
-                            e.dataTransfer.setData('text/plain', event.id);
-                            e.dataTransfer.effectAllowed = 'move';
-                            isDraggingRef.current = true;
-                          } : undefined}
-                          onDragEnd={onEventDrop ? () => { isDraggingRef.current = false; } : undefined}
-                          className={`min-w-0 overflow-hidden p-2 rounded text-white text-sm cursor-pointer group relative hover:opacity-90 min-h-[52px] ${onEventDrop ? 'cursor-grab active:cursor-grabbing' : ''} ${cardStyle.className}`}
-                          style={cardStyle.style}
-                          onClick={() => { if (isDraggingRef.current) return; onEdit?.(event); }}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onEdit?.(event); } }}
-                          title={titleFull}
-                        >
-                          <div className="font-medium truncate text-[13px] leading-snug">{event.title}</div>
-                          {event.teacherName && <div className="opacity-95 truncate text-[12px] leading-snug">{event.teacherName}</div>}
-                          {event.disciplinaName && <div className="opacity-90 truncate text-[11px] leading-snug">{event.disciplinaName}{event.courseName ? ` • ${event.courseName}` : ''}</div>}
-                          <div className="opacity-90 text-[11px] mt-0.5 flex items-center gap-1.5 flex-wrap">
-                            <span>{formatTime(start)}</span>
-                            <span className="opacity-90">•</span>
-                            <span>{typeLabels[event.type] || event.type || 'Presencial'}</span>
-                            <span className="opacity-90">•</span>
-                            <span
-                              className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
-                              style={{
-                                backgroundColor: 'rgba(255, 255, 255, 0.9)',
-                                color: statusColor,
-                                border: `1px solid ${statusColor}66`
-                              }}
-                            >
-                              {statusLabel}
-                            </span>
-                          </div>
-                          {hasLink && (
-                            <button
-                              type="button"
-                              className="absolute bottom-1 right-1 p-1 bg-white/25 hover:bg-white/40 rounded text-xs"
-                              title="Abrir link da aula"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (event.meetLink) window.open(event.meetLink, '_blank', 'noopener,noreferrer');
-                              }}
-                            >
-                              🔗
-                            </button>
-                          )}
-                          {event.recordingLink?.trim() && (
-                            <button
-                              type="button"
-                              className="absolute bottom-1 right-7 p-1 bg-white/25 hover:bg-white/40 rounded text-xs"
-                              title="Link gravação da aula"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (event.recordingLink) window.open(event.recordingLink, '_blank', 'noopener,noreferrer');
-                              }}
-                            >
-                              🎬
-                            </button>
-                          )}
-                          <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 flex gap-0.5">
-                            {onFrequencia && (
-                              <button
-                                type="button"
-                                disabled={isLessonCancelled(event)}
-                                className={`p-1.5 rounded text-xs font-medium ${isLessonCancelled(event) ? 'opacity-40 cursor-not-allowed bg-white/15' : 'bg-white/25 hover:bg-white/40'}`}
-                                title={isLessonCancelled(event) ? 'Aula cancelada — frequência indisponível' : 'Alunos e frequência'}
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (!isLessonCancelled(event)) onFrequencia(event); }}
-                              >
-                                👥 Alunos
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="p-1.5 bg-white/25 hover:bg-white/40 rounded text-xs font-medium"
-                              title="Editar"
-                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); onEdit?.(event); }}
-                            >
-                              ✏️ Editar
-                            </button>
-                            <button
-                              type="button"
-                              className="p-1.5 bg-white/25 hover:bg-red-500/80 rounded text-xs font-medium"
-                              title="Excluir"
-                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDelete?.(event.id); }}
-                            >
-                              🗑️ Excluir
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {hourEvents.map((event) => (
+                      <CalendarEventCard
+                        key={event.id}
+                        event={event}
+                        density="week"
+                        portalMode={portalMode}
+                        draggable={!!onEventDrop && !portalMode}
+                        getEventStudentNames={getEventStudentNames}
+                        onFrequencia={onFrequencia}
+                        onEdit={onEdit}
+                        onDelete={onDelete}
+                        statusLabels={statusLabels}
+                        statusColors={statusColors}
+                        onCardClick={handleEventCardClick}
+                        onPortalStudentsClick={handlePortalStudentsClick}
+                        onDragStart={
+                          onEventDrop && !portalMode
+                            ? (e) => {
+                                e.dataTransfer.setData('text/plain', event.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                                isDraggingRef.current = true;
+                              }
+                            : undefined
+                        }
+                        onDragEnd={onEventDrop && !portalMode ? () => { isDraggingRef.current = false; } : undefined}
+                      />
+                    ))}
                     </div>
                   </div>
                 );

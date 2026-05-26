@@ -28,10 +28,18 @@ import {
   buildBoletimData,
   buildHistoricoData,
   buildDeclaracaoData,
+  buildDeclaracaoMatriculaPosData,
+  getSchoolSettings,
+  resolveCertifyingInstitutions,
   buildAtestadoData,
   buildContratoData,
   buildFichaMatriculaData,
   buildTermoQuitacaoData,
+  buildRequerimentoCancelamentoData,
+  buildRequerimentoCancelamentoTxQuitadaData,
+  buildTermoTrancamentoData,
+  REQUERIMENTO_CANCELAMENTO_OBS_PADRAO,
+  REQUERIMENTO_CANCELAMENTO_TX_TAXA_PADRAO,
   buildAutorizacaoImagemData,
   buildDeclaracaoConclusaoData,
   buildCertificadoConclusaoData,
@@ -52,10 +60,14 @@ import {
   type BoletimData,
   type HistoricoData,
   type DeclaracaoData,
+  type DeclaracaoMatriculaPosData,
+  type CertifyingInstitution,
   type AtestadoFrequenciaData,
   type ContratoData,
   type FichaMatriculaData,
   type TermoQuitacaoData,
+  type RequerimentoCancelamentoData,
+  type TermoTrancamentoData,
   type AutorizacaoImagemData,
   type DeclaracaoConclusaoData,
   type CertificadoConclusaoData,
@@ -69,10 +81,15 @@ import {
   BoletimTemplate,
   HistoricoTemplate,
   DeclaracaoTemplate,
+  DeclaracaoMatriculaPosTemplate,
   AtestadoTemplate,
   ContratoTemplate,
   FichaMatriculaTemplate,
   TermoQuitacaoTemplate,
+  RequerimentoCancelamentoTemplate,
+  RequerimentoCancelamentoTxQuitadaTemplate,
+  TermoTrancamentoTemplate,
+  TermoTrancamentoPedFinTemplate,
   AutorizacaoImagemTemplate,
   DeclaracaoConclusaoTemplate,
   CertificadoConclusaoTemplate,
@@ -88,9 +105,14 @@ const DOCUMENT_ICONS: Record<DocumentType, React.ElementType> = {
   historico: ClipboardDocumentCheckIcon,
   boletim: AcademicCapIcon,
   declaracao: DocumentTextIcon,
+  declaracao_matricula_pos: AcademicCapIcon,
   atestado: DocumentDuplicateIcon,
   ficha_matricula: ClipboardDocumentCheckIcon,
   termo_quitacao: DocumentTextIcon,
+  requerimento_cancelamento: DocumentTextIcon,
+  requerimento_cancelamento_tx_quitada: DocumentTextIcon,
+  termo_trancamento: DocumentTextIcon,
+  termo_trancamento_ped_fin: DocumentTextIcon,
   autorizacao_imagem: UserIcon,
   declaracao_conclusao: AcademicCapIcon,
   certificado_conclusao: AcademicCapIcon,
@@ -109,9 +131,14 @@ const DOCUMENT_COLORS: Record<DocumentType, string> = {
   historico: 'from-amber-500 to-orange-600',
   boletim: 'from-green-500 to-teal-600',
   declaracao: 'from-cyan-500 to-blue-600',
+  declaracao_matricula_pos: 'from-indigo-500 to-violet-600',
   atestado: 'from-emerald-500 to-green-600',
   ficha_matricula: 'from-slate-500 to-gray-700',
   termo_quitacao: 'from-lime-500 to-green-600',
+  requerimento_cancelamento: 'from-red-500 to-rose-600',
+  requerimento_cancelamento_tx_quitada: 'from-green-600 to-emerald-700',
+  termo_trancamento: 'from-amber-500 to-orange-600',
+  termo_trancamento_ped_fin: 'from-yellow-600 to-amber-700',
   autorizacao_imagem: 'from-fuchsia-500 to-purple-600',
   declaracao_conclusao: 'from-emerald-500 to-teal-600',
   certificado_conclusao: 'from-amber-500 to-yellow-600',
@@ -132,7 +159,7 @@ export default function DocumentosPage() {
   const [generating, setGenerating] = useState(false);
   const [previewData, setPreviewData] = useState<{
     type: DocumentType;
-    data: CarteirinhaData | BoletimData | HistoricoData | DeclaracaoData | AtestadoFrequenciaData | ContratoData | FichaMatriculaData | TermoQuitacaoData | AutorizacaoImagemData | DeclaracaoConclusaoData | CertificadoConclusaoData | PlanoEstudosData | FichaCadastralData;
+    data: CarteirinhaData | BoletimData | HistoricoData | DeclaracaoData | DeclaracaoMatriculaPosData | AtestadoFrequenciaData | ContratoData | FichaMatriculaData | TermoQuitacaoData | RequerimentoCancelamentoData | TermoTrancamentoData | AutorizacaoImagemData | DeclaracaoConclusaoData | CertificadoConclusaoData | PlanoEstudosData | FichaCadastralData;
     clauses?: { id: string; title: string; body: string }[];
     sectionInformacoesGerais?: string;
     sectionContratado?: string;
@@ -141,6 +168,22 @@ export default function DocumentosPage() {
   const [showPreview, setShowPreview] = useState(false);
   const [contratoModalidade, setContratoModalidade] = useState<string>(DEFAULT_MODALIDADES[0]);
   const [showContratoModal, setShowContratoModal] = useState(false);
+  const [showRequerimentoModal, setShowRequerimentoModal] = useState(false);
+  const [requerimentoModalType, setRequerimentoModalType] = useState<
+    'requerimento_cancelamento' | 'requerimento_cancelamento_tx_quitada'
+  >('requerimento_cancelamento');
+  const [requerimentoMotivo, setRequerimentoMotivo] = useState('');
+  const [requerimentoTaxa, setRequerimentoTaxa] = useState('');
+  const [requerimentoObs, setRequerimentoObs] = useState(REQUERIMENTO_CANCELAMENTO_OBS_PADRAO);
+  const [showTrancamentoModal, setShowTrancamentoModal] = useState(false);
+  const [trancamentoModalType, setTrancamentoModalType] = useState<
+    'termo_trancamento' | 'termo_trancamento_ped_fin'
+  >('termo_trancamento');
+  const [trancamentoPeriodo, setTrancamentoPeriodo] = useState('');
+  const [trancamentoMotivo, setTrancamentoMotivo] = useState('');
+  const [showDeclaracaoPosModal, setShowDeclaracaoPosModal] = useState(false);
+  const [certifyingInstitutions, setCertifyingInstitutions] = useState<CertifyingInstitution[]>([]);
+  const [selectedCertifyingInstitutionId, setSelectedCertifyingInstitutionId] = useState('');
   /** Modelos de contrato (Supabase ou localStorage) para dropdown e cláusulas */
   const [contractTemplates, setContractTemplates] = useState<Record<string, ContractTemplate>>({});
   /** Curso/turma escolhido para o documento quando o aluno tem múltiplas matrículas */
@@ -207,6 +250,84 @@ export default function DocumentosPage() {
       setShowContratoModal(true);
       return;
     }
+
+    if (
+      docType === 'requerimento_cancelamento' ||
+      docType === 'requerimento_cancelamento_tx_quitada'
+    ) {
+      const isTx = docType === 'requerimento_cancelamento_tx_quitada';
+      setGenerating(true);
+      setSelectedDocType(docType);
+      setRequerimentoModalType(docType);
+      try {
+        const base = isTx
+          ? await buildRequerimentoCancelamentoTxQuitadaData(selectedStudent.id, docContext)
+          : await buildRequerimentoCancelamentoData(selectedStudent.id, docContext);
+        if (!base) {
+          alert('Erro ao carregar dados do aluno para o requerimento.');
+          return;
+        }
+        setRequerimentoMotivo('');
+        setRequerimentoTaxa(
+          base.taxa_cancelamento ||
+            (isTx ? REQUERIMENTO_CANCELAMENTO_TX_TAXA_PADRAO : '')
+        );
+        setRequerimentoObs(base.observacoes || REQUERIMENTO_CANCELAMENTO_OBS_PADRAO);
+        setShowRequerimentoModal(true);
+      } catch (error) {
+        console.error('Erro ao preparar requerimento:', error);
+        alert('Erro ao preparar requerimento de cancelamento.');
+      } finally {
+        setGenerating(false);
+      }
+      return;
+    }
+
+    if (docType === 'declaracao_matricula_pos') {
+      setGenerating(true);
+      setSelectedDocType(docType);
+      try {
+        const school = await getSchoolSettings();
+        const list = resolveCertifyingInstitutions(school);
+        if (list.length === 0) {
+          alert(
+            'Cadastre ao menos uma instituição certificadora em Configurações → Declaração de Matrícula - Pós.'
+          );
+          return;
+        }
+        setCertifyingInstitutions(list);
+        setSelectedCertifyingInstitutionId(list[0].id);
+        setShowDeclaracaoPosModal(true);
+      } catch (error) {
+        console.error('Erro ao preparar declaração pós:', error);
+        alert('Erro ao preparar declaração de matrícula - Pós.');
+      } finally {
+        setGenerating(false);
+      }
+      return;
+    }
+
+    if (docType === 'termo_trancamento' || docType === 'termo_trancamento_ped_fin') {
+      setGenerating(true);
+      setSelectedDocType(docType);
+      setTrancamentoModalType(docType);
+      try {
+        const base = await buildTermoTrancamentoData(selectedStudent.id, docContext);
+        if (!base) {
+          alert('Erro ao carregar dados do aluno para o termo.');
+          return;
+        }
+        setTrancamentoPeriodo('');
+        setTrancamentoMotivo('');
+        setShowTrancamentoModal(true);
+      } catch (error) {
+        console.error('Erro ao preparar termo de trancamento:', error);
+        alert('Erro ao preparar termo de trancamento.');
+      } finally {
+        setGenerating(false);
+      }
+      return;
+    }
     
     setGenerating(true);
     setSelectedDocType(docType);
@@ -270,6 +391,94 @@ export default function DocumentosPage() {
     } catch (error) {
       console.error('Erro ao gerar preview:', error);
       alert('Erro ao gerar documento. Verifique se o aluno tem todos os dados necessários.');
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function handleGenerateRequerimentoCancelamento() {
+    if (!selectedStudent) return;
+    const docType = requerimentoModalType;
+    const isTx = docType === 'requerimento_cancelamento_tx_quitada';
+    setShowRequerimentoModal(false);
+    setGenerating(true);
+    setSelectedDocType(docType);
+    try {
+      const overrides = {
+        motivo_cancelamento: requerimentoMotivo,
+        taxa_cancelamento: requerimentoTaxa,
+        observacoes: requerimentoObs,
+      };
+      const data = isTx
+        ? await buildRequerimentoCancelamentoTxQuitadaData(
+            selectedStudent.id,
+            docContext,
+            overrides
+          )
+        : await buildRequerimentoCancelamentoData(
+            selectedStudent.id,
+            docContext,
+            overrides
+          );
+      if (data) {
+        setPreviewData({ type: docType, data: data as never });
+        setShowPreview(true);
+      } else {
+        alert('Erro ao gerar dados do requerimento.');
+      }
+    } catch (error) {
+      console.error('Erro ao gerar requerimento:', error);
+      alert('Erro ao gerar requerimento de cancelamento.');
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function handleGenerateDeclaracaoMatriculaPos() {
+    if (!selectedStudent || !selectedCertifyingInstitutionId) return;
+    setShowDeclaracaoPosModal(false);
+    setGenerating(true);
+    setSelectedDocType('declaracao_matricula_pos');
+    try {
+      const data = await buildDeclaracaoMatriculaPosData(
+        selectedStudent.id,
+        selectedCertifyingInstitutionId,
+        docContext
+      );
+      if (data) {
+        setPreviewData({ type: 'declaracao_matricula_pos', data: data as never });
+        setShowPreview(true);
+      } else {
+        alert('Erro ao gerar declaração. Verifique a instituição selecionada e os dados do aluno.');
+      }
+    } catch (error) {
+      console.error('Erro ao gerar declaração pós:', error);
+      alert('Erro ao gerar declaração de matrícula - Pós.');
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function handleGenerateTermoTrancamento() {
+    if (!selectedStudent) return;
+    const docType = trancamentoModalType;
+    setShowTrancamentoModal(false);
+    setGenerating(true);
+    setSelectedDocType(docType);
+    try {
+      const data = await buildTermoTrancamentoData(selectedStudent.id, docContext, {
+        periodo_trancamento: trancamentoPeriodo,
+        motivo_trancamento: trancamentoMotivo,
+      });
+      if (data) {
+        setPreviewData({ type: docType, data: data as never });
+        setShowPreview(true);
+      } else {
+        alert('Erro ao gerar dados do termo.');
+      }
+    } catch (error) {
+      console.error('Erro ao gerar termo de trancamento:', error);
+      alert('Erro ao gerar termo de trancamento.');
     } finally {
       setGenerating(false);
     }
@@ -462,6 +671,10 @@ export default function DocumentosPage() {
         return <HistoricoTemplate data={previewData.data as HistoricoData} />;
       case 'declaracao':
         return <DeclaracaoTemplate data={previewData.data as DeclaracaoData} />;
+      case 'declaracao_matricula_pos':
+        return (
+          <DeclaracaoMatriculaPosTemplate data={previewData.data as DeclaracaoMatriculaPosData} />
+        );
       case 'atestado':
         return <AtestadoTemplate data={previewData.data as AtestadoFrequenciaData} />;
       case 'contrato':
@@ -478,6 +691,18 @@ export default function DocumentosPage() {
         return <FichaMatriculaTemplate data={previewData.data as FichaMatriculaData} />;
       case 'termo_quitacao':
         return <TermoQuitacaoTemplate data={previewData.data as TermoQuitacaoData} />;
+      case 'requerimento_cancelamento':
+        return <RequerimentoCancelamentoTemplate data={previewData.data as RequerimentoCancelamentoData} />;
+      case 'requerimento_cancelamento_tx_quitada':
+        return (
+          <RequerimentoCancelamentoTxQuitadaTemplate
+            data={previewData.data as RequerimentoCancelamentoData}
+          />
+        );
+      case 'termo_trancamento':
+        return <TermoTrancamentoTemplate data={previewData.data as TermoTrancamentoData} />;
+      case 'termo_trancamento_ped_fin':
+        return <TermoTrancamentoPedFinTemplate data={previewData.data as TermoTrancamentoData} />;
       case 'autorizacao_imagem':
         return <AutorizacaoImagemTemplate data={previewData.data as AutorizacaoImagemData} />;
       case 'declaracao_conclusao':
@@ -496,7 +721,9 @@ export default function DocumentosPage() {
   // Tipos disponíveis para gerar (por aluno)
   const availableDocTypes: DocumentType[] = [
     'carteirinha', 'contrato', 'boletim', 'historico',
-    'declaracao', 'atestado', 'ficha_matricula', 'termo_quitacao',
+    'declaracao', 'declaracao_matricula_pos', 'atestado', 'ficha_matricula', 'termo_quitacao',
+    'requerimento_cancelamento', 'requerimento_cancelamento_tx_quitada',
+    'termo_trancamento', 'termo_trancamento_ped_fin',
     'autorizacao_imagem', 'declaracao_conclusao', 'certificado_conclusao', 'plano_estudos', 'ficha_cadastral'
   ];
 
@@ -531,6 +758,15 @@ export default function DocumentosPage() {
               <DocumentDuplicateIcon className="w-5 h-5" />
               Editar cláusulas do contrato
             </Link>
+            {currentUserHasPermission('config_escola') && (
+              <Link
+                to="/gestao/documentos/declaracao-matricula-pos"
+                className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm flex items-center gap-2"
+              >
+                <AcademicCapIcon className="w-5 h-5" />
+                Declaração Pós (instituições)
+              </Link>
+            )}
           </div>
         </div>
 
@@ -695,6 +931,170 @@ export default function DocumentosPage() {
                     );
                   })}
                 </div>
+
+                {/* Modal: motivo e taxa — Requerimento de Cancelamento */}
+                {showRequerimentoModal && (
+                  <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6">
+                      <h3 className="text-lg font-semibold text-gray-800 mb-2">
+                        {DOCUMENT_TYPE_LABELS[requerimentoModalType]}
+                      </h3>
+                      <p className="text-sm text-gray-600 mb-4">
+                        Informe o motivo e a taxa manualmente. Nome, curso, contrato e demais dados vêm do cadastro do aluno.
+                        {requerimentoModalType === 'requerimento_cancelamento_tx_quitada' && (
+                          <> A taxa vem sugerida como <strong>Quitada</strong>.</>
+                        )}
+                      </p>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Motivo do cancelamento <span className="text-red-600">*</span>
+                      </label>
+                      <textarea
+                        value={requerimentoMotivo}
+                        onChange={(e) => setRequerimentoMotivo(e.target.value)}
+                        rows={3}
+                        required
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 text-gray-900"
+                        placeholder="Descreva o motivo informado pelo aluno (obrigatório no documento)"
+                      />
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Taxa de cancelamento</label>
+                      <input
+                        type="text"
+                        value={requerimentoTaxa}
+                        onChange={(e) => setRequerimentoTaxa(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 text-gray-900"
+                        placeholder={
+                          requerimentoModalType === 'requerimento_cancelamento_tx_quitada'
+                            ? 'Ex.: Quitada'
+                            : 'Ex.: R$ 150,00'
+                        }
+                      />
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Observações</label>
+                      <textarea
+                        value={requerimentoObs}
+                        onChange={(e) => setRequerimentoObs(e.target.value)}
+                        rows={2}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 text-gray-900"
+                      />
+                      <div className="flex gap-2 justify-end">
+                        <button
+                          onClick={() => setShowRequerimentoModal(false)}
+                          className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          onClick={handleGenerateRequerimentoCancelamento}
+                          disabled={!requerimentoMotivo.trim()}
+                          className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          Gerar documento
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Modal: instituição certificadora — Declaração Pós */}
+                {showDeclaracaoPosModal && (
+                  <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+                      <h3 className="text-lg font-semibold text-gray-800 mb-2">
+                        Declaração de Matrícula - Pós
+                      </h3>
+                      <p className="text-sm text-gray-600 mb-4">
+                        Selecione a instituição certificadora que constará no documento (logo, nome,
+                        CNPJ e portaria MEC).
+                      </p>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Instituição certificadora
+                      </label>
+                      <select
+                        value={selectedCertifyingInstitutionId}
+                        onChange={(e) => setSelectedCertifyingInstitutionId(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 bg-white text-gray-900"
+                      >
+                        {certifyingInstitutions.map((inst) => (
+                          <option key={inst.id} value={inst.id}>
+                            {inst.name}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-xs text-gray-500 mb-4">
+                        <Link
+                          to="/gestao/documentos/declaracao-matricula-pos"
+                          className="text-indigo-600 hover:underline"
+                        >
+                          Cadastrar ou editar instituições e textos do documento
+                        </Link>
+                      </p>
+                      <div className="flex gap-2 justify-end">
+                        <button
+                          onClick={() => setShowDeclaracaoPosModal(false)}
+                          className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          onClick={handleGenerateDeclaracaoMatriculaPos}
+                          disabled={!selectedCertifyingInstitutionId}
+                          className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                        >
+                          Gerar documento
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Modal: período e motivo — Termo de Trancamento */}
+                {showTrancamentoModal && (
+                  <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6">
+                      <h3 className="text-lg font-semibold text-gray-800 mb-2">
+                        {DOCUMENT_TYPE_LABELS[trancamentoModalType]}
+                      </h3>
+                      <p className="text-sm text-gray-600 mb-4">
+                        Informe o período e o motivo do trancamento. Nome, curso, turma e dados da escola
+                        vêm do cadastro do aluno.
+                      </p>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Período de trancamento <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={trancamentoPeriodo}
+                        onChange={(e) => setTrancamentoPeriodo(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 text-gray-900"
+                        placeholder="Ex.: 6 meses, até dezembro/2026..."
+                      />
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Motivo <span className="text-red-600">*</span>
+                      </label>
+                      <textarea
+                        value={trancamentoMotivo}
+                        onChange={(e) => setTrancamentoMotivo(e.target.value)}
+                        rows={3}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 text-gray-900"
+                        placeholder="Descreva o motivo do trancamento"
+                      />
+                      <div className="flex gap-2 justify-end">
+                        <button
+                          onClick={() => setShowTrancamentoModal(false)}
+                          className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          onClick={handleGenerateTermoTrancamento}
+                          disabled={!trancamentoPeriodo.trim() || !trancamentoMotivo.trim()}
+                          className="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          Gerar documento
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Modal: escolher modalidade para Contrato */}
                 {showContratoModal && (

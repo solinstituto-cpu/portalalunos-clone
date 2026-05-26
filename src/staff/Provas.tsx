@@ -5,7 +5,8 @@ import {
   upsertExam, deleteExam,
   uid, currentUserHasPermission, logGestaoAuditoria
 } from '../lib/storage';
-import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, getTurmaExamAllowedStudentIds, replaceTurmaExamAllowedStudents, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment, type TurmaExamRow } from '../lib/supabaseService';
+import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, getTurmaExamAllowedStudentIds, replaceTurmaExamAllowedStudents, getEnrollmentStatuses, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment, type TurmaExamRow } from '../lib/supabaseService';
+import { buildEnrollmentStatusNameMap, filterEnrollmentsForManualProvaGrade, resolveNotasLaunchAllowedStatusIds } from '../lib/enrollmentLaunchFilter';
 import Modal from '../components/Modal';
 import { normalizeDisciplinaNameKey } from '../lib/disciplinaNameNormalize';
 
@@ -146,6 +147,8 @@ export default function ProvasGestao() {
   const [manualGradeSaving, setManualGradeSaving] = useState(false);
   const [savedGrades, setSavedGrades] = useState<GradeItem[]>([]);
   const [manualGradeEnrollments, setManualGradeEnrollments] = useState<StudentEnrollment[]>([]);
+  const [manualGradeLaunchAllowedStatusIds, setManualGradeLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
+  const [manualGradeStatusIdToName, setManualGradeStatusIdToName] = useState<Map<string, string>>(new Map());
   const [supabaseGrades, setSupabaseGrades] = useState<GradeItem[]>([]);
   const [gradeFilterCourseId, setGradeFilterCourseId] = useState('');
   const [gradeFilterTurmaId, setGradeFilterTurmaId] = useState('');
@@ -282,6 +285,14 @@ export default function ProvasGestao() {
     } catch (e) {
       console.error('Erro ao carregar notas manuais:', e);
     }
+    try {
+      const enrollmentStatuses = await getEnrollmentStatuses();
+      const { ids: allowedIds } = resolveNotasLaunchAllowedStatusIds(enrollmentStatuses);
+      setManualGradeLaunchAllowedStatusIds(allowedIds);
+      setManualGradeStatusIdToName(buildEnrollmentStatusNameMap(enrollmentStatuses));
+    } catch (e) {
+      console.error('Erro ao carregar status de matrícula:', e);
+    }
     setLoadingData(false);
   }, []);
 
@@ -298,7 +309,14 @@ export default function ProvasGestao() {
       const byDisciplina = (allGrades || []).filter((g: GradeItem) => g.disciplina_id === manualGradeDisciplinaId);
       setSavedGrades(byDisciplina);
       const enrollments = await getEnrollmentsByTurma(manualGradeTurmaId);
-      if (!cancelled) setManualGradeEnrollments(enrollments);
+      const filtered = filterEnrollmentsForManualProvaGrade(enrollments, {
+        disciplinaId: manualGradeDisciplinaId,
+        courseId: manualGradeCourseId,
+        turmaId: manualGradeTurmaId,
+        statusIdToName: manualGradeStatusIdToName,
+        allowedStatusIds: manualGradeLaunchAllowedStatusIds,
+      });
+      if (!cancelled) setManualGradeEnrollments(filtered);
       const studentIds = enrollments.map((e) => e.student_id);
       const prefill: Record<string, string> = {};
       for (const g of byDisciplina) {
@@ -311,17 +329,41 @@ export default function ProvasGestao() {
       if (!cancelled) setManualGradeInputs(prefill);
     })();
     return () => { cancelled = true; };
-  }, [activeTab, manualGradeTurmaId, manualGradeDisciplinaId, students.length]);
+  }, [
+    activeTab,
+    manualGradeTurmaId,
+    manualGradeDisciplinaId,
+    manualGradeCourseId,
+    students.length,
+    manualGradeLaunchAllowedStatusIds,
+    manualGradeStatusIdToName,
+  ]);
 
   // Carregar matrículas da turma ao selecionar turma (para listar alunos no lançamento manual)
   useEffect(() => {
     if (activeTab !== 'manual-grade' || !manualGradeTurmaId) return;
     let cancelled = false;
     getEnrollmentsByTurma(manualGradeTurmaId).then((e) => {
-      if (!cancelled) setManualGradeEnrollments(e);
+      const filtered = manualGradeDisciplinaId
+        ? filterEnrollmentsForManualProvaGrade(e, {
+            disciplinaId: manualGradeDisciplinaId,
+            courseId: manualGradeCourseId,
+            turmaId: manualGradeTurmaId,
+            statusIdToName: manualGradeStatusIdToName,
+            allowedStatusIds: manualGradeLaunchAllowedStatusIds,
+          })
+        : e;
+      if (!cancelled) setManualGradeEnrollments(filtered);
     });
     return () => { cancelled = true; };
-  }, [activeTab, manualGradeTurmaId]);
+  }, [
+    activeTab,
+    manualGradeTurmaId,
+    manualGradeDisciplinaId,
+    manualGradeCourseId,
+    manualGradeLaunchAllowedStatusIds,
+    manualGradeStatusIdToName,
+  ]);
 
   // Carregar alunos da turma para liberação individual da prova por turma.
   useEffect(() => {

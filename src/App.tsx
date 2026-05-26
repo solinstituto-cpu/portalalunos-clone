@@ -83,7 +83,13 @@ import PatientsPage from './features/secretaria/pages/PatientsPage';
 import ProfessionalsPage from './features/secretaria/pages/ProfessionalsPage';
 import ConfigurationsPage from './features/secretaria/pages/ConfigurationsPage';
 // Módulo de Documentos
-import { DocumentosPage, ConfigEscolaPage, DadosAlunoPage, ContratoModelosPage } from './features/documentos/pages';
+import {
+  DocumentosPage,
+  ConfigEscolaPage,
+  DadosAlunoPage,
+  ContratoModelosPage,
+  DeclaracaoMatriculaPosConfigPage,
+} from './features/documentos/pages';
 import FinanceiroAlunosPage from './features/financeiro-alunos/FinanceiroAlunosPage';
 import FinancePortalWrapper from './features/financeiro-alunos/FinancePortalWrapper';
 import PixCobrancasPage from './features/financeiro-alunos/PixCobrancasPage';
@@ -287,6 +293,16 @@ function App() {
             <Route path="documentos" element={<GestaoPathGuard path="/gestao/documentos"><DocumentosPage /></GestaoPathGuard>} />
             <Route path="documentos/contrato-modelos" element={<GestaoPathGuard path="/gestao/documentos/contrato-modelos"><ContratoModelosPage /></GestaoPathGuard>} />
             <Route path="documentos/config-escola" element={<GestaoPathGuard path="/gestao/documentos/config-escola"><ConfigEscolaRoute><ConfigEscolaPage /></ConfigEscolaRoute></GestaoPathGuard>} />
+            <Route
+              path="documentos/declaracao-matricula-pos"
+              element={
+                <GestaoPathGuard path="/gestao/documentos/declaracao-matricula-pos">
+                  <ConfigEscolaRoute>
+                    <DeclaracaoMatriculaPosConfigPage />
+                  </ConfigEscolaRoute>
+                </GestaoPathGuard>
+              }
+            />
             <Route path="documentos/dados-alunos" element={<GestaoPathGuard path="/gestao/documentos/dados-alunos"><DadosAlunoPage /></GestaoPathGuard>} />
           </Route>
           <Route path="/prof" element={<PrivateRoute allowed={['professor']}><TeacherLayout /></PrivateRoute>}>

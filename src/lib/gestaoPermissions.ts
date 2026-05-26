@@ -76,7 +76,12 @@ export function canAccessGestaoPath(path: string): boolean {
   }
 
   if (p.startsWith('/gestao/documentos')) {
-    if (p.startsWith('/gestao/documentos/config-escola')) return hasAny('config_escola');
+    if (
+      p.startsWith('/gestao/documentos/config-escola') ||
+      p.startsWith('/gestao/documentos/declaracao-matricula-pos')
+    ) {
+      return hasAny('config_escola');
+    }
     return hasAny('students_manage', 'students_view', 'courses_manage', 'courses_view');
   }
 

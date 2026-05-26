@@ -3,7 +3,30 @@
 // =============================================
 
 // Tipos de documentos disponíveis
-export type DocumentType = 'carteirinha' | 'contrato' | 'historico' | 'boletim' | 'declaracao' | 'atestado' | 'ficha_matricula' | 'termo_quitacao' | 'autorizacao_imagem' | 'declaracao_conclusao' | 'certificado_conclusao' | 'lista_chamada' | 'plano_estudos' | 'grade_horarios' | 'ficha_cadastral' | 'grade_curso' | 'diario_classe';
+export type DocumentType = 'carteirinha' | 'contrato' | 'historico' | 'boletim' | 'declaracao' | 'declaracao_matricula_pos' | 'atestado' | 'ficha_matricula' | 'termo_quitacao' | 'requerimento_cancelamento' | 'requerimento_cancelamento_tx_quitada' | 'termo_trancamento' | 'termo_trancamento_ped_fin' | 'autorizacao_imagem' | 'declaracao_conclusao' | 'certificado_conclusao' | 'lista_chamada' | 'plano_estudos' | 'grade_horarios' | 'ficha_cadastral' | 'grade_curso' | 'diario_classe';
+
+/** Instituição certificadora (Declaração de Matrícula - Pós). */
+export interface CertifyingInstitution {
+  id: string;
+  name: string;
+  legal_name?: string;
+  cnpj: string;
+  mec_portaria: string;
+  logo_url?: string;
+}
+
+/** Modelo editável da Declaração de Matrícula - Pós. */
+export interface DeclaracaoMatriculaPosTemplateConfig {
+  document_title: string;
+  body: string;
+  line_workload: string;
+  line_start: string;
+  line_duration: string;
+  closing: string;
+  polo_text: string;
+  polo_name: string;
+  director_title: string;
+}
 
 // Tipo de aula (Agenda e Planejamento usam a mesma fonte)
 export interface EventTypeConfig {
@@ -127,6 +150,10 @@ export interface SchoolSettings {
   enrollment_program_types?: EnrollmentProgramTypeConfig[];
   /** Formato de realização da matrícula com nome e cor (Presencial/Online/Híbrido etc.). */
   enrollment_attendance_types?: EnrollmentProgramTypeConfig[];
+  /** Instituições certificadoras (Declaração de Matrícula - Pós). */
+  certifying_institutions?: CertifyingInstitution[];
+  /** Textos editáveis da Declaração de Matrícula - Pós. */
+  declaracao_matricula_pos_template?: DeclaracaoMatriculaPosTemplateConfig;
 }
 
 // Dados extras do aluno
@@ -321,6 +348,23 @@ export interface DeclaracaoData {
   issue_location?: string; // Cidade - UF
 }
 
+// Dados da Declaração de Matrícula - Pós
+export interface DeclaracaoMatriculaPosData {
+  student_id: string;
+  student_name: string;
+  institution: CertifyingInstitution;
+  school_logo?: string;
+  template: DeclaracaoMatriculaPosTemplateConfig;
+  template_vars: Record<string, string>;
+  director_name?: string;
+  director_signature_url?: string;
+  issue_location: string;
+  issue_day: number;
+  issue_month: string;
+  issue_year: number;
+  issue_date: string;
+}
+
 // Dados do Atestado de Frequência
 export interface AtestadoFrequenciaData {
   // Aluno
@@ -476,6 +520,67 @@ export interface TermoQuitacaoData {
   school_logo?: string;
   director_name?: string;
   director_signature_url?: string;
+  issue_date: string;
+}
+
+/** Campos editáveis antes de gerar o PDF (motivo, taxa, observações). */
+export interface RequerimentoCancelamentoOverrides {
+  motivo_cancelamento?: string;
+  taxa_cancelamento?: string;
+  observacoes?: string;
+}
+
+// Dados do Requerimento de Cancelamento
+export interface RequerimentoCancelamentoData {
+  student_id: string;
+  student_name: string;
+  student_cpf?: string;
+  matricula?: string;
+  enrollment_start_date?: string;
+  course_name: string;
+  /** Texto após "em" no curso (turma, modalidade ou cidade). */
+  course_local?: string;
+  motivo_cancelamento?: string;
+  taxa_cancelamento?: string;
+  observacoes: string;
+  school_name: string;
+  /** Cabeçalho com logo (variante TX Quitada). */
+  school_logo?: string;
+  school_cnpj?: string;
+  school_address?: string;
+  issue_location: string;
+  issue_day: number;
+  issue_month: string;
+  issue_year: number;
+  issue_date: string;
+}
+
+/** Campos editáveis antes de gerar o Termo de Trancamento. */
+export interface TermoTrancamentoOverrides {
+  periodo_trancamento?: string;
+  motivo_trancamento?: string;
+}
+
+// Dados do Termo de Trancamento Pedagógico
+export interface TermoTrancamentoData {
+  student_id: string;
+  student_name: string;
+  student_cpf?: string;
+  course_name: string;
+  turma_name: string;
+  enrollment_start_date?: string;
+  periodo_trancamento?: string;
+  motivo_trancamento?: string;
+  school_name: string;
+  school_legal_name: string;
+  school_cnpj?: string;
+  school_logo?: string;
+  /** Ex.: "rua Cel. Luís Americano, 315 – Vila Azevedo em São Paulo" */
+  school_location_text: string;
+  issue_location: string;
+  issue_day: number;
+  issue_month: string;
+  issue_year: number;
   issue_date: string;
 }
 
@@ -762,11 +867,14 @@ export type DocumentData =
   | CarteirinhaData 
   | BoletimData 
   | HistoricoData 
-  | DeclaracaoData 
-  | AtestadoFrequenciaData 
+  | DeclaracaoData
+  | DeclaracaoMatriculaPosData
+  | AtestadoFrequenciaData
   | ContratoData
   | FichaMatriculaData
   | TermoQuitacaoData
+  | RequerimentoCancelamentoData
+  | TermoTrancamentoData
   | AutorizacaoImagemData
   | DeclaracaoConclusaoData
   | CertificadoConclusaoData
@@ -784,9 +892,14 @@ export const DOCUMENT_TYPE_LABELS: Record<DocumentType, string> = {
   historico: 'Histórico Escolar',
   boletim: 'Boletim Escolar',
   declaracao: 'Declaração de Matrícula',
+  declaracao_matricula_pos: 'Declaração de Matrícula - Pós',
   atestado: 'Atestado de Frequência',
   ficha_matricula: 'Ficha de Matrícula',
   termo_quitacao: 'Termo de Quitação',
+  requerimento_cancelamento: 'Requerimento de Cancelamento',
+  requerimento_cancelamento_tx_quitada: 'Requerimento de Cancelamento - TX Quitada',
+  termo_trancamento: 'Termo de Trancamento',
+  termo_trancamento_ped_fin: 'Termo de Trancamento Ped. e Financeiro',
   autorizacao_imagem: 'Autorização de Imagem',
   declaracao_conclusao: 'Declaração de Conclusão',
   certificado_conclusao: 'Certificado de Conclusão',
@@ -805,9 +918,14 @@ export const DOCUMENT_TYPE_ICONS: Record<DocumentType, string> = {
   historico: '📜',
   boletim: '📊',
   declaracao: '📄',
+  declaracao_matricula_pos: '🎓',
   atestado: '✅',
   ficha_matricula: '📋',
   termo_quitacao: '✔️',
+  requerimento_cancelamento: '📑',
+  requerimento_cancelamento_tx_quitada: '✅',
+  termo_trancamento: '⏸️',
+  termo_trancamento_ped_fin: '💰',
   autorizacao_imagem: '📸',
   declaracao_conclusao: '🎓',
   certificado_conclusao: '🏅',

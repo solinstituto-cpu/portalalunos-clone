@@ -3,6 +3,7 @@
 // =============================================
 
 import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import {
   BuildingOfficeIcon,
   PhotoIcon,
@@ -36,6 +37,7 @@ const DEFAULT_EVENT_TYPES: EventTypeConfig[] = [
   { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
 ];
 const DEFAULT_AGENDA_EVENT_STATUSES: AgendaStatusConfig[] = [
+  { value: 'pendente', label: 'Não definido', color: '#94a3b8' },
   { value: 'agendado', label: 'Agendada', color: '#f59e0b' },
   { value: 'concluido', label: 'Aula dada', color: '#16a34a' },
   { value: 'cancelado', label: 'Cancelada', color: '#ef4444' },
@@ -554,6 +556,13 @@ export default function ConfigEscolaPage() {
           <p className="text-gray-600 mt-2">
             Dados que aparecerão nos documentos gerados (incluindo o logo usado em todos os documentos).
           </p>
+          <Link
+            to="/gestao/documentos/declaracao-matricula-pos"
+            className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-lg text-sm hover:bg-indigo-100"
+          >
+            <AcademicCapIcon className="w-5 h-5" />
+            Declaração de Matrícula - Pós (instituições e textos)
+          </Link>
         </div>
 
         {loadError && (

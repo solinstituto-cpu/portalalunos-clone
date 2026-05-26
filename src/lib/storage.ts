@@ -67,7 +67,7 @@ export type EventItem = {
   materialIds?: string[];
   meetLink?: string;
   location?: string;
-  status?: 'agendado' | 'concluido' | 'cancelado'; // Status do evento
+  status?: 'pendente' | 'agendado' | 'concluido' | 'cancelado'; // Status do evento
   recurrence?: {
     type: 'weekly' | 'biweekly' | 'monthly';
     days: number[]; // 0-6 (domingo-sábado)

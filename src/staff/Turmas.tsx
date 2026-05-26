@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import html2pdf from 'html2pdf.js';
 import { 
@@ -21,6 +21,10 @@ import ConfirmActionModal from '../components/ConfirmActionModal';
 import EnrollmentStatusBadge from '../components/EnrollmentStatusBadge';
 import ChangeEnrollmentStatusModal from '../components/ChangeEnrollmentStatusModal';
 import EnrollmentStatusSettings from '../components/EnrollmentStatusSettings';
+import {
+  buildEnrollmentStatusNameMap,
+  isEnrollmentStatusCanceled,
+} from '../lib/enrollmentLaunchFilter';
 
 type EnrollableStudent = { 
   id: string; 
@@ -110,6 +114,10 @@ export default function Turmas() {
   const [disciplinasModalTurma, setDisciplinasModalTurma] = useState<TurmaItem | null>(null);
   const [disciplinasDraft, setDisciplinasDraft] = useState<Record<string, string[]>>({});
   const [disciplinasSaving, setDisciplinasSaving] = useState(false);
+  const enrollmentStatusIdToName = useMemo(
+    () => buildEnrollmentStatusNameMap(enrollmentStatuses),
+    [enrollmentStatuses]
+  );
   const [formData, setFormData] = useState({
     name: '',
     courseId: '',
@@ -429,7 +437,8 @@ export default function Turmas() {
     setDisciplinasModalTurma(turma);
   };
 
-  const toggleDisciplinaForStudent = (studentRowId: string, disciplinaId: string) => {
+  const toggleDisciplinaForStudent = (studentRowId: string, disciplinaId: string, locked = false) => {
+    if (locked) return;
     setDisciplinasDraft((prev) => {
       const cur = new Set(prev[studentRowId] || []);
       if (cur.has(disciplinaId)) cur.delete(disciplinaId);
@@ -438,7 +447,8 @@ export default function Turmas() {
     });
   };
 
-  const setAllDisciplinasForStudent = (studentRowId: string, allIds: string[], checked: boolean) => {
+  const setAllDisciplinasForStudent = (studentRowId: string, allIds: string[], checked: boolean, locked = false) => {
+    if (locked) return;
     setDisciplinasDraft((prev) => ({
       ...prev,
       [studentRowId]: checked ? [...allIds] : [],
@@ -455,6 +465,7 @@ export default function Turmas() {
       for (const es of enrolled) {
         const sid = resolveStudentRecordId(es, studentsFromTable);
         if (!sid) continue;
+        if (isEnrollmentStatusCanceled(es.statusId, enrollmentStatusIdToName)) continue;
         const ids = disciplinasDraft[sid] ?? [];
         const res = await updateStudentDisciplinasForTurma(sid, turma.id, courseId, ids);
         if (!res.ok) {
@@ -514,7 +525,9 @@ export default function Turmas() {
       )
       .forEach((s) => add(s.id, s.name, 'student'));
 
-    return merged;
+    return merged.sort((a, b) =>
+      (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' })
+    );
   };
 
   const getEnrollmentForStudentInTurma = (turmaId: string, es: EnrollableStudent): StudentEnrollment | undefined => {
@@ -1366,39 +1379,76 @@ export default function Turmas() {
                     );
                   }
                   const selected = new Set(disciplinasDraft[sid] || []);
+                  const enrollmentScope = getStudentScopeInTurma(disciplinasModalTurma, es);
+                  const isCanceled = isEnrollmentStatusCanceled(es.statusId, enrollmentStatusIdToName);
                   return (
                     <div
                       key={sid}
-                      className="rounded-lg border border-gray-200 dark:border-gray-600 p-3 bg-gray-50/80 dark:bg-gray-700/40"
+                      className={`rounded-lg border p-3 ${
+                        isCanceled
+                          ? 'border-red-200 dark:border-red-800 bg-red-50/50 dark:bg-red-900/20 opacity-90'
+                          : 'border-gray-200 dark:border-gray-600 bg-gray-50/80 dark:bg-gray-700/40'
+                      }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <span className="font-medium text-gray-900 dark:text-white">{es.name}</span>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setAllDisciplinasForStudent(sid, turmaDiscIds, true)}
-                            className="px-2 py-0.5 text-xs bg-white dark:bg-gray-600 border border-gray-300 dark:border-gray-500 rounded hover:bg-gray-100 dark:hover:bg-gray-500"
-                          >
-                            Marcar todas
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setAllDisciplinasForStudent(sid, turmaDiscIds, false)}
-                            className="px-2 py-0.5 text-xs bg-white dark:bg-gray-600 border border-gray-300 dark:border-gray-500 rounded hover:bg-gray-100 dark:hover:bg-gray-500"
-                            title="Lista vazia = acesso a todas as disciplinas da turma"
-                          >
-                            Limpar (todas)
-                          </button>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 flex-1">
+                          <span className="font-medium text-gray-900 dark:text-white">{es.name}</span>
+                          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+                            <span className="text-gray-500 dark:text-gray-400">Status da matrícula:</span>
+                            <EnrollmentStatusBadge statusId={es.statusId} size="sm" />
+                          </span>
+                          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+                            <span className="text-gray-500 dark:text-gray-400">Tipo de matrícula:</span>
+                            {enrollmentScope.mode === 'complete' ? (
+                              <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 font-medium">
+                                Completa
+                              </span>
+                            ) : (
+                              <span className="inline-flex px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 font-medium">
+                                Por disciplina
+                              </span>
+                            )}
+                          </span>
                         </div>
+                        {!isCanceled && (
+                          <div className="flex flex-wrap gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setAllDisciplinasForStudent(sid, turmaDiscIds, true)}
+                              className="px-2 py-0.5 text-xs bg-white dark:bg-gray-600 border border-gray-300 dark:border-gray-500 rounded hover:bg-gray-100 dark:hover:bg-gray-500"
+                            >
+                              Marcar todas
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAllDisciplinasForStudent(sid, turmaDiscIds, false)}
+                              className="px-2 py-0.5 text-xs bg-white dark:bg-gray-600 border border-gray-300 dark:border-gray-500 rounded hover:bg-gray-100 dark:hover:bg-gray-500"
+                              title="Lista vazia = acesso a todas as disciplinas da turma"
+                            >
+                              Limpar (todas)
+                            </button>
+                          </div>
+                        )}
                       </div>
+                      {isCanceled && (
+                        <p className="text-xs text-red-700 dark:text-red-300 mb-2">
+                          Matrícula cancelada — não é possível alterar as disciplinas deste aluno.
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-x-4 gap-y-2">
                         {turmaDiscIds.map((did) => (
-                          <label key={did} className="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                          <label
+                            key={did}
+                            className={`inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                              isCanceled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+                            }`}
+                          >
                             <input
                               type="checkbox"
-                              className="rounded border-gray-300 text-orange-600 focus:ring-orange-500"
+                              className="rounded border-gray-300 text-orange-600 focus:ring-orange-500 disabled:opacity-50"
                               checked={selected.has(did)}
-                              onChange={() => toggleDisciplinaForStudent(sid, did)}
+                              disabled={isCanceled}
+                              onChange={() => toggleDisciplinaForStudent(sid, did, isCanceled)}
                             />
                             {getDisciplinaNameById(did)}
                           </label>

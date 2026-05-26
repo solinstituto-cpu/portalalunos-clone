@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import { 
   getEvents, getStudents, getTurmas, getTeacherByCurrentUser,
@@ -9,12 +9,42 @@ import {
 import {
   resolveLaunchAllowedStatusIds,
   buildEnrollmentStatusNameMap,
-  filterStudentItemsForTurmaFrequency,
+  buildTurmaStudentsForFrequency,
   resolveEnrollmentAttendanceDisplayLabel,
 } from '../lib/enrollmentLaunchFilter';
 import { getSchoolSettings, resolveEnrollmentAttendanceTypes } from '../features/documentos/services/documentService';
 import { isLessonCancelled } from '../lib/lessonCancelled';
 import { useTheme } from '../contexts/ThemeContext';
+
+function eventDayStartMs(isoString: string): number {
+  const d = new Date(isoString);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Pendentes (sem lançamento) primeiro; dentro do grupo, mais próximas de hoje no topo. */
+function compareTeacherAttendanceEvents(
+  a: EventItem,
+  b: EventItem,
+  attendance: AttendanceItem[],
+  todayMs: number
+): number {
+  const rank = (e: EventItem) => {
+    if (isLessonCancelled(e)) return 2;
+    const launched = attendance.some((x) => x.event_id === e.id);
+    if (launched) return 1;
+    return 0;
+  };
+  const ka = rank(a);
+  const kb = rank(b);
+  if (ka !== kb) return ka - kb;
+
+  const distA = Math.abs(eventDayStartMs(a.start_time) - todayMs);
+  const distB = Math.abs(eventDayStartMs(b.start_time) - todayMs);
+  if (distA !== distB) return distA - distB;
+
+  return eventDayStartMs(a.start_time) - eventDayStartMs(b.start_time);
+}
 
 export default function TeacherAttendance() {
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -62,10 +92,8 @@ export default function TeacherAttendance() {
 
       // Carregar eventos do professor
       const allEvents = await getEvents();
-      const teacherEvents = allEvents
-        .filter(e => e.teacher_id === currentTeacher.id)
-        .sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
-      
+      const teacherEvents = allEvents.filter((e) => e.teacher_id === currentTeacher.id);
+
       setEvents(teacherEvents);
       const [studentsData, turmasData, attendanceData, enrollmentsData, enrollmentStatuses, schoolSettings] = await Promise.all([
         getStudents(),
@@ -102,28 +130,26 @@ export default function TeacherAttendance() {
     setAttendance(existingAttendance);
   };
 
-  // Alunos da turma: por turma_id na tabela students (e opcionalmente em turma.student_ids)
   const getStudentsForEvent = (event: EventItem): StudentItem[] => {
     if (!event.turma_id) return [];
-    let list = students.filter(
-      s => (s.turma_id === event.turma_id || turmas.find(t => t.id === event.turma_id)?.student_ids?.includes(s.id))
-        && s.status === 'ativo'
-    );
     const eventDate = new Date(event.start_time).toISOString().split('T')[0];
     const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
-    list = filterStudentItemsForTurmaFrequency(
-      list,
-      allEnrollments,
+    const lite = buildTurmaStudentsForFrequency(
       event.turma_id,
       event.course_id,
+      students,
+      allEnrollments,
+      turmas,
       {
         eventDate,
         eventDisciplinaId: event.disciplina_id,
         statusIdToName,
         allowedStatusIds: launchAllowedStatusIds,
-      }
+      },
+      { activeOnly: true }
     );
-    return list;
+    const idSet = new Set(lite.map((s) => s.id));
+    return students.filter((s) => idSet.has(s.id));
   };
 
   const handleMarkAllPresent = () => {
@@ -211,6 +237,13 @@ export default function TeacherAttendance() {
     });
   };
 
+  const sortedEvents = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayMs = today.getTime();
+    return [...events].sort((a, b) => compareTeacherAttendanceEvents(a, b, allAttendance, todayMs));
+  }, [events, allAttendance]);
+
   // Usar registros da tabela attendance para marcar "lançada" e contagens
   const getAttendanceStats = (event: EventItem) => {
     if (isLessonCancelled(event)) {
@@ -266,17 +299,17 @@ export default function TeacherAttendance() {
         <div className={`lg:col-span-1 rounded-lg shadow border overflow-hidden ${isDark ? 'bg-white/10 border-white/20' : 'bg-white border-orange-200'}`}>
           <div className={`p-4 border-b ${isDark ? 'bg-white/5 border-white/10' : 'bg-gray-50 border-gray-200'}`}>
             <h2 className={`font-semibold ${isDark ? 'text-white' : 'text-gray-800'}`}>Minhas Aulas</h2>
-            <p className={`text-xs mt-1 ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>{events.length} aula(s)</p>
+            <p className={`text-xs mt-1 ${isDark ? 'text-orange-400' : 'text-gray-500'}`}>{sortedEvents.length} aula(s)</p>
           </div>
           
           <div className={`max-h-[500px] overflow-y-auto ${isDark ? 'divide-y divide-white/10' : 'divide-y'}`}>
-            {events.length === 0 ? (
+            {sortedEvents.length === 0 ? (
               <div className={`p-8 text-center ${isDark ? 'text-orange-300' : 'text-gray-500'}`}>
                 <div className="text-4xl mb-2">📅</div>
                 <p>Nenhuma aula encontrada</p>
               </div>
             ) : (
-              events.map(event => {
+              sortedEvents.map(event => {
                 const stats = getAttendanceStats(event);
                 const isSelected = selectedEvent?.id === event.id;
                 

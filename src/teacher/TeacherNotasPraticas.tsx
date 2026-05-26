@@ -10,7 +10,13 @@ import {
 import { getCurrentUser } from '../lib/storage';
 import { getDisciplinas, getTurmas, getStudents, getTeacherByCurrentUser, getAllEnrollments, getEnrollmentStatuses, getGrades } from '../lib/supabaseService';
 import type { DisciplinaItem, TurmaItem, StudentItem, StudentEnrollment } from '../lib/supabaseService';
-import { resolveLaunchAllowedStatusIds, studentAllowedForNotasLaunch } from '../lib/enrollmentLaunchFilter';
+import {
+  buildEnrollmentStatusNameMap,
+  filterNotasPraticasStudentsList,
+  getStudentTurmaLabelForNotasFilter,
+  resolveNotasLaunchAllowedStatusIds,
+  type NotasPraticasStudentFilterCtx,
+} from '../lib/enrollmentLaunchFilter';
 import {
   getPracticalGrades,
   upsertPracticalGrade,
@@ -35,6 +41,7 @@ export default function TeacherNotasPraticas() {
   const [calculatedGrades, setCalculatedGrades] = useState<Map<string, StudentGradeSummary>>(new Map());
   const [allEnrollments, setAllEnrollments] = useState<StudentEnrollment[]>([]);
   const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
+  const [enrollmentStatusIdToName, setEnrollmentStatusIdToName] = useState<Map<string, string>>(new Map());
   const [refreshGradesTrigger, setRefreshGradesTrigger] = useState(0);
 
   const [selectedDisciplina, setSelectedDisciplina] = useState('');
@@ -71,8 +78,9 @@ export default function TeacherNotasPraticas() {
         getEnrollmentStatuses(),
       ]);
 
-      const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
+      const { ids: allowedIds } = resolveNotasLaunchAllowedStatusIds(enrollmentStatuses);
       setLaunchAllowedStatusIds(allowedIds);
+      setEnrollmentStatusIdToName(buildEnrollmentStatusNameMap(enrollmentStatuses));
       setAllEnrollments(enrollmentsData);
 
       const withPractical = disciplinasData.filter(
@@ -136,33 +144,36 @@ export default function TeacherNotasPraticas() {
 
   const getTurmaName = (id?: string) => turmas.find((t) => t.id === id)?.name || '-';
 
-  const getFilteredStudents = useCallback(() => {
-    let filtered = students;
+  const studentFilterCtx: NotasPraticasStudentFilterCtx = useMemo(
+    () => ({
+      selectedDisciplina,
+      selectedCurso: turmas.find((t) => t.id === selectedTurma)?.course_id || '',
+      selectedTurma,
+      allEnrollments,
+      turmas,
+      launchAllowedStatusIds,
+      statusIdToName: enrollmentStatusIdToName,
+      filterText,
+    }),
+    [
+      selectedDisciplina,
+      selectedTurma,
+      turmas,
+      allEnrollments,
+      launchAllowedStatusIds,
+      enrollmentStatusIdToName,
+      filterText,
+    ]
+  );
 
-    if (selectedTurma) {
-      filtered = filtered.filter(
-        (s) => s.turma_id === selectedTurma || (s.turma_ids && s.turma_ids.includes(selectedTurma))
-      );
-    }
+  const handleTurmaChange = (turmaId: string) => {
+    setSelectedTurma(turmaId);
+  };
 
-    if (launchAllowedStatusIds.size > 0) {
-      filtered = filtered.filter((s) =>
-        studentAllowedForNotasLaunch(s, allEnrollments, selectedTurma, launchAllowedStatusIds)
-      );
-    }
-
-    if (filterText.trim()) {
-      const search = filterText.toLowerCase();
-      filtered = filtered.filter(
-        (s) =>
-          s.name?.toLowerCase().includes(search) ||
-          s.cpf?.includes(search) ||
-          s.email?.toLowerCase().includes(search)
-      );
-    }
-
-    return filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [students, selectedTurma, filterText, allEnrollments, launchAllowedStatusIds]);
+  const getFilteredStudents = useCallback(
+    () => filterNotasPraticasStudentsList(students, practicalGrades, studentFilterCtx),
+    [students, practicalGrades, studentFilterCtx]
+  );
 
   // Se houver turma selecionada, restringe disciplinas ao curso da turma.
   const availableDisciplinas = useMemo(() => {
@@ -328,7 +339,7 @@ export default function TeacherNotasPraticas() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Turma</label>
                 <select
                   value={selectedTurma}
-                  onChange={(e) => setSelectedTurma(e.target.value)}
+                  onChange={(e) => handleTurmaChange(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                 >
                   <option value="">Todas as turmas</option>
@@ -403,15 +414,15 @@ export default function TeacherNotasPraticas() {
                     const practicalGrade = getStudentPracticalGrade(student);
                     const calculated = calculatedGrades.get(student.id);
                     const isEditing = editingStudent === student.id;
-                    const turmaId = student.turma_id || (student.turma_ids && student.turma_ids[0]);
-
                     return (
                       <tr key={student.id} className="hover:bg-gray-50">
                         <td className="px-4 py-3">
                           <div className="font-medium text-gray-800">{student.name}</div>
                           <div className="text-xs text-gray-500">{student.email}</div>
                         </td>
-                        <td className="px-4 py-3 text-sm text-gray-600">{getTurmaName(turmaId)}</td>
+                        <td className="px-4 py-3 text-sm text-gray-600">
+                          {getStudentTurmaLabelForNotasFilter(student, turmas, studentFilterCtx)}
+                        </td>
                         <td className="px-4 py-3 text-center">
                           {isEditing ? (
                             <input

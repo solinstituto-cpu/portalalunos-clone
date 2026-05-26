@@ -1,7 +1,21 @@
 import { useEffect, useState } from 'react';
 import { getCurrentUser, type SystemUserItem } from '../lib/storage';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
-import { getMaterials, getDisciplinas, getCourses, getPortalStudentEnrollments, getTurmas, type MaterialItem, type DisciplinaItem, type CourseItem, type StudentEnrollment, type TurmaItem } from '../lib/supabaseService';
+import {
+  getMaterials,
+  getDisciplinas,
+  getCourses,
+  getPortalStudentEnrollments,
+  getTurmas,
+  getStudentMaterialViews,
+  setStudentMaterialViewed,
+  syncStudentMaterialViewsFromLocal,
+  type MaterialItem,
+  type DisciplinaItem,
+  type CourseItem,
+  type StudentEnrollment,
+  type TurmaItem,
+} from '../lib/supabaseService';
 import { useTheme } from '../contexts/ThemeContext';
 
 type MaterialType = 'video' | 'documento' | 'arquivo' | 'link' | 'texto';
@@ -38,6 +52,87 @@ function isPptUrl(url: string): boolean {
 // Verifica se é role de aluno (aceita variações)
 function isStudentRole(role: string): boolean {
   return ['aluno', 'student', 'Student'].includes(role);
+}
+
+const VIEWED_MATERIALS_KEY_PREFIX = 'viewedMaterials:v1';
+const VIEWED_MATERIALS_META_KEY_PREFIX = 'viewedMaterialsMeta:v1';
+
+function viewedStorageKey(userId: string) {
+  return `${VIEWED_MATERIALS_KEY_PREFIX}:${userId}`;
+}
+
+function viewedMetaStorageKey(userId: string) {
+  return `${VIEWED_MATERIALS_META_KEY_PREFIX}:${userId}`;
+}
+
+function readLocalViewedIds(userId: string): string[] {
+  try {
+    const stored = localStorage.getItem(viewedStorageKey(userId));
+    if (!stored) return [];
+    const parsed = JSON.parse(stored);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function readLocalViewedMeta(
+  userId: string
+): Record<string, { viewedAt?: string; unviewedAt?: string }> {
+  try {
+    const stored = localStorage.getItem(viewedMetaStorageKey(userId));
+    if (!stored) return {};
+    const parsed = JSON.parse(stored);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalViewedCache(
+  userId: string,
+  ids: string[],
+  meta: Record<string, { viewedAt?: string; unviewedAt?: string }>
+) {
+  localStorage.setItem(viewedStorageKey(userId), JSON.stringify(ids));
+  localStorage.setItem(viewedMetaStorageKey(userId), JSON.stringify(meta));
+}
+
+/** Mescla progresso do servidor, cache local por usuário e legado global. */
+async function resolveViewedMaterialsForUser(userId: string): Promise<{
+  ids: string[];
+  meta: Record<string, { viewedAt?: string; unviewedAt?: string }>;
+}> {
+  const serverRows = await getStudentMaterialViews(userId);
+  const serverIds = serverRows.map((r) => r.material_id);
+  const localIds = readLocalViewedIds(userId);
+  let legacyIds: string[] = [];
+  try {
+    const legacy = localStorage.getItem('viewedMaterials');
+    if (legacy) {
+      const parsed = JSON.parse(legacy);
+      if (Array.isArray(parsed)) legacyIds = parsed.filter((id): id is string => typeof id === 'string');
+    }
+  } catch {
+    legacyIds = [];
+  }
+
+  const onlyLocal = [...new Set([...localIds, ...legacyIds])].filter((id) => !serverIds.includes(id));
+  if (onlyLocal.length > 0) {
+    await syncStudentMaterialViewsFromLocal(userId, onlyLocal);
+  }
+
+  const ids = [...new Set([...serverIds, ...onlyLocal])];
+  const meta = readLocalViewedMeta(userId);
+  for (const row of serverRows) {
+    meta[row.material_id] = {
+      ...(meta[row.material_id] || {}),
+      viewedAt: row.viewed_at,
+      unviewedAt: row.unviewed_at || undefined,
+    };
+  }
+  writeLocalViewedCache(userId, ids, meta);
+  return { ids, meta };
 }
 
 /**
@@ -221,27 +316,11 @@ export default function StudentMaterials() {
   // Materiais visualizados (em modo preview não persiste)
   const [viewedMaterials, setViewedMaterials] = useState<string[]>([]);
   const [viewedMeta, setViewedMeta] = useState<Record<string, { viewedAt?: string; unviewedAt?: string }>>({});
+  const [portalUserId, setPortalUserId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isPreviewMode) {
-      setViewedMaterials([]);
-      setViewedMeta({});
-    } else {
-      const stored = localStorage.getItem('viewedMaterials');
-      if (stored) {
-        try {
-          setViewedMaterials(JSON.parse(stored));
-        } catch (e) {}
-      }
-      const storedMeta = localStorage.getItem('viewedMaterialsMeta');
-      if (storedMeta) {
-        try {
-          setViewedMeta(JSON.parse(storedMeta));
-        } catch (e) {}
-      }
-    }
     loadData();
-  }, [isPreviewMode]);
+  }, [isPreviewMode, currentStudent?.id]);
 
   // Recalcular progresso quando viewedMaterials mudar (sem buscar dados do servidor)
   useEffect(() => {
@@ -259,40 +338,42 @@ export default function StudentMaterials() {
   }, [viewedMaterials, baseData]);
 
   const saveViewedMaterial = (materialId: string) => {
-    if (!viewedMaterials.includes(materialId)) {
-      const updated = [...viewedMaterials, materialId];
-      setViewedMaterials(updated);
-      const metaUpdated: Record<string, { viewedAt?: string; unviewedAt?: string }> = {
-        ...viewedMeta,
-        [materialId]: { ...(viewedMeta[materialId] || {}), viewedAt: new Date().toISOString(), unviewedAt: undefined },
-      };
-      setViewedMeta(metaUpdated);
-      if (!isPreviewMode) {
-        localStorage.setItem('viewedMaterials', JSON.stringify(updated));
-        localStorage.setItem('viewedMaterialsMeta', JSON.stringify(metaUpdated));
-      }
+    if (viewedMaterials.includes(materialId)) return;
+    const updated = [...viewedMaterials, materialId];
+    const metaUpdated: Record<string, { viewedAt?: string; unviewedAt?: string }> = {
+      ...viewedMeta,
+      [materialId]: { ...(viewedMeta[materialId] || {}), viewedAt: new Date().toISOString(), unviewedAt: undefined },
+    };
+    setViewedMaterials(updated);
+    setViewedMeta(metaUpdated);
+    if (!isPreviewMode && portalUserId) {
+      writeLocalViewedCache(portalUserId, updated, metaUpdated);
+      void setStudentMaterialViewed(portalUserId, materialId, true);
     }
   };
 
   const markMaterialUnviewed = (materialId: string) => {
     if (!viewedMaterials.includes(materialId)) return;
     const updated = viewedMaterials.filter((id) => id !== materialId);
-    setViewedMaterials(updated);
     const metaUpdated: Record<string, { viewedAt?: string; unviewedAt?: string }> = {
       ...viewedMeta,
       [materialId]: { ...(viewedMeta[materialId] || {}), unviewedAt: new Date().toISOString() },
     };
+    setViewedMaterials(updated);
     setViewedMeta(metaUpdated);
-    if (!isPreviewMode) {
-      localStorage.setItem('viewedMaterials', JSON.stringify(updated));
-      localStorage.setItem('viewedMaterialsMeta', JSON.stringify(metaUpdated));
+    if (!isPreviewMode && portalUserId) {
+      writeLocalViewedCache(portalUserId, updated, metaUpdated);
+      void setStudentMaterialViewed(portalUserId, materialId, false);
     }
   };
 
   const loadData = async () => {
     if (isPreviewMode && currentStudent) {
       setCurrentUser(null);
+      setPortalUserId(null);
       setAccessBlocked(false);
+      setViewedMaterials([]);
+      setViewedMeta({});
       const viewed: string[] = [];
       try {
         const [allMaterials, disciplinasData, coursesData, enrollments, turmas] = await Promise.all([
@@ -324,8 +405,26 @@ export default function StudentMaterials() {
     const user = getCurrentUser();
     setCurrentUser(user);
     if (!user || !isStudentRole(user.role)) {
+      setPortalUserId(null);
       setLoading(false);
       return;
+    }
+
+    setPortalUserId(user.id);
+    let viewed: string[] = [];
+    let meta: Record<string, { viewedAt?: string; unviewedAt?: string }> = {};
+    try {
+      const resolved = await resolveViewedMaterialsForUser(user.id);
+      viewed = resolved.ids;
+      meta = resolved.meta;
+      setViewedMaterials(viewed);
+      setViewedMeta(meta);
+    } catch (e) {
+      console.error('Erro ao carregar progresso de materiais:', e);
+      viewed = readLocalViewedIds(user.id);
+      meta = readLocalViewedMeta(user.id);
+      setViewedMaterials(viewed);
+      setViewedMeta(meta);
     }
     
     if (user.materialsAccess === false) {
@@ -343,8 +442,6 @@ export default function StudentMaterials() {
         getPortalStudentEnrollments(user.id),
         getTurmas(),
       ]);
-      const storedViewed = localStorage.getItem('viewedMaterials');
-      const viewed = storedViewed ? JSON.parse(storedViewed) : [];
       const { allowedDisciplinaIds, allowedCourseIds } = getAllowedDisciplinaAndCourseIds(enrollments, turmas);
       setBaseData({
         materials: allMaterials,

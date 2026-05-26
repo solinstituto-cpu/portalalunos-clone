@@ -5,15 +5,21 @@ import {
   getTeachers, getDisciplinas, getTurmas, getRooms, getCourses,
   getHolidays, findHolidayBlockingDate,
   getStudents, getAttendance, upsertAttendanceBatch,
-  getEnrollmentStatuses, getEnrollmentsByTurma,
+  getEnrollmentStatuses, getEnrollmentsByTurma, getAllEnrollments,
   type EventItem, type TeacherItem, 
+  type StudentEnrollment,
   type DisciplinaItem, type TurmaItem, type RoomItem, type CourseItem,
   type AttendanceItem
 } from '../lib/supabaseService';
 import {
   resolveLaunchAllowedStatusIds,
   buildEnrollmentStatusNameMap,
-  filterStudentsForTurmaFrequency,
+  buildTurmaStudentsForFrequency,
+  getStudentsForTurmaFromEnrollments,
+  getStudentsForTurmaLegacy,
+  mergeTurmaStudentLists,
+  sortStudentNamesAlphabetically,
+  sortTurmaStudentsByName,
   resolveEnrollmentAttendanceDisplayLabel,
 } from '../lib/enrollmentLaunchFilter';
 import { isLessonCancelled } from '../lib/lessonCancelled';
@@ -28,6 +34,7 @@ import { formatAttendanceLaunchMeta } from '../lib/attendanceLaunchMeta';
 
 type AttendanceStatus = 'presente' | 'ausente' | 'justificado' | 'atrasado';
 const DEFAULT_AGENDA_STATUSES: AgendaStatusConfig[] = [
+  { value: 'pendente', label: 'Não definido', color: '#94a3b8' },
   { value: 'agendado', label: 'Agendada', color: '#f59e0b' },
   { value: 'concluido', label: 'Aula dada', color: '#16a34a' },
   { value: 'cancelado', label: 'Cancelada', color: '#ef4444' },
@@ -137,7 +144,7 @@ const DEFAULT_FORM: FormState = {
   repetitions: 1,
   weekDays: [],
   recurrenceType: 'weekly',
-  status: 'agendado'
+  status: 'pendente'
 };
 
 // Tipo interno para eventos gerados localmente (antes de salvar no Supabase)
@@ -187,6 +194,7 @@ export default function Agenda() {
   const [holidays, setHolidays] = useState<Awaited<ReturnType<typeof getHolidays>>>([]);
   // Alunos e frequência (para modal "Alunos da turma" na Agenda)
   const [students, setStudents] = useState<Awaited<ReturnType<typeof getStudents>>>([]);
+  const [allEnrollments, setAllEnrollments] = useState<StudentEnrollment[]>([]);
   const [attendance, setAttendance] = useState<AttendanceItem[]>([]);
   const [eventForFrequencia, setEventForFrequencia] = useState<EventItem | null>(null);
   const [studentAttendances, setStudentAttendances] = useState<StudentAttendanceRow[]>([]);
@@ -234,7 +242,7 @@ export default function Agenda() {
 
   const loadData = async () => {
     setLoading(true);
-    const [eventsData, teachersData, disciplinasData, turmasData, coursesData, roomsData, holidaysData, schoolSettings, studentsData, attendanceData, enrollmentStatuses] = await Promise.all([
+    const [eventsData, teachersData, disciplinasData, turmasData, coursesData, roomsData, holidaysData, schoolSettings, studentsData, attendanceData, enrollmentStatuses, allEnrollmentsData] = await Promise.all([
       getEvents(),
       getTeachers(),
       getDisciplinas(),
@@ -246,17 +254,12 @@ export default function Agenda() {
       getStudents(),
       getAttendance(),
       getEnrollmentStatuses(),
+      getAllEnrollments(),
     ]);
-    const now = Date.now();
-    const autoConclude = eventsData.filter((ev) => ev.status === 'agendado' && new Date(ev.end_time).getTime() < now);
-    if (autoConclude.length > 0) {
-      await Promise.all(autoConclude.map((ev) => upsertEvent({ id: ev.id, status: 'concluido' })));
-    }
-    const finalEventsData = autoConclude.length > 0 ? await getEvents() : eventsData;
     const { ids: allowedLaunchIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
     setLaunchAllowedStatusIds(allowedLaunchIds);
     setEnrollmentStatusesList(enrollmentStatuses);
-    setEvents(finalEventsData);
+    setEvents(eventsData);
     setTeachers(teachersData);
     setDisciplinas(disciplinasData);
     setTurmas(turmasData);
@@ -264,6 +267,7 @@ export default function Agenda() {
     setRooms(roomsData);
     setHolidays(holidaysData);
     setStudents(studentsData);
+    setAllEnrollments(allEnrollmentsData);
     setAttendance(attendanceData);
     setEnrollmentAttendanceTypesConfig(resolveEnrollmentAttendanceTypes(schoolSettings ?? null));
     if (schoolSettings) {
@@ -746,59 +750,78 @@ export default function Agenda() {
     [eventForFrequencia?.id, attendance, teachers]
   );
 
-  function getStudentsForTurma(turmaId: string): { id: string; name: string }[] {
-    const turma = turmas.find(t => t.id === turmaId);
-    const list = students.filter(
-      s => s.turma_id === turmaId || (turma?.student_ids?.length && turma.student_ids.includes(s.id))
+  function getTurmaStudentNames(turmaId: string): string[] {
+    if (!turmaId) return [];
+    const enrollmentsInTurma = allEnrollments.filter((e) => e.turma_id === turmaId);
+    const merged = mergeTurmaStudentLists(
+      getStudentsForTurmaFromEnrollments(turmaId, enrollmentsInTurma, students),
+      getStudentsForTurmaLegacy(turmaId, students, turmas)
     );
-    return list.map(s => ({ id: s.id, name: s.name }));
+    return sortStudentNamesAlphabetically(merged.map((s) => s.name));
   }
 
   async function openFrequenciaModal(calEvent: { id: string }) {
     const ev = events.find(e => e.id === calEvent.id);
     if (!ev) return;
     setEventForFrequencia(ev);
-    let turmaStudents = ev.turma_id ? getStudentsForTurma(ev.turma_id) : [];
-    let enrollmentsForModal: Awaited<ReturnType<typeof getEnrollmentsByTurma>> = [];
-    if (ev.turma_id) {
-      const enrollments = await getEnrollmentsByTurma(ev.turma_id);
-      enrollmentsForModal = enrollments;
-      const eventDate = new Date(ev.start_time).toISOString().split('T')[0];
-      const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
-      turmaStudents = filterStudentsForTurmaFrequency(
-        turmaStudents,
-        enrollments,
-        ev.turma_id,
-        ev.course_id,
-        {
-          eventDate,
-          eventDisciplinaId: ev.disciplina_id,
-          statusIdToName,
-          allowedStatusIds: launchAllowedStatusIds,
-        }
+    try {
+      let turmaStudents: { id: string; name: string }[] = [];
+      let enrollmentsForModal: Awaited<ReturnType<typeof getEnrollmentsByTurma>> = [];
+      if (ev.turma_id) {
+        const enrollments = await getEnrollmentsByTurma(ev.turma_id);
+        enrollmentsForModal = enrollments;
+        const eventDate = new Date(ev.start_time).toISOString().split('T')[0];
+        const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
+        turmaStudents = buildTurmaStudentsForFrequency(
+          ev.turma_id,
+          ev.course_id,
+          students,
+          enrollments,
+          turmas,
+          {
+            eventDate,
+            eventDisciplinaId: ev.disciplina_id,
+            statusIdToName,
+            allowedStatusIds: launchAllowedStatusIds,
+          }
+        );
+      }
+      const existing = attendance.filter(a => a.event_id === ev.id);
+      const rows: StudentAttendanceRow[] = sortTurmaStudentsByName(turmaStudents).map((student) => {
+        const studentRow = students.find((s) => s.id === student.id);
+        const rec = existing.find(
+          (a) =>
+            a.student_id === student.id ||
+            a.user_id === student.id ||
+            (studentRow?.user_id &&
+              (a.student_id === studentRow.user_id || a.user_id === studentRow.user_id))
+        );
+        return {
+          id: rec?.id,
+          studentId: student.id,
+          studentName: student.name,
+          enrollmentFormatLabel: ev.turma_id
+            ? resolveEnrollmentAttendanceDisplayLabel(
+                student.id,
+                enrollmentsForModal,
+                ev.turma_id,
+                ev.course_id,
+                enrollmentAttendanceTypesConfig,
+                studentRow
+              )
+            : undefined,
+          status: (rec?.status as AttendanceStatus) || 'presente',
+          justification: rec?.justification
+        };
+      });
+      setStudentAttendances(rows);
+    } catch (err) {
+      console.error('Erro ao abrir frequência na agenda:', err);
+      setEventForFrequencia(null);
+      alert(
+        'Não foi possível abrir a lista de alunos desta aula. Atualize a página (Ctrl+F5) e tente de novo.'
       );
     }
-    const existing = attendance.filter(a => a.event_id === ev.id);
-    const rows: StudentAttendanceRow[] = turmaStudents.map(student => {
-      const rec = existing.find(a => a.student_id === student.id || a.user_id === student.id);
-      return {
-        id: rec?.id,
-        studentId: student.id,
-        studentName: student.name,
-        enrollmentFormatLabel: ev.turma_id
-          ? resolveEnrollmentAttendanceDisplayLabel(
-              student.id,
-              enrollmentsForModal,
-              ev.turma_id,
-              ev.course_id,
-              enrollmentAttendanceTypesConfig
-            )
-          : undefined,
-        status: (rec?.status as AttendanceStatus) || 'presente',
-        justification: rec?.justification
-      };
-    });
-    setStudentAttendances(rows);
   }
 
   function updateFrequenciaStatus(studentId: string, status: AttendanceStatus) {
@@ -1448,7 +1471,7 @@ export default function Agenda() {
               ...f,
               startDate: localDate,
               endDate: localDate,
-              status: 'agendado'
+              status: 'pendente'
             }));
           });
           setOpen(true);
@@ -1456,7 +1479,13 @@ export default function Agenda() {
         onEdit={(ev: any) => edit(events.find(e => e.id === ev.id)!)}
         onDelete={(id: string) => openDeleteFlow(id)}
         onFrequencia={(ev) => void openFrequenciaModal(ev)}
-        getEventStudentNames={(ev) => getStudentsForTurma((ev as { turmaId?: string; turma_id?: string }).turmaId ?? (ev as { turma_id?: string }).turma_id ?? '').map(s => s.name)}
+        getEventStudentNames={(ev) =>
+          getTurmaStudentNames(
+            (ev as { turmaId?: string; turma_id?: string }).turmaId ??
+              (ev as { turma_id?: string }).turma_id ??
+              ''
+          )
+        }
         onEventDrop={handleEventDrop}
         statusLabels={STATUS_AGENDA}
         statusColors={STATUS_AGENDA_COLORS}
@@ -1658,7 +1687,7 @@ export default function Agenda() {
                   </span>
                 );
               })()}
-              <p className="text-xs text-gray-500 mt-1">Se a data/hora já passou e não estiver cancelada, o sistema marca automaticamente como aula dada.</p>
+              <p className="text-xs text-gray-500 mt-1">Defina manualmente quando a aula foi dada ou cancelada. O status não muda automaticamente pela data.</p>
             </div>
 
             {eventTypes.some(t => t.value === form.type && (t.hasRoom !== false)) && (

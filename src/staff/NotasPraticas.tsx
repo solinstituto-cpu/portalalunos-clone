@@ -12,7 +12,16 @@ import {
 } from '@heroicons/react/24/outline';
 import { getDisciplinas, getTurmas, getStudents, getGrades, getAllEnrollments, getEnrollmentStatuses, getCourses, getEvents, eventMatchesStudentEnrollments } from '../lib/supabaseService';
 import type { DisciplinaItem, TurmaItem, StudentItem, StudentEnrollment, CourseItem, EventItem } from '../lib/supabaseService';
-import { resolveLaunchAllowedStatusIds, studentAllowedForNotasLaunch } from '../lib/enrollmentLaunchFilter';
+import {
+  buildEnrollmentStatusNameMap,
+  enrollmentBelongsToStudent,
+  enrollmentMatchesNotasDisciplinaScope,
+  filterNotasPraticasStudentsList,
+  getStudentTurmaLabelForNotasFilter,
+  resolveEffectiveNotasCursoId,
+  resolveNotasLaunchAllowedStatusIds,
+  type NotasPraticasStudentFilterCtx,
+} from '../lib/enrollmentLaunchFilter';
 import {
   getPracticalGrades,
   upsertPracticalGrade,
@@ -44,28 +53,15 @@ function turmaHasDisciplina(t: TurmaItem, disciplinaId: string): boolean {
   return false;
 }
 
-/**
- * Matrícula compatível com o filtro de notas práticas (igual à ideia de agenda/eventos):
- * `disciplina_ids` vazio = todas as disciplinas daquela matrícula; senão tem de incluir a disciplina.
- */
+/** Alias local — mesma regra de `enrollmentMatchesNotasDisciplinaScope`. */
 function enrollmentMatchesDisciplinaFilter(
   e: StudentEnrollment,
   disciplinaId: string,
   cursoId: string,
-  turmaFilterId: string
+  turmaFilterId: string,
+  turmasList: TurmaItem[]
 ): boolean {
-  if (turmaFilterId && e.turma_id !== turmaFilterId) return false;
-  if (cursoId && e.course_id !== cursoId) return false;
-  const discs = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
-  if (discs.length > 0 && !discs.includes(disciplinaId)) return false;
-  return true;
-}
-
-function enrollmentBelongsToStudent(e: StudentEnrollment, student: StudentItem): boolean {
-  if (e.student_id === student.id) return true;
-  if (student.user_id && e.student_id === student.user_id) return true;
-  if (student.user_id && e.user_id === student.user_id) return true;
-  return false;
+  return enrollmentMatchesNotasDisciplinaScope(e, disciplinaId, cursoId, turmaFilterId, turmasList);
 }
 
 function gradeRowMatchesCursoTurma(
@@ -95,100 +91,16 @@ function resolveStudentContextTurmaId(
   allEnrollments: StudentEnrollment[],
   selectedDisciplina: string,
   selectedCurso: string,
-  selectedTurma: string
+  selectedTurma: string,
+  turmasList: TurmaItem[]
 ): string | null {
+  if (selectedTurma) return selectedTurma;
   const mine = allEnrollments.filter((e) => enrollmentBelongsToStudent(e, student));
   const inScope = mine.filter((e) =>
-    enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, selectedCurso, selectedTurma)
+    enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, selectedCurso, '', turmasList)
   );
   if (inScope.length > 0) return inScope[0].turma_id || null;
-  if (selectedTurma) return selectedTurma;
   return student.turma_id || (student.turma_ids && student.turma_ids[0]) || null;
-}
-
-type NotasPraticasStudentFilterCtx = {
-  selectedDisciplina: string;
-  selectedCurso: string;
-  selectedTurma: string;
-  allEnrollments: StudentEnrollment[];
-  turmas: TurmaItem[];
-  launchAllowedStatusIds: Set<string>;
-  filterText: string;
-};
-
-/** Lista de alunos para a tela de notas práticas (matrícula, turma ou nota migrada em `practicalGradesIn`). */
-function filterNotasPraticasStudentsList(
-  students: StudentItem[],
-  practicalGradesIn: PracticalGrade[],
-  ctx: NotasPraticasStudentFilterCtx
-): StudentItem[] {
-  const {
-    selectedDisciplina,
-    selectedCurso,
-    selectedTurma,
-    allEnrollments,
-    turmas,
-    launchAllowedStatusIds,
-    filterText,
-  } = ctx;
-
-  if (!selectedDisciplina) return [];
-
-  let filtered = students.filter((student) => {
-    const byEnrollment = allEnrollments.some(
-      (e) =>
-        enrollmentBelongsToStudent(e, student) &&
-        enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, selectedCurso, selectedTurma)
-    );
-    if (byEnrollment) return true;
-
-    const turmaMetaIds = new Set<string>();
-    for (const t of turmas) {
-      if (!turmaHasDisciplina(t, selectedDisciplina)) continue;
-      if (selectedCurso && t.course_id && t.course_id !== selectedCurso) continue;
-      turmaMetaIds.add(t.id);
-    }
-    const sturmas = [student.turma_id, ...(student.turma_ids || [])].filter(Boolean) as string[];
-    if (selectedTurma) {
-      if (turmaMetaIds.has(selectedTurma) && sturmas.includes(selectedTurma)) return true;
-    } else if (sturmas.some((tid) => turmaMetaIds.has(tid))) {
-      return true;
-    }
-
-    const byMigratedGrade = practicalGradesIn.some(
-      (g) =>
-        practicalGradeMatchesStudent(g, student) &&
-        g.disciplina_id === selectedDisciplina &&
-        gradeRowMatchesCursoTurma(g, selectedCurso, selectedTurma, turmas)
-    );
-    return byMigratedGrade;
-  });
-
-  if (launchAllowedStatusIds.size > 0) {
-    filtered = filtered.filter((s) => {
-      if (studentAllowedForNotasLaunch(s, allEnrollments, selectedTurma, launchAllowedStatusIds)) {
-        return true;
-      }
-      return practicalGradesIn.some(
-        (g) =>
-          practicalGradeMatchesStudent(g, s) &&
-          g.disciplina_id === selectedDisciplina &&
-          gradeRowMatchesCursoTurma(g, selectedCurso, selectedTurma, turmas)
-      );
-    });
-  }
-
-  if (filterText.trim()) {
-    const search = filterText.toLowerCase();
-    filtered = filtered.filter(
-      (s) =>
-        s.name?.toLowerCase().includes(search) ||
-        s.cpf?.includes(search) ||
-        s.email?.toLowerCase().includes(search)
-    );
-  }
-
-  return filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 }
 
 export default function NotasPraticas() {
@@ -232,6 +144,7 @@ export default function NotasPraticas() {
   const [refreshGradesTrigger, setRefreshGradesTrigger] = useState(0);
   const [allEnrollments, setAllEnrollments] = useState<StudentEnrollment[]>([]);
   const [launchAllowedStatusIds, setLaunchAllowedStatusIds] = useState<Set<string>>(new Set());
+  const [enrollmentStatusIdToName, setEnrollmentStatusIdToName] = useState<Map<string, string>>(new Map());
 
   // ============= LOAD DATA =============
   const loadData = useCallback(async () => {
@@ -248,8 +161,9 @@ export default function NotasPraticas() {
         getSchoolSettings(),
       ]);
 
-      const { ids: allowedIds } = resolveLaunchAllowedStatusIds(enrollmentStatuses);
+      const { ids: allowedIds } = resolveNotasLaunchAllowedStatusIds(enrollmentStatuses);
       setLaunchAllowedStatusIds(allowedIds);
+      setEnrollmentStatusIdToName(buildEnrollmentStatusNameMap(enrollmentStatuses));
       setAllEnrollments(enrollmentsData);
       
       // Disciplinas em que a nota prática faz sentido (prática ou mista; não só prova)
@@ -296,8 +210,11 @@ export default function NotasPraticas() {
       return byMeta.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
     }
     const turmaIdsFromEnrollments = new Set<string>();
+    const effectiveCurso = resolveEffectiveNotasCursoId(selectedCurso, selectedTurma, turmas);
     for (const e of allEnrollments) {
-      if (!enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, selectedCurso, '')) continue;
+      if (!enrollmentMatchesDisciplinaFilter(e, selectedDisciplina, effectiveCurso, selectedTurma, turmas)) {
+        continue;
+      }
       if (e.turma_id) turmaIdsFromEnrollments.add(e.turma_id);
     }
     for (const g of practicalGrades) {
@@ -331,6 +248,14 @@ export default function NotasPraticas() {
     setSelectedTurma('');
   };
 
+  const handleTurmaChange = (turmaId: string) => {
+    setSelectedTurma(turmaId);
+    if (turmaId) {
+      const courseId = turmas.find((t) => t.id === turmaId)?.course_id;
+      if (courseId) setSelectedCurso(courseId);
+    }
+  };
+
   /** Turma selecionada deve existir nas turmas que oferecem a disciplina (e o curso, se filtrado). */
   useEffect(() => {
     setSelectedTurma((prev) => {
@@ -354,6 +279,7 @@ export default function NotasPraticas() {
       allEnrollments,
       turmas,
       launchAllowedStatusIds,
+      statusIdToName: enrollmentStatusIdToName,
       filterText,
     }),
     [
@@ -363,6 +289,7 @@ export default function NotasPraticas() {
       allEnrollments,
       turmas,
       launchAllowedStatusIds,
+      enrollmentStatusIdToName,
       filterText,
     ]
   );
@@ -424,7 +351,8 @@ export default function NotasPraticas() {
       allEnrollments,
       selectedDisciplina,
       selectedCurso,
-      selectedTurma
+      selectedTurma,
+      turmas
     );
 
     if (contextTurmaId) {
@@ -580,7 +508,14 @@ export default function NotasPraticas() {
         }
         const student = students.find((s) => s.id === studentId);
         const contextTurmaId = student
-          ? resolveStudentContextTurmaId(student, allEnrollments, selectedDisciplina, selectedCurso, selectedTurma)
+          ? resolveStudentContextTurmaId(
+              student,
+              allEnrollments,
+              selectedDisciplina,
+              selectedCurso,
+              selectedTurma,
+              turmas
+            )
           : null;
         const result = await upsertPracticalGrade({
           student_id: studentId,
@@ -719,7 +654,7 @@ export default function NotasPraticas() {
       return [
         student.name || '',
         student.email || '',
-        getTurmaName(student.turma_id),
+        getStudentTurmaLabelForNotasFilter(student, turmas, studentFilterCtx),
         practicalGrade?.grade != null ? fmt.format(practicalGrade.grade) : '-',
         calculated?.nota_prova != null ? fmt.format(calculated.nota_prova) : '-',
         (calculated?.total_bonus ?? 0) > 0 ? `+${fmt.format(calculated!.total_bonus)}` : '-',
@@ -854,7 +789,7 @@ export default function NotasPraticas() {
       doc.setTextColor(0, 0, 0);
       const cells = [
         (student.name || '').slice(0, 28),
-        (getTurmaName(student.turma_id) || '').slice(0, 16),
+        (getStudentTurmaLabelForNotasFilter(student, turmas, studentFilterCtx) || '').slice(0, 16),
         practicalGrade?.grade != null ? fmt.format(practicalGrade.grade) : '-',
         calculated?.nota_prova != null ? fmt.format(calculated.nota_prova) : '-',
         (calculated?.total_bonus ?? 0) > 0 ? `+${fmt.format(calculated!.total_bonus)}` : '-',
@@ -1186,7 +1121,7 @@ export default function NotasPraticas() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Turma</label>
                 <select
                   value={selectedTurma}
-                  onChange={(e) => setSelectedTurma(e.target.value)}
+                  onChange={(e) => handleTurmaChange(e.target.value)}
                   disabled={!selectedDisciplina}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
                 >
@@ -1263,7 +1198,7 @@ export default function NotasPraticas() {
                           <div className="text-xs text-gray-500">{student.email}</div>
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-600">
-                          {getTurmaName(student.turma_id)}
+                          {getStudentTurmaLabelForNotasFilter(student, turmas, studentFilterCtx)}
                         </td>
                         <td className="px-4 py-3 text-center">
                           {isEditing ? (

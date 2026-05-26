@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { getCurrentUser } from '../lib/storage';
 import {
   getEvents,
@@ -7,10 +7,18 @@ import {
   getCourses,
   getTurmas,
   getRooms,
+  getStudents,
+  getAllEnrollments,
 } from '../lib/supabaseService';
-import type { EventItem } from '../lib/supabaseService';
+import type { EventItem, StudentItem, StudentEnrollment } from '../lib/supabaseService';
 import WeekCalendar from '../components/WeekCalendar';
 import type { CalendarEvent } from '../components/WeekCalendar';
+import {
+  mergeTurmaStudentLists,
+  getStudentsForTurmaFromEnrollments,
+  getStudentsForTurmaLegacy,
+  sortStudentNamesAlphabetically,
+} from '../lib/enrollmentLaunchFilter';
 import { useTheme } from '../contexts/ThemeContext';
 
 function addDays(d: Date, n: number) {
@@ -45,6 +53,12 @@ export default function TeacherAgenda() {
   const [courses, setCourses] = useState<{ id: string; name: string; color?: string | null }[]>([]);
   const [turmas, setTurmas] = useState<{ id: string; name: string; course_id?: string }[]>([]);
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
+  const [students, setStudents] = useState<StudentItem[]>([]);
+  const [allEnrollments, setAllEnrollments] = useState<StudentEnrollment[]>([]);
+  const [classStudentsModal, setClassStudentsModal] = useState<{
+    title: string;
+    names: string[];
+  } | null>(null);
 
   const agora = new Date();
 
@@ -54,18 +68,22 @@ export default function TeacherAgenda() {
       const uid = user?.id || localStorage.getItem('userId') || '';
       const teacher = await getTeacherByCurrentUser(uid, user?.email);
       setTeacherId(teacher?.id || null);
-      const [allEvents, disciplinasData, coursesData, turmasData, roomsData] = await Promise.all([
+      const [allEvents, disciplinasData, coursesData, turmasData, roomsData, studentsData, enrollmentsData] = await Promise.all([
         getEvents(),
         getDisciplinas(),
         getCourses(),
         getTurmas(),
         getRooms(),
+        getStudents(),
+        getAllEnrollments(),
       ]);
       setEvents(teacher ? allEvents.filter(e => e.teacher_id === teacher.id) : []);
       setDisciplinas(disciplinasData.filter(d => d.status === 'ativa').map(d => ({ id: d.id, name: d.name })));
       setCourses(coursesData.filter(c => c.status === 'active').map(c => ({ id: c.id, name: c.name, color: c.color })));
       setTurmas(turmasData.filter(t => t.status === 'ativa').map(t => ({ id: t.id, name: t.name, course_id: t.course_id })));
       setRooms(roomsData.filter(r => r.status === 'ativo').map(r => ({ id: r.id, name: r.name })));
+      setStudents(studentsData);
+      setAllEnrollments(enrollmentsData);
       setLoading(false);
     })();
   }, []);
@@ -129,6 +147,33 @@ export default function TeacherAgenda() {
       } as CalendarEvent;
     });
   }, [filteredList, disciplinas, courses, turmas]);
+
+  const getStudentNamesForTurma = useCallback(
+    (turmaId?: string | null): string[] => {
+      if (!turmaId) return [];
+      const merged = mergeTurmaStudentLists(
+        getStudentsForTurmaFromEnrollments(turmaId, allEnrollments, students),
+        getStudentsForTurmaLegacy(turmaId, students, turmas)
+      );
+      return sortStudentNamesAlphabetically(merged.map((s) => s.name));
+    },
+    [allEnrollments, students, turmas]
+  );
+
+  const getEventStudentNames = useCallback(
+    (ev: CalendarEvent): string[] => getStudentNamesForTurma(ev.turmaId),
+    [getStudentNamesForTurma]
+  );
+
+  const openClassStudentsModal = useCallback(
+    (title: string, turmaId?: string | null) => {
+      setClassStudentsModal({
+        title,
+        names: getStudentNamesForTurma(turmaId),
+      });
+    },
+    [getStudentNamesForTurma]
+  );
 
   if (loading) {
     return (
@@ -239,7 +284,10 @@ export default function TeacherAgenda() {
             onNext={() => setWeekStart(prev => addDays(prev, 7))}
             onJumpToDate={(date) => setWeekStart(startOfWeek(date))}
             onAdd={() => {}}
+            portalMode
             compact
+            getEventStudentNames={getEventStudentNames}
+            onEventClick={(ev) => openClassStudentsModal(ev.title, ev.turmaId)}
           />
         </div>
       ) : (
@@ -301,16 +349,35 @@ export default function TeacherAgenda() {
                           </span>
                         )}
                       </div>
-                      {ev.online_link && (ev.modality === 'online' || ev.modality === 'hibrido') && (
-                        <a
-                          href={ev.online_link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 mt-2 text-sm text-sky-600 hover:text-sky-800 hover:underline"
-                        >
-                          🔗 Link da aula
-                        </a>
-                      )}
+                      <div className="mt-2 flex flex-wrap items-center gap-3">
+                        {ev.turma_id && (
+                          <button
+                            type="button"
+                            onClick={() => openClassStudentsModal(ev.title, ev.turma_id)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border ${
+                              isDark
+                                ? 'bg-violet-600/25 text-violet-100 border-violet-400/40 hover:bg-violet-600/40'
+                                : 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100'
+                            }`}
+                            title="Ver lista de alunos da turma"
+                          >
+                            <span aria-hidden>👥</span>
+                            Alunos...
+                          </button>
+                        )}
+                        {ev.online_link && (ev.modality === 'online' || ev.modality === 'hibrido') && (
+                          <a
+                            href={ev.online_link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`inline-flex items-center gap-1 text-sm font-medium hover:underline ${
+                              isDark ? 'text-sky-300 hover:text-sky-200' : 'text-sky-600 hover:text-sky-800'
+                            }`}
+                          >
+                            🔗 Link da aula
+                          </a>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center shrink-0">
                       {ev.modality === 'online' && (
@@ -334,6 +401,46 @@ export default function TeacherAgenda() {
               );
             })
           )}
+        </div>
+      )}
+
+      {classStudentsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={() => setClassStudentsModal(null)}
+        >
+          <div
+            className={`rounded-xl shadow-xl max-w-md w-full max-h-[80vh] flex flex-col ${isDark ? 'bg-slate-800 border border-white/20' : 'bg-white'}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={`flex items-start justify-between gap-3 p-4 border-b ${isDark ? 'border-white/10' : 'border-gray-200'}`}>
+              <div>
+                <h3 className={`font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>Alunos da aula</h3>
+                <p className={`text-sm mt-0.5 ${isDark ? 'text-orange-200' : 'text-gray-600'}`}>{classStudentsModal.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClassStudentsModal(null)}
+                className={isDark ? 'text-orange-300 hover:text-white' : 'text-gray-400 hover:text-gray-600'}
+                aria-label="Fechar"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto flex-1">
+              {classStudentsModal.names.length === 0 ? (
+                <p className={`text-sm ${isDark ? 'text-orange-200' : 'text-gray-500'}`}>Nenhum aluno matriculado nesta turma.</p>
+              ) : (
+                <ul className={`space-y-1 text-sm ${isDark ? 'text-white' : 'text-gray-800'}`}>
+                  {classStudentsModal.names.map((name) => (
+                    <li key={name} className="py-1 border-b border-gray-100 dark:border-white/10 last:border-0">
+                      {name}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -948,15 +948,18 @@ const EVENT_STATUS_TO_FRONT: Record<string, EventItem['status']> = {
   scheduled: 'agendado',
   completed: 'concluido',
   cancelled: 'cancelado',
+  pending: 'pendente',
   agendado: 'agendado',
   concluido: 'concluido',
-  cancelado: 'cancelado'
+  cancelado: 'cancelado',
+  pendente: 'pendente',
 };
 // Enviar para o banco em PORTUGUÊS para os status-base; status customizado segue como está.
 const EVENT_STATUS_TO_DB: Record<string, string> = {
+  pendente: 'pendente',
   agendado: 'agendado',
   concluido: 'concluido',
-  cancelado: 'cancelado'
+  cancelado: 'cancelado',
 };
 
 export async function getEvents(): Promise<EventItem[]> {
@@ -997,7 +1000,11 @@ function eventToDbRow(event: Partial<EventItem>): Record<string, unknown> {
   row.recording_link = event.recording_link ?? null;
   if (event.location != null) row.location = event.location;
   if (event.recurrence_series_id !== undefined) row.recurrence_series_id = event.recurrence_series_id ?? null;
-  row.status = event.status ? (EVENT_STATUS_TO_DB[event.status] ?? event.status) : 'agendado';
+  if (event.status != null && event.status !== '') {
+    row.status = EVENT_STATUS_TO_DB[event.status] ?? event.status;
+  } else if (!event.id) {
+    row.status = 'pendente';
+  }
   return row;
 }
 
@@ -1284,6 +1291,72 @@ export async function deleteMaterial(id: string): Promise<boolean> {
   const { error } = await supabase.from('materials').delete().eq('id', id);
   if (error) { console.error('Erro ao deletar material:', error); return false; }
   return true;
+}
+
+/** Visualização de material pelo aluno no portal (`owner_user_id` = `users.id` do login). */
+export type StudentMaterialViewRow = {
+  material_id: string;
+  viewed_at: string;
+  unviewed_at?: string | null;
+};
+
+const STUDENT_MATERIAL_VIEWS_TABLE = 'student_material_views';
+
+/** IDs de materiais atualmente marcados como vistos/concluídos (unviewed_at nulo). */
+export async function getStudentMaterialViews(ownerUserId: string): Promise<StudentMaterialViewRow[]> {
+  if (!ownerUserId) return [];
+  const { data, error } = await supabase
+    .from(STUDENT_MATERIAL_VIEWS_TABLE)
+    .select('material_id, viewed_at, unviewed_at')
+    .eq('owner_user_id', ownerUserId)
+    .is('unviewed_at', null);
+  if (error) {
+    console.error('Erro ao carregar progresso de materiais:', error);
+    return [];
+  }
+  return (data || []) as StudentMaterialViewRow[];
+}
+
+/** Marca material como visto ou não visto; persiste no Supabase. */
+export async function setStudentMaterialViewed(
+  ownerUserId: string,
+  materialId: string,
+  viewed: boolean
+): Promise<boolean> {
+  if (!ownerUserId || !materialId) return false;
+  const now = new Date().toISOString();
+  const row = viewed
+    ? { owner_user_id: ownerUserId, material_id: materialId, viewed_at: now, unviewed_at: null }
+    : { owner_user_id: ownerUserId, material_id: materialId, unviewed_at: now };
+  const { error } = await supabase
+    .from(STUDENT_MATERIAL_VIEWS_TABLE)
+    .upsert(row, { onConflict: 'owner_user_id,material_id' });
+  if (error) {
+    console.error('Erro ao salvar progresso de material:', error);
+    return false;
+  }
+  return true;
+}
+
+/** Envia para o servidor visualizações que existiam só no navegador (migração única). */
+export async function syncStudentMaterialViewsFromLocal(
+  ownerUserId: string,
+  materialIds: string[]
+): Promise<void> {
+  if (!ownerUserId || materialIds.length === 0) return;
+  const now = new Date().toISOString();
+  const rows = materialIds.map((material_id) => ({
+    owner_user_id: ownerUserId,
+    material_id,
+    viewed_at: now,
+    unviewed_at: null,
+  }));
+  const { error } = await supabase
+    .from(STUDENT_MATERIAL_VIEWS_TABLE)
+    .upsert(rows, { onConflict: 'owner_user_id,material_id' });
+  if (error) {
+    console.error('Erro ao sincronizar progresso local de materiais:', error);
+  }
 }
 
 /** Nome do bucket de materiais no Supabase Storage (crie como público no painel) */

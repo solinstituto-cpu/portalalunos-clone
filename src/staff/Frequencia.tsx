@@ -9,7 +9,7 @@ import {
 import {
   resolveLaunchAllowedStatusIds,
   buildEnrollmentStatusNameMap,
-  filterStudentsForTurmaFrequency,
+  buildTurmaStudentsForFrequency,
   resolveEnrollmentAttendanceDisplayLabel,
 } from '../lib/enrollmentLaunchFilter';
 import { getSchoolSettings, resolveEnrollmentAttendanceTypes } from '../features/documentos/services/documentService';
@@ -329,44 +329,6 @@ export default function Frequencia() {
   const getTeacherName = (id?: string) => teachers.find(t => t.id === id)?.name || '—';
   const getCourseName = (id?: string) => courses.find(c => c.id === id)?.name || '—';
 
-  // Alunos da turma via vínculo legado em students/turmas.
-  const getStudentsForTurma = (turmaId: string): { id: string; name: string }[] => {
-    const turma = turmas.find(t => t.id === turmaId);
-    const turmaStudents = students.filter(
-      s => s.turma_id === turmaId || (turma?.student_ids?.length && turma.student_ids?.includes(s.id))
-    );
-    return turmaStudents.map(s => ({ id: s.id, name: s.name }));
-  };
-
-  // Alunos da turma via matrículas formais (student_enrollments), incluindo migrações recentes.
-  const getStudentsForTurmaFromEnrollments = (
-    turmaId: string,
-    enrollments: { student_id?: string; user_id?: string }[]
-  ): { id: string; name: string }[] => {
-    const out = new Map<string, { id: string; name: string }>();
-    for (const e of enrollments) {
-      const sid = e.student_id || '';
-      if (sid) {
-        const stu = students.find((s) => s.id === sid);
-        if (stu?.name) {
-          out.set(stu.id, { id: stu.id, name: stu.name });
-          continue;
-        }
-      }
-      const uid = e.user_id || '';
-      if (uid) {
-        const byUserId = students.find((s) => s.user_id === uid);
-        if (byUserId?.name) {
-          out.set(byUserId.id, { id: byUserId.id, name: byUserId.name });
-          continue;
-        }
-        const user = studentUsers.find((u) => u.id === uid);
-        if (user?.name) out.set(uid, { id: uid, name: user.name });
-      }
-    }
-    return Array.from(out.values());
-  };
-
   // Contar frequência de um evento
   const getEventAttendanceCount = (eventId: string) => {
     const eventAttendance = attendance.filter(a => a.event_id === eventId);
@@ -552,54 +514,49 @@ export default function Frequencia() {
   // Abrir modal para lançar frequência de um evento
   const openAttendanceModal = async (event: EventItem) => {
     setSelectedEvent(event);
-    
-    // Matrícula + status + disciplina + data da aula (Concluído nunca; Transferido/Cancelado só antes de status_changed_at)
-    let turmaStudents: { id: string; name: string }[] = [];
-    let enrollmentsForModal: Awaited<ReturnType<typeof getEnrollmentsByTurma>> = [];
-    let attendanceTypeConfigForModal = resolveEnrollmentAttendanceTypes(null);
-    if (event.turma_id) {
-      const [enrollments, schoolSettings] = await Promise.all([
-        getEnrollmentsByTurma(event.turma_id),
-        getSchoolSettings(),
-      ]);
-      enrollmentsForModal = enrollments;
-      attendanceTypeConfigForModal = resolveEnrollmentAttendanceTypes(schoolSettings);
-      const fromEnrollments = getStudentsForTurmaFromEnrollments(event.turma_id, enrollments);
-      const fromLegacy = getStudentsForTurma(event.turma_id);
-      const merged = new Map<string, { id: string; name: string }>();
-      for (const s of [...fromEnrollments, ...fromLegacy]) merged.set(s.id, s);
-      turmaStudents = Array.from(merged.values());
-      const eventDate = new Date(event.start_time).toISOString().split('T')[0];
-      const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
-      turmaStudents = filterStudentsForTurmaFrequency(
-        turmaStudents,
-        enrollments,
-        event.turma_id,
-        event.course_id,
-        {
-          eventDate,
-          eventDisciplinaId: event.disciplina_id,
-          statusIdToName,
-          allowedStatusIds: launchAllowedStatusIds,
-        }
-      );
-    }
-    
-    // Verificar frequências já registradas
-    const existingAttendance = attendance.filter(a => a.event_id === event.id);
-    
-    // Criar lista de alunos com status
-    const studentList: StudentAttendance[] = turmaStudents.map(student => {
-      const existing = existingAttendance.find(a => 
-        a.student_id === student.id || a.user_id === student.id
-      );
-      
-      return {
-        id: existing?.id,
-        studentId: student.id,
-        studentName: student.name,
-        enrollmentFormatLabel:
-          event.turma_id
+
+    try {
+      // Matrícula + status + disciplina + data da aula (Concluído nunca; Transferido/Cancelado só antes de status_changed_at)
+      let turmaStudents: { id: string; name: string }[] = [];
+      let enrollmentsForModal: Awaited<ReturnType<typeof getEnrollmentsByTurma>> = [];
+      let attendanceTypeConfigForModal = resolveEnrollmentAttendanceTypes(null);
+      if (event.turma_id) {
+        const [enrollments, schoolSettings] = await Promise.all([
+          getEnrollmentsByTurma(event.turma_id),
+          getSchoolSettings(),
+        ]);
+        enrollmentsForModal = enrollments;
+        attendanceTypeConfigForModal = resolveEnrollmentAttendanceTypes(schoolSettings);
+        const eventDate = new Date(event.start_time).toISOString().split('T')[0];
+        const statusIdToName = buildEnrollmentStatusNameMap(enrollmentStatusesList);
+        turmaStudents = buildTurmaStudentsForFrequency(
+          event.turma_id,
+          event.course_id,
+          students,
+          enrollments,
+          turmas,
+          {
+            eventDate,
+            eventDisciplinaId: event.disciplina_id,
+            statusIdToName,
+            allowedStatusIds: launchAllowedStatusIds,
+          },
+          { studentUsers }
+        );
+      }
+
+      const existingAttendance = attendance.filter((a) => a.event_id === event.id);
+
+      const studentList: StudentAttendance[] = turmaStudents.map((student) => {
+        const existing = existingAttendance.find(
+          (a) => a.student_id === student.id || a.user_id === student.id
+        );
+
+        return {
+          id: existing?.id,
+          studentId: student.id,
+          studentName: student.name,
+          enrollmentFormatLabel: event.turma_id
             ? resolveEnrollmentAttendanceDisplayLabel(
                 student.id,
                 enrollmentsForModal,
@@ -608,13 +565,20 @@ export default function Frequencia() {
                 attendanceTypeConfigForModal
               )
             : undefined,
-        status: existing?.status || 'presente',
-        justification: existing?.justification
-      };
-    });
-    
-    setStudentAttendances(studentList);
-    setModalOpen(true);
+          status: existing?.status || 'presente',
+          justification: existing?.justification,
+        };
+      });
+
+      setStudentAttendances(studentList);
+      setModalOpen(true);
+    } catch (err) {
+      console.error('Erro ao abrir lançamento de frequência:', err);
+      setSelectedEvent(null);
+      alert(
+        'Não foi possível abrir a lista de alunos desta aula. Atualize a página (Ctrl+F5) e tente de novo. Se persistir, avise o suporte.'
+      );
+    }
   };
 
   // Salvar frequência

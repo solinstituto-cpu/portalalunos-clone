@@ -3,10 +3,15 @@ export { default as CarteirinhaTemplate } from './CarteirinhaTemplate';
 export { default as BoletimTemplate } from './BoletimTemplate';
 export { default as HistoricoTemplate } from './HistoricoTemplate';
 export { default as DeclaracaoTemplate } from './DeclaracaoTemplate';
+export { default as DeclaracaoMatriculaPosTemplate } from './DeclaracaoMatriculaPosTemplate';
 export { default as AtestadoTemplate } from './AtestadoTemplate';
 export { default as ContratoTemplate } from './ContratoTemplate';
 export { default as FichaMatriculaTemplate } from './FichaMatriculaTemplate';
 export { default as TermoQuitacaoTemplate } from './TermoQuitacaoTemplate';
+export { default as RequerimentoCancelamentoTemplate } from './RequerimentoCancelamentoTemplate';
+export { default as RequerimentoCancelamentoTxQuitadaTemplate } from './RequerimentoCancelamentoTxQuitadaTemplate';
+export { default as TermoTrancamentoTemplate } from './TermoTrancamentoTemplate';
+export { default as TermoTrancamentoPedFinTemplate } from './TermoTrancamentoPedFinTemplate';
 export { default as AutorizacaoImagemTemplate } from './AutorizacaoImagemTemplate';
 
 // Novos templates
