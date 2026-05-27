@@ -69,3 +69,89 @@ export async function gerarCobrancaPix(params: GerarPixParams): Promise<GerarPix
     txid: result.data.txid || '',
   };
 }
+
+export interface EnviarPixEmailParams {
+  studentName: string;
+  courseName?: string;
+  parcelaNumero: number;
+  valor: number;
+  dataVencimento?: string;
+  expiresAt?: string | null;
+  /** PNG base64 (sem prefixo data:image/png;base64,). Opcional — só vai no e-mail se vier. */
+  qrCode?: string;
+  /** EMV copia e cola (000201…). Obrigatório. */
+  qrCodeText: string;
+  txid?: string;
+}
+
+export interface EnviarPixEmailResult {
+  ok: boolean;
+  error?: string;
+  emailId?: string | null;
+  sender?: string;
+  senderIsSandbox?: boolean;
+  warning?: string | null;
+}
+
+/**
+ * Envia ao aluno um e-mail bonito com a cobrança PIX gerada
+ * (QR Code + copia e cola, com logo e nome da escola).
+ */
+export async function enviarPixPorEmail(
+  data: EnviarPixEmailParams,
+  toEmail: string
+): Promise<EnviarPixEmailResult> {
+  const email = (toEmail || '').trim();
+  if (!email || !email.includes('@')) {
+    return { ok: false, error: 'E-mail do destinatário inválido.' };
+  }
+  const token = getAuthToken();
+  if (!token) {
+    return { ok: false, error: 'Faça login novamente para enviar a cobrança PIX.' };
+  }
+  if (!data.qrCodeText) {
+    return { ok: false, error: 'PIX inválido: código copia e cola ausente.' };
+  }
+
+  const result = await postApiJson<{
+    error?: string;
+    emailId?: string | null;
+    sender?: string;
+    senderIsSandbox?: boolean;
+    warning?: string | null;
+  }>(
+    '/financeiro/enviar-recibo',
+    {
+      type: 'pix',
+      toEmail: email,
+      studentName: data.studentName,
+      courseName: data.courseName,
+      parcelaNumero: data.parcelaNumero,
+      valor: data.valor,
+      dataVencimento: data.dataVencimento || null,
+      expiresAt: data.expiresAt || null,
+      qrCode: data.qrCode || null,
+      qrCodeText: data.qrCodeText,
+      txid: data.txid,
+    },
+    { Authorization: `Bearer ${token}` }
+  );
+
+  if (!result.ok) {
+    return {
+      ok: false,
+      error:
+        result.data?.error ||
+        (result.status === 0
+          ? 'Não foi possível contatar a API de envio de PIX (sem resposta JSON). Verifique o deploy do Vercel e a variável VITE_API_BASE_URL.'
+          : `Erro ao enviar (${result.status || 'sem status'})`),
+    };
+  }
+  return {
+    ok: true,
+    emailId: result.data?.emailId ?? null,
+    sender: result.data?.sender,
+    senderIsSandbox: result.data?.senderIsSandbox,
+    warning: result.data?.warning ?? null,
+  };
+}

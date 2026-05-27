@@ -1,11 +1,14 @@
 /**
  * POST /api/financeiro/enviar-recibo
- * Envia recibo de pagamento por e-mail via Resend.
- * Body: { toEmail, studentName, studentCpf?, courseName?, parcelaNumero, valorParcela, valorPago, dataPagamento, dataVencimento, responsavel? }
- * Requer: Authorization Bearer (JWT) com role de staff.
+ * Envia e-mails financeiros via Resend (uma única função Vercel — limite Hobby).
+ * Body.type:
+ *   - "recibo" (padrão): recibo de pagamento
+ *   - "pix": cobrança PIX (qrCodeText obrigatório)
+ *   - "boleto": cobrança boleto (digitableLine obrigatório)
  */
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAuthPayload, jsonResponse } from '../../server/lib/requireAuth.js';
+import { buildBoletoEmailHtml, buildPixEmailHtml } from '../../server/lib/financeEmailTemplates.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
@@ -88,6 +91,63 @@ function buildReciboHtml(data: {
   `;
 }
 
+type EmailType = 'recibo' | 'pix' | 'boleto';
+
+async function loadSchoolAndSender(supabase: SupabaseClient) {
+  const { data: schoolRow } = await supabase
+    .from('school_settings')
+    .select('name, logo_url')
+    .limit(1)
+    .maybeSingle();
+  const schoolName = (schoolRow as { name?: string } | null)?.name || 'Instituição de Ensino';
+  const schoolLogo = (schoolRow as { logo_url?: string } | null)?.logo_url || '';
+  const { data: senderRow } = await supabase
+    .from('notification_config')
+    .select('value')
+    .eq('key', 'sender_email')
+    .maybeSingle();
+  const configuredSender = (senderRow?.value as string) || '';
+  const fromEmail = configuredSender || 'onboarding@resend.dev';
+  const senderIsSandbox = !configuredSender || /onboarding@resend\.dev/i.test(fromEmail);
+  return { schoolName, schoolLogo, fromEmail, senderIsSandbox };
+}
+
+async function sendResendEmail(
+  resendKey: string,
+  fromEmail: string,
+  toEmail: string,
+  subject: string,
+  html: string,
+  senderIsSandbox: boolean,
+  successMessage: string
+): Promise<Response> {
+  const res = await fetch(RESEND_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${resendKey}`,
+    },
+    body: JSON.stringify({ from: fromEmail, to: toEmail, subject, html }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    return jsonResponse({ error: `Erro ao enviar e-mail: ${errText}` }, 502);
+  }
+  const resendJson = await res.json().catch(() => ({} as Record<string, unknown>));
+  const emailId = (resendJson as { id?: string }).id || null;
+  const warning = senderIsSandbox
+    ? 'Atenção: remetente "onboarding@resend.dev" (modo sandbox do Resend) só entrega para o e-mail dono da chave Resend. Configure um domínio verificado em Gestão → Notificadores.'
+    : null;
+  return jsonResponse({
+    ok: true,
+    message: successMessage,
+    emailId,
+    sender: fromEmail,
+    senderIsSandbox,
+    warning,
+  });
+}
+
 export async function POST(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
     return jsonResponse({ error: 'Método não permitido' }, 405);
@@ -112,85 +172,150 @@ export async function POST(req: Request): Promise<Response> {
     return jsonResponse({ error: 'Supabase não configurado' }, 500);
   }
 
-  let body: {
-    toEmail?: string;
-    studentName?: string;
-    studentCpf?: string;
-    courseName?: string;
-    parcelaNumero?: number;
-    valorParcela?: number;
-    valorPago?: number;
-    dataPagamento?: string;
-    dataVencimento?: string;
-    responsavel?: string;
-  };
+  let body: Record<string, unknown>;
   try {
-    body = await req.json();
+    body = (await req.json()) as Record<string, unknown>;
   } catch {
     return jsonResponse({ error: 'Body JSON inválido' }, 400);
   }
 
-  const toEmail = (body.toEmail || '').trim().toLowerCase();
+  const emailType = String(body.type || 'recibo').toLowerCase() as EmailType;
+  if (!['recibo', 'pix', 'boleto'].includes(emailType)) {
+    return jsonResponse({ error: 'type inválido. Use: recibo, pix ou boleto.' }, 400);
+  }
+
+  const toEmail = String(body.toEmail || '')
+    .trim()
+    .toLowerCase();
   if (!toEmail || !toEmail.includes('@')) {
     return jsonResponse({ error: 'toEmail obrigatório e deve ser um e-mail válido' }, 400);
   }
   if (!isStaff) {
     const userEmail = (auth.email || '').trim().toLowerCase();
     if (userEmail !== toEmail) {
-      return jsonResponse({ error: 'Alunos só podem enviar recibo para o próprio e-mail' }, 403);
+      return jsonResponse({ error: 'Alunos só podem enviar para o próprio e-mail' }, 403);
     }
-  }
-  if (!body.studentName || body.parcelaNumero == null || body.valorParcela == null || body.valorPago == null || !body.dataPagamento || !body.dataVencimento) {
-    return jsonResponse({ error: 'Campos obrigatórios: studentName, parcelaNumero, valorParcela, valorPago, dataPagamento, dataVencimento' }, 400);
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
-  const { data: schoolRow } = await supabase
-    .from('school_settings')
-    .select('name, logo')
-    .limit(1)
-    .maybeSingle();
-  const schoolName = (schoolRow as { name?: string } | null)?.name || 'Instituição de Ensino';
-  const schoolLogo = (schoolRow as { logo?: string } | null)?.logo || '';
+  const { schoolName, schoolLogo, fromEmail, senderIsSandbox } = await loadSchoolAndSender(supabase);
 
-  const { data: senderRow } = await supabase
-    .from('notification_config')
-    .select('value')
-    .eq('key', 'sender_email')
-    .maybeSingle();
-  const fromEmail = (senderRow?.value as string) || 'onboarding@resend.dev';
+  if (emailType === 'pix') {
+    const studentName = String(body.studentName || '');
+    const parcelaNumero = Number(body.parcelaNumero);
+    const valor = Number(body.valor);
+    const qrCodeText = String(body.qrCodeText || '').trim();
+    if (!studentName || !Number.isFinite(parcelaNumero) || !Number.isFinite(valor) || !qrCodeText) {
+      return jsonResponse(
+        { error: 'Campos obrigatórios (type=pix): studentName, parcelaNumero, valor, qrCodeText' },
+        400
+      );
+    }
+    if (!/^000201/.test(qrCodeText) || qrCodeText.length < 80) {
+      return jsonResponse({ error: 'qrCodeText inválido (EMV esperado iniciando em 000201).' }, 400);
+    }
+    const html = buildPixEmailHtml({
+      schoolName,
+      schoolLogo,
+      studentName,
+      courseName: body.courseName ? String(body.courseName) : undefined,
+      parcelaNumero,
+      valor,
+      dataVencimento: body.dataVencimento ? String(body.dataVencimento) : undefined,
+      expiresAt: body.expiresAt ? String(body.expiresAt) : undefined,
+      qrCode: body.qrCode ? String(body.qrCode) : undefined,
+      qrCodeText,
+      txid: body.txid ? String(body.txid) : undefined,
+    });
+    return sendResendEmail(
+      resendKey,
+      fromEmail,
+      toEmail,
+      `PIX para pagamento - Parcela #${parcelaNumero} - ${schoolName}`,
+      html,
+      senderIsSandbox,
+      'Cobrança PIX enviada por e-mail com sucesso.'
+    );
+  }
+
+  if (emailType === 'boleto') {
+    const studentName = String(body.studentName || '');
+    const parcelaNumero = Number(body.parcelaNumero);
+    const valor = Number(body.valor);
+    const digitableLine = String(body.digitableLine || '').trim();
+    if (!studentName || !Number.isFinite(parcelaNumero) || !Number.isFinite(valor) || !digitableLine) {
+      return jsonResponse(
+        { error: 'Campos obrigatórios (type=boleto): studentName, parcelaNumero, valor, digitableLine' },
+        400
+      );
+    }
+    const html = buildBoletoEmailHtml({
+      schoolName,
+      schoolLogo,
+      studentName,
+      courseName: body.courseName ? String(body.courseName) : undefined,
+      parcelaNumero,
+      valor,
+      dataVencimento: body.dataVencimento ? String(body.dataVencimento) : undefined,
+      digitableLine,
+      pdfUrl: body.pdfUrl ? String(body.pdfUrl) : undefined,
+      txid: body.txid ? String(body.txid) : undefined,
+    });
+    return sendResendEmail(
+      resendKey,
+      fromEmail,
+      toEmail,
+      `Boleto para pagamento - Parcela #${parcelaNumero} - ${schoolName}`,
+      html,
+      senderIsSandbox,
+      'Boleto enviado por e-mail com sucesso.'
+    );
+  }
+
+  const studentName = String(body.studentName || '');
+  const parcelaNumero = Number(body.parcelaNumero);
+  const valorParcela = Number(body.valorParcela);
+  const valorPago = Number(body.valorPago);
+  const dataPagamento = String(body.dataPagamento || '');
+  const dataVencimento = String(body.dataVencimento || '');
+  if (
+    !studentName ||
+    !Number.isFinite(parcelaNumero) ||
+    !Number.isFinite(valorParcela) ||
+    !Number.isFinite(valorPago) ||
+    !dataPagamento ||
+    !dataVencimento
+  ) {
+    return jsonResponse(
+      {
+        error:
+          'Campos obrigatórios (type=recibo): studentName, parcelaNumero, valorParcela, valorPago, dataPagamento, dataVencimento',
+      },
+      400
+    );
+  }
 
   const html = buildReciboHtml({
     schoolName,
     schoolLogo,
-    studentName: body.studentName,
-    studentCpf: body.studentCpf,
-    courseName: body.courseName,
-    parcelaNumero: body.parcelaNumero,
-    valorParcela: body.valorParcela,
-    valorPago: body.valorPago,
-    dataPagamento: body.dataPagamento,
-    dataVencimento: body.dataVencimento,
-    responsavel: body.responsavel,
+    studentName,
+    studentCpf: body.studentCpf ? String(body.studentCpf) : undefined,
+    courseName: body.courseName ? String(body.courseName) : undefined,
+    parcelaNumero,
+    valorParcela,
+    valorPago,
+    dataPagamento,
+    dataVencimento,
+    responsavel: body.responsavel ? String(body.responsavel) : undefined,
   });
 
-  const res = await fetch(RESEND_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${resendKey}`,
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: toEmail,
-      subject: `Recibo de Pagamento - Parcela #${body.parcelaNumero} - ${body.studentName}`,
-      html,
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    return jsonResponse({ error: `Erro ao enviar e-mail: ${errText}` }, 502);
-  }
-  return jsonResponse({ ok: true, message: 'Recibo enviado por e-mail com sucesso.' });
+  return sendResendEmail(
+    resendKey,
+    fromEmail,
+    toEmail,
+    `Recibo de Pagamento - Parcela #${parcelaNumero} - ${studentName}`,
+    html,
+    senderIsSandbox,
+    'Recibo enviado por e-mail com sucesso.'
+  );
 }

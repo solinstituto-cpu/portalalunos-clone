@@ -4,6 +4,7 @@ import { santanderJsonHeaders } from './apiHeaders.js';
 import { formatSantanderApiError } from './errors.js';
 import { santanderHttpsRequest } from './https.js';
 import { buildSantanderBillId } from './pixEmv.js';
+import { buildBankSlipIds } from './bankSlipIds.js';
 
 function formatDateYmd(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -35,22 +36,6 @@ export type CreateSantanderBoletoResult = {
   expiresAt: string | null;
   raw: Record<string, unknown>;
 };
-
-function buildIds(studentId: string, parcelaNumero: number): {
-  nsuCode: string;
-  bankNumber: string;
-  clientNumber: string;
-  participantCode: string;
-} {
-  const stamp = Date.now().toString().slice(-8);
-  const sid = studentId.replace(/-/g, '').slice(0, 8);
-  return {
-    nsuCode: `${stamp}${parcelaNumero}`.slice(0, 20),
-    bankNumber: `${parcelaNumero}${sid}${stamp}`.replace(/\D/g, '').slice(0, 13).padStart(13, '0'),
-    clientNumber: `${sid}p${parcelaNumero}`.slice(0, 15),
-    participantCode: `parcela-${parcelaNumero}`.slice(0, 25),
-  };
-}
 
 async function fetchBillPdf(
   config: SantanderConfig,
@@ -114,7 +99,7 @@ export async function createSantanderBoleto(
   }
 
   const token = await getSantanderAccessToken(config);
-  const ids = buildIds(input.studentId, input.parcelaNumero);
+  const ids = buildBankSlipIds(input.studentId, input.parcelaNumero);
 
   const today = new Date();
   const due =
