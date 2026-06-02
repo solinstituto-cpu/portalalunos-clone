@@ -1,4 +1,5 @@
 import { postApiJson } from '../../lib/apiBase';
+import { getAuthToken } from '../../lib/authToken';
 
 export type CreatePaymentLinkInput = {
   enrollmentId?: string | null;
@@ -20,9 +21,14 @@ export async function criarLinkPagamento(input: CreatePaymentLinkInput): Promise
   error?: string;
   expiresAt?: string | null;
 }> {
+  const token = getAuthToken();
+  if (!token) {
+    return { ok: false, error: 'Faça login novamente para gerar o link de pagamento.' };
+  }
   const res = await postApiJson<{ url?: string; error?: string; expiresAt?: string | null }>(
     '/financeiro/enviar-recibo',
-    { type: 'payment_link_create', ...input }
+    { type: 'payment_link_create', ...input },
+    { Authorization: `Bearer ${token}` }
   );
   if (!res.ok) return { ok: false, error: res.data?.error || `Erro (${res.status})` };
   return { ok: true, url: res.data?.url, expiresAt: res.data?.expiresAt || null };

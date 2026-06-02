@@ -186,8 +186,11 @@ export async function POST(req: Request): Promise<Response> {
       expires_at: expiresAt,
     });
     if (error) return jsonResponse({ error: `Erro ao criar link: ${error.message}` }, 500);
-    const appUrl = (process.env.PORTAL_PUBLIC_URL || process.env.VITE_APP_URL || 'https://portalalunos.vercel.app').replace(/\/+$/, '');
-    const payUrl = `${appUrl}/pagar/${token}`;
+    const appUrl = (process.env.PORTAL_PUBLIC_URL || process.env.VITE_APP_URL || 'https://solinstituto.com.br').replace(/\/+$/, '');
+    const basePathRaw = (process.env.VITE_BASE_PATH || '/portalsolalunos/').trim();
+    const basePath = basePathRaw ? `/${basePathRaw.replace(/^\/+|\/+$/g, '')}` : '';
+    // Usa query param no index para evitar 404 de rota direta em hosts sem rewrite SPA.
+    const payUrl = `${appUrl}${basePath}/?pagar=${encodeURIComponent(token)}`;
     return jsonResponse({ ok: true, token, url: payUrl, expiresAt }, 200);
   }
 

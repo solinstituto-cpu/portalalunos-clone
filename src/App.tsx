@@ -196,6 +196,10 @@ function Layout({ children }: { children: ReactNode }) {
 
 function App() {
   const [role, setRole] = useState(localStorage.getItem('role'));
+  const payTokenFromQuery =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('pagar')
+      : null;
 
   // Initialize sample data on first load
   useEffect(() => {
@@ -227,7 +231,14 @@ function App() {
         <Route path="*" element={
       <Layout>
         <Routes>
-          <Route path="/" element={<Navigate to={role ? "/dashboard" : "/login"} replace />} />
+          <Route
+            path="/"
+            element={
+              payTokenFromQuery
+                ? <Navigate to={`/pagar/${payTokenFromQuery}`} replace />
+                : <Navigate to={role ? "/dashboard" : "/login"} replace />
+            }
+          />
           <Route path="/login" element={<Login onLogin={handleLogin} role={role} />} />
           <Route path="/dashboard" element={role ? <ErrorBoundary><Dashboard role={role} /></ErrorBoundary> : <Navigate to="/login" replace />} />
           <Route path="/pagar/:token" element={<PublicParcelaPaymentPage />} />
