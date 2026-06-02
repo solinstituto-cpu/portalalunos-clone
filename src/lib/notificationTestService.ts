@@ -1,6 +1,6 @@
 import { getApiUrl, getApiUrlCandidates, postApiJson } from './apiBase';
 import { logApiError, logApiSessionContext, logApiWarn } from './apiDebug';
-import { getAuthToken } from './authToken';
+import { ensureAuthToken } from './authApi';
 
 /**
  * Envia e-mail de teste do modelo (Gestão → Notificadores).
@@ -17,25 +17,16 @@ export async function sendNotificationTestEmail(
 
   logApiSessionContext({ acao: 'teste-email', notificationTypeId });
 
-  const token = getAuthToken();
-  if (!token) {
+  const session = await ensureAuthToken();
+  if (!session.ok) {
     const urls = getApiUrlCandidates('/notifications/test-envio');
-    const debug =
-      `Sem authToken no navegador. URLs que seriam usadas: ${urls.join(' | ')}. ` +
-      'Saia, entre de novo e veja no console [Portal API] se o JWT foi gravado.';
-    logApiError('Teste de e-mail bloqueado', { debug, urls });
-    return {
-      ok: false,
-      error:
-        'Sessão sem token da API. Saia, entre de novo com e-mail e senha. ' +
-        'Abra o console (F12) e procure por [Portal API].',
-      debug,
-    };
+    logApiError('Teste de e-mail bloqueado', { error: session.error, urls });
+    return { ok: false, error: session.error, debug: urls.join(' | ') };
   }
 
   try {
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${session.token}`,
     };
     const result = await postApiJson<{ ok?: boolean; message?: string; error?: string }>(
       '/notifications/test-envio',

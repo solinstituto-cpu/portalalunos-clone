@@ -12,17 +12,7 @@ import {
   registrarVisualizacaoVitrineVideo,
   type VitrineVideoItem,
 } from '../features/vitrine-videos/services/vitrineVideosService';
-
-function toEmbedVideoUrl(url: string): string {
-  const u = (url || '').trim();
-  if (!u) return '';
-  if (u.includes('/embed/')) return u;
-  const yt = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]+)/);
-  if (yt) return `https://www.youtube.com/embed/${yt[1]}`;
-  const vm = u.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-  if (vm) return `https://player.vimeo.com/video/${vm[1]}`;
-  return u;
-}
+import { toEmbedVideoUrl } from '../lib/videoUrl';
 
 export default function StudentExplorarCursos() {
   const { isPreviewMode } = useStudentPreview();

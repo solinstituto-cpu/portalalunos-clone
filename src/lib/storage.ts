@@ -208,6 +208,8 @@ export type QuestionItem = {
   points: number;
   difficulty: 'facil' | 'medio' | 'dificil';
   createdAt: number;
+  /** URL pública da imagem que compõe o enunciado (opcional). */
+  imageUrl?: string | null;
 };
 
 export type ExamItem = {
@@ -303,6 +305,13 @@ export type SystemUserItem = {
   birthDate?: string;
   // Observações internas sobre o usuário (anotações livres da equipe)
   notes?: string;
+  /**
+   * Whitelist de módulos staff que o usuário pode acessar (admin/coord/funcionario/secretaria).
+   * `null`/`undefined` = acesso conforme defaults do role.
+   * Array vazio = bloqueia todos os módulos staff.
+   * Valores válidos: 'gestao', 'financeiro', 'secretaria'.
+   */
+  modulesAccess?: string[] | null;
 };
 
 const EVENTS_KEY = 'school_events';

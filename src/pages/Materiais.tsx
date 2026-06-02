@@ -2,21 +2,11 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStudentPreview, useCurrentStudent } from '../contexts/StudentPreviewContext';
 import { getMaterials, getMaterialsByUser, getDisciplinas, getCourses, getCurrentUser, getStudentByUserId, type MaterialItem, type MaterialType } from '../lib/storage';
+import { toEmbedVideoUrl } from '../lib/videoUrl';
 
 // Verifica se é role de aluno (aceita variações)
 function isStudentRole(role: string): boolean {
   return ['aluno', 'student', 'Student'].includes(role);
-}
-
-function toEmbedVideoUrl(url: string): string {
-  if (!url?.trim()) return '';
-  const u = url.trim();
-  if (u.includes('/embed/')) return u;
-  const match = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]+)/);
-  if (match) return `https://www.youtube.com/embed/${match[1]}`;
-  const vimeo = u.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-  if (vimeo) return `https://player.vimeo.com/video/${vimeo[1]}`;
-  return u;
 }
 
 export default function Materiais() {

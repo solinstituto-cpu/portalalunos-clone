@@ -25,6 +25,9 @@ import { postApiJson } from '../../lib/apiBase';
 
 export type ParcelaStatus = 'pago' | 'pendente' | 'em_atraso';
 
+/** Número da parcela correspondente à taxa de matrícula (valor_matricula). */
+export const PARCELA_NUMERO_TAXA_MATRICULA = 0;
+
 export interface ParcelaItem {
   numero: number;
   data_vencimento: string; // YYYY-MM-DD
@@ -206,6 +209,48 @@ function addMonths(dateStr: string, months: number): string {
  * - Parcelas 2..N: mês N-1 à frente, dia = `diaVencimento` (se válido) ou o dia da `primeiraData`.
  * - Se o dia alvo > último dia do mês (ex.: 31 em fevereiro), cai para o último dia do mês.
  */
+export function getEnrollmentValorMatricula(
+  enrollment: Pick<StudentEnrollment, 'valor_matricula'>
+): number {
+  const v = Number(enrollment.valor_matricula ?? 0);
+  return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0;
+}
+
+export function hasTaxaMatriculaParcela(
+  enrollment: Pick<StudentEnrollment, 'valor_matricula'>
+): boolean {
+  return getEnrollmentValorMatricula(enrollment) > 0;
+}
+
+/** Vencimento da taxa de matrícula: data prevista de início ou, se vazia, vencimento da 1ª parcela. */
+export function getTaxaMatriculaVencimento(
+  enrollment: Pick<StudentEnrollment, 'data_inicio_prevista' | 'data_vencimento'>
+): string | null {
+  const fromInicio = enrollment.data_inicio_prevista?.slice(0, 10);
+  if (fromInicio) return fromInicio;
+  return enrollment.data_vencimento?.slice(0, 10) ?? null;
+}
+
+/** Rótulo exibido na UI (parcela 0 = taxa de matrícula). */
+export function formatParcelaLabel(numero: number): string {
+  if (numero === PARCELA_NUMERO_TAXA_MATRICULA) return 'Taxa de matrícula';
+  return `Parcela ${numero}`;
+}
+
+/** Data de vencimento de uma parcela a partir dos dados da matrícula. */
+export function getParcelaVencimentoFromEnrollment(
+  enrollment: StudentEnrollment,
+  parcelaNumero: number
+): string | null {
+  if (parcelaNumero === PARCELA_NUMERO_TAXA_MATRICULA) {
+    return getTaxaMatriculaVencimento(enrollment);
+  }
+  const primeiraData = enrollment.data_vencimento?.slice(0, 10);
+  if (!primeiraData || parcelaNumero < 1) return null;
+  const diaVenc = enrollment.dia_vencimento_parcelas ?? null;
+  return computeParcelaDate(primeiraData, parcelaNumero - 1, diaVenc);
+}
+
 function computeParcelaDate(primeiraData: string, parcelaIndex0: number, diaVencimento: number | null | undefined): string {
   if (parcelaIndex0 === 0) return primeiraData;
   const base = new Date(primeiraData + 'T12:00:00');
@@ -256,11 +301,26 @@ export function computeParcelasFromEnrollment(enrollment: StudentEnrollment): Pa
   const n = enrollment.num_parcelas ?? 0;
   const valorParcela = Number(enrollment.valor_com_desconto ?? enrollment.valor_sem_desconto ?? 0);
   const primeiraData = enrollment.data_vencimento?.slice(0, 10);
-  if (n <= 0 || !primeiraData) return [];
-
-  const diaVenc = (enrollment as { dia_vencimento_parcelas?: number | null }).dia_vencimento_parcelas ?? null;
+  const diaVenc = enrollment.dia_vencimento_parcelas ?? null;
   const parcelas: ParcelaItem[] = [];
   const hoje = HOJE();
+
+  const valorMatricula = getEnrollmentValorMatricula(enrollment);
+  if (valorMatricula > 0) {
+    const dataTaxa = getTaxaMatriculaVencimento(enrollment);
+    if (dataTaxa) {
+      parcelas.push({
+        numero: PARCELA_NUMERO_TAXA_MATRICULA,
+        data_vencimento: dataTaxa,
+        valor_parcela: valorMatricula,
+        valor_pago: null,
+        data_pagamento: null,
+        status: dataTaxa < hoje ? 'em_atraso' : 'pendente',
+      });
+    }
+  }
+
+  if (n <= 0 || !primeiraData) return parcelas;
 
   for (let i = 1; i <= n; i++) {
     const dataVenc = computeParcelaDate(primeiraData, i - 1, diaVenc);
@@ -346,7 +406,7 @@ export function getParcelaOverrideEntry(
   parcelaNumero: number
 ): ParcelaOverrideEntry | undefined {
   const n = Math.trunc(Number(parcelaNumero));
-  if (!Number.isFinite(n) || n < 1) return undefined;
+  if (!Number.isFinite(n) || n < 0) return undefined;
   const direct = overrides.get(n);
   if (direct) return direct;
   for (const [k, v] of overrides.entries()) {
@@ -364,7 +424,7 @@ export async function getParcelaOverrides(enrollmentId: string): Promise<Map<num
   const map = new Map<number, ParcelaOverrideEntry>();
   for (const row of (data || []) as { parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
     const pn = Math.trunc(Number(row.parcela_numero));
-    if (!Number.isFinite(pn) || pn < 1) continue;
+    if (!Number.isFinite(pn) || pn < 0) continue;
     const v = coerceFinanceNumber(row.valor_override);
     if (!Number.isFinite(v)) continue;
     map.set(pn, {
@@ -385,7 +445,7 @@ export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise
   const result = new Map<string, Map<number, ParcelaOverrideEntry>>();
   for (const row of (data || []) as { enrollment_id: string; parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
     const pn = Math.trunc(Number(row.parcela_numero));
-    if (!Number.isFinite(pn) || pn < 1) continue;
+    if (!Number.isFinite(pn) || pn < 0) continue;
     const v = coerceFinanceNumber(row.valor_override);
     if (!Number.isFinite(v)) continue;
     let map = result.get(row.enrollment_id);
@@ -582,6 +642,25 @@ export async function getEnrollmentsWithContract(): Promise<EnrollmentWithContra
     }
   }
   return allEnrollments;
+}
+
+/**
+ * Números de parcela pagas para uma matrícula.
+ * Inclui baixas legadas sem enrollment_id (mesma regra da tela de parcelas).
+ */
+export function getPaidParcelaNumerosForEnrollment(
+  enrollmentId: string,
+  studentId: string,
+  payments: StudentFinancePaymentRow[]
+): Set<number> {
+  const nums = new Set<number>();
+  for (const p of payments) {
+    if (p.student_id !== studentId) continue;
+    if (p.enrollment_id === enrollmentId || !p.enrollment_id) {
+      nums.add(p.parcela_numero);
+    }
+  }
+  return nums;
 }
 
 /** Busca parcelas com status para um enrollment específico. */
@@ -880,10 +959,8 @@ export async function darBaixaEnrollment(
 ): Promise<boolean> {
   const enrollment = await getEnrollmentById(enrollmentId);
   if (!enrollment) return false;
-  const primeiraData = enrollment.data_vencimento?.slice(0, 10);
-  if (!primeiraData) return false;
-  const diaVenc = (enrollment as { dia_vencimento_parcelas?: number | null }).dia_vencimento_parcelas ?? null;
-  const dataVenc = computeParcelaDate(primeiraData, parcelaNumero - 1, diaVenc);
+  const dataVenc = getParcelaVencimentoFromEnrollment(enrollment, parcelaNumero);
+  if (!dataVenc) return false;
   const res = await insertFinancePayment({
     student_id: studentId,
     parcela_numero: parcelaNumero,

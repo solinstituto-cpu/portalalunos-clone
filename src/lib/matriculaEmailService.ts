@@ -1,6 +1,6 @@
+import { ensureAuthToken, refreshAuthToken } from './authApi';
 import { postApiJson } from './apiBase';
 import { logApiError, logApiInfo, logApiWarn } from './apiDebug';
-import { getAuthToken } from './authToken';
 import { getSupabaseConfig, supabase } from './supabase';
 
 export type MatriculaEmailParams = {
@@ -167,19 +167,33 @@ export async function sendMatriculaCongratulationsEmail(
   if (!toEmail.includes('@')) {
     return { ok: false, error: 'E-mail do aluno ausente ou inválido.' };
   }
-  const token = getAuthToken();
-  if (!token) {
-    return { ok: false, error: 'Sem sessão para enviar e-mail. Saia e entre de novo.' };
+  const session = await ensureAuthToken();
+  if (!session.ok) {
+    return { ok: false, error: session.error };
   }
+  let token = session.token;
 
   const errors: string[] = [];
+
+  const retryWithFreshToken = async (): Promise<string | null> => {
+    const refreshed = await refreshAuthToken(token);
+    if (refreshed.ok && refreshed.token) {
+      token = refreshed.token;
+      return token;
+    }
+    return null;
+  };
 
   const typeId = await getMatriculaNotificationTypeId();
   if (!typeId) {
     errors.push('Aviso "Matrícula" inativo ou ausente em Notificadores.');
   } else {
     logApiInfo('Tentando e-mail de matrícula via /notifications/test-envio (produção)');
-    const viaTest = await sendViaTestEnvioApi(params, token, typeId);
+    let viaTest = await sendViaTestEnvioApi(params, token, typeId);
+    if (!viaTest.ok && /401|token|inválido|ausente|expirad/i.test(viaTest.error || '')) {
+      const fresh = await retryWithFreshToken();
+      if (fresh) viaTest = await sendViaTestEnvioApi(params, fresh, typeId);
+    }
     if (viaTest.ok) return { ok: true, skipped: viaTest.skipped };
     errors.push(`test-envio: ${viaTest.error || 'falhou'}`);
     if (viaTest.attempts?.length) {
@@ -188,7 +202,11 @@ export async function sendMatriculaCongratulationsEmail(
   }
 
   logApiInfo('Tentando e-mail de matrícula via /notifications/enviar-matricula');
-  const viaMatricula = await sendViaEnviarMatriculaApi(params, token);
+  let viaMatricula = await sendViaEnviarMatriculaApi(params, token);
+  if (!viaMatricula.ok && /401|token|inválido|ausente|expirad/i.test(viaMatricula.error || '')) {
+    const fresh = await retryWithFreshToken();
+    if (fresh) viaMatricula = await sendViaEnviarMatriculaApi(params, fresh);
+  }
   if (viaMatricula.ok) return { ok: true, skipped: viaMatricula.skipped };
   errors.push(`enviar-matricula: ${viaMatricula.error || 'falhou'}`);
   if (viaMatricula.attempts?.length) {
@@ -196,23 +214,23 @@ export async function sendMatriculaCongratulationsEmail(
   }
 
   for (const fn of EDGE_FUNCTION_NAMES) {
-    const edge = await sendViaEdgeFunctionDirect(fn, params, token);
+    let edge = await sendViaEdgeFunctionDirect(fn, params, token);
+    if (!edge.ok && /401|sessão|token|expirad/i.test(edge.error || '')) {
+      const fresh = await retryWithFreshToken();
+      if (fresh) edge = await sendViaEdgeFunctionDirect(fn, params, fresh);
+    }
     if (edge.ok) return { ok: true, skipped: edge.skipped };
     errors.push(edge.error || `${fn}: falhou`);
   }
 
   logApiWarn('Todas as rotas de e-mail de matrícula falharam', errors);
+
+  const sessionHint = errors.some((e) => /401|token|inválido|expirad/i.test(e))
+    ? 'Sua sessão da API expirou ou está inválida. Saia do portal e entre de novo.'
+    : 'Verifique RESEND_API_KEY e o aviso "Matrícula" em Gestão → Notificadores.';
+
   return {
     ok: false,
-    error: [
-      'Não foi possível enviar o e-mail de matrícula.',
-      '',
-      ...errors,
-      '',
-      'Ações necessárias:',
-      '1) Redeploy no Vercel (pasta api/) — npm run build e publicar no Vercel.',
-      '2) Supabase → Edge Functions → publicar clever-worker com o código atualizado.',
-      '3) Secret JWT_SECRET na Edge (igual ao Vercel) + RESEND_API_KEY.',
-    ].join('\n'),
+    error: `Não foi possível enviar o e-mail de matrícula.\n\n${sessionHint}`,
   };
 }

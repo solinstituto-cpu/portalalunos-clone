@@ -16,6 +16,12 @@ import { getCourses, getTurmas, getDisciplinas, getStudent, getStudents, upsertS
 } from '../lib/supabaseService';
 import { getSchoolSettings, resolveEnrollmentAttendanceTypes, resolveEnrollmentProgramTypes } from '../features/documentos/services/documentService';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
+import {
+  ALL_MODULES,
+  getDefaultModulesByRole,
+  normalizeModulesAccess,
+  type ModuleKey,
+} from '../lib/modulePermissions';
 import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
 import { sendMatriculaCongratulationsEmail } from '../lib/matriculaEmailService';
@@ -244,6 +250,8 @@ export default function Usuarios() {
     respFinanceiroPhone: string;
     respFinanceiroEmail: string;
     respFinanceiroParentesco: string;
+    /** Whitelist de módulos staff acessíveis. null = padrão por role. */
+    modulesAccess: ModuleKey[] | null;
   }>({
     username: '',
     email: '',
@@ -278,6 +286,7 @@ export default function Usuarios() {
     respFinanceiroPhone: '',
     respFinanceiroEmail: '',
     respFinanceiroParentesco: '',
+    modulesAccess: null,
   });
 
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -357,6 +366,7 @@ export default function Usuarios() {
           respFinanceiroPhone: '',
           respFinanceiroEmail: '',
           respFinanceiroParentesco: '',
+          modulesAccess: normalizeModulesAccess((user as { modulesAccess?: unknown }).modulesAccess),
         });
         setEditingUser(user);
         setShowForm(true);
@@ -451,7 +461,8 @@ export default function Usuarios() {
         createdAt: u.created_at ? new Date(u.created_at).getTime() : Date.now(),
         photoUrl: u.photo_url || '',
         birthDate: u.birth_date ? String(u.birth_date).slice(0, 10) : '',
-        notes: u.observacoes || ''
+        notes: u.observacoes || '',
+        modulesAccess: normalizeModulesAccess(u.modules_access),
       };
       });
 
@@ -525,8 +536,7 @@ export default function Usuarios() {
           `Enviou e-mail de matrícula para "${formData.name.trim()}" — ${nomeCurso || 'curso'} / ${nomeTurma || 'turma'}`
         );
       } else {
-        const err = out.error || 'Não foi possível enviar o e-mail de matrícula.';
-        alert(`${err}\n\nSe o problema continuar, abra o console (F12) e filtre por [Portal API].`);
+        alert(out.error || 'Não foi possível enviar o e-mail de matrícula.');
       }
     } finally {
       setMatriculaEmailSendingKey(null);
@@ -627,6 +637,7 @@ export default function Usuarios() {
           birth_date: formData.birthDate?.trim() || null,
           observacoes: formData.notes.trim() || null,
           permissions: formData.permissions,
+          modules_access: formData.modulesAccess,
         };
         
         // Senha: no Vercel com token, usar API (hash); senão enviar em texto para Supabase
@@ -825,6 +836,7 @@ export default function Usuarios() {
           birth_date: formData.birthDate?.trim() || null,
           observacoes: formData.notes.trim() || null,
           permissions: formData.permissions,
+          modules_access: formData.modulesAccess,
         };
         
         // Para alunos: course_id, turma_id e enrolled_disciplinas vêm da primeira matrícula (tudo em users)
@@ -1004,6 +1016,7 @@ export default function Usuarios() {
     respFinanceiroPhone: '',
     respFinanceiroEmail: '',
     respFinanceiroParentesco: '',
+    modulesAccess: null,
   });
   setEditingUser(null);
     setShowForm(false);
@@ -1046,6 +1059,7 @@ export default function Usuarios() {
       respFinanceiroPhone: '',
       respFinanceiroEmail: '',
       respFinanceiroParentesco: '',
+      modulesAccess: normalizeModulesAccess((user as { modulesAccess?: unknown }).modulesAccess),
     });
     setEditingUser(user);
 
@@ -1997,9 +2011,14 @@ export default function Usuarios() {
                               <h4 className="text-xs font-semibold text-green-800 mb-2 border-b border-green-300 pb-1">
                                 💰 Dados do Contrato (para esta matrícula)
                               </h4>
+                              <p className="text-[11px] text-green-900 bg-green-100 border border-green-300 rounded px-2 py-1 mb-2 leading-snug">
+                                Para que as parcelas apareçam em <strong>Financeiro &gt; Financeiro Alunos</strong>, preencha os campos marcados com <span className="text-red-600 font-bold">*</span>:
+                                <strong> N° Parcelas</strong>, <strong>Vencimento 1ª parcela</strong> e <strong>Valor s/ desconto</strong> (ou <strong>Valor c/ desconto</strong>).
+                                O valor digitado é o <strong>valor de cada parcela</strong>. A <em>Taxa de matrícula</em>, quando preenchida, gera a <strong>parcela 0</strong> no Financeiro (vencimento na data prevista de início ou na 1ª parcela).
+                              </p>
                               <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">N° Parcelas</label>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">N° Parcelas <span className="text-red-600">*</span></label>
                                   <input
                                     type="number"
                                     min={0}
@@ -2027,7 +2046,7 @@ export default function Usuarios() {
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Vencimento 1ª parcela</label>
+                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Vencimento 1ª parcela <span className="text-red-600">*</span></label>
                                   <input
                                     type="date"
                                     value={enrollment.dataVencimento}
@@ -2116,7 +2135,12 @@ export default function Usuarios() {
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Valor s/ desconto (R$)</label>
+                                  <label
+                                    className="block text-xs font-medium text-gray-700 mb-0.5"
+                                    title="Valor de cada parcela cobrado do aluno (sem desconto). Usado pelo Financeiro para gerar as parcelas."
+                                  >
+                                    Valor s/ desconto (R$) <span className="text-red-600">*</span>
+                                  </label>
                                   <input
                                     type="number"
                                     step="0.01"
@@ -2128,27 +2152,16 @@ export default function Usuarios() {
                                       setEnrollments(updated);
                                     }}
                                     className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
-                                    placeholder="0,00"
+                                    placeholder="Valor de cada parcela"
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Valor matrícula (R$)</label>
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    min={0}
-                                    value={enrollment.valorMatricula === '' ? '' : enrollment.valorMatricula}
-                                    onChange={(e) => {
-                                      const updated = [...enrollments];
-                                      updated[idx].valorMatricula = e.target.value === '' ? '' : parseFloat(e.target.value);
-                                      setEnrollments(updated);
-                                    }}
-                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
-                                    placeholder="0,00"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-xs font-medium text-gray-700 mb-0.5">Valor c/ desconto (R$)</label>
+                                  <label
+                                    className="block text-xs font-medium text-gray-700 mb-0.5"
+                                    title="Valor de cada parcela com desconto aplicado. Se preenchido, sobrepõe o Valor s/ desconto no cálculo das parcelas."
+                                  >
+                                    Valor c/ desconto (R$) <span className="text-red-600">*</span>
+                                  </label>
                                   <input
                                     type="number"
                                     step="0.01"
@@ -2160,7 +2173,28 @@ export default function Usuarios() {
                                       setEnrollments(updated);
                                     }}
                                     className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
-                                    placeholder="0,00"
+                                    placeholder="Valor de cada parcela"
+                                  />
+                                </div>
+                                <div>
+                                  <label
+                                    className="block text-xs font-medium text-gray-700 mb-0.5"
+                                    title="Taxa única de matrícula. Gera parcela 0 no Financeiro quando preenchida."
+                                  >
+                                    Taxa de matrícula (R$)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min={0}
+                                    value={enrollment.valorMatricula === '' ? '' : enrollment.valorMatricula}
+                                    onChange={(e) => {
+                                      const updated = [...enrollments];
+                                      updated[idx].valorMatricula = e.target.value === '' ? '' : parseFloat(e.target.value);
+                                      setEnrollments(updated);
+                                    }}
+                                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-orange-500 bg-white"
+                                    placeholder="Taxa única (opcional)"
                                   />
                                 </div>
                                 <div>
@@ -2330,6 +2364,61 @@ export default function Usuarios() {
                     </label>
                   </div>
                 </div>
+
+                {/* Acesso aos Módulos (Staff: admin/funcionario/coordenador/secretaria) */}
+                {formData.role !== 'aluno' && formData.role !== 'professor' && (
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Acesso aos Módulos
+                    </label>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 border border-emerald-200 rounded-lg p-4 bg-emerald-50">
+                      {ALL_MODULES.map(({ key, label, description }) => {
+                        // Lista efetiva: array salvo OU defaults por role
+                        const effective = formData.modulesAccess ?? getDefaultModulesByRole(formData.role);
+                        const checked = effective.includes(key);
+                        return (
+                          <label
+                            key={key}
+                            className="flex items-start gap-2 cursor-pointer bg-white border border-emerald-200 hover:border-emerald-400 rounded-lg p-2 transition-colors"
+                            title={description}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const current = formData.modulesAccess ?? getDefaultModulesByRole(formData.role);
+                                const next = e.target.checked
+                                  ? Array.from(new Set([...current, key]))
+                                  : current.filter((m) => m !== key);
+                                setFormData({ ...formData, modulesAccess: next });
+                              }}
+                              className="mt-0.5 w-4 h-4 text-emerald-600 border-gray-300 rounded focus:ring-emerald-500"
+                            />
+                            <span className="text-sm">
+                              <span className="block font-semibold text-emerald-900 leading-tight">{label}</span>
+                              <span className="block text-[11px] text-emerald-700 leading-snug">{description}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center justify-between mt-2 gap-3">
+                      <p className="text-xs text-gray-500">
+                        💡 Define a quais cards/módulos o usuário tem acesso no Dashboard. Administradores sempre veem tudo.
+                      </p>
+                      {formData.modulesAccess !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, modulesAccess: null })}
+                          className="text-xs text-emerald-700 hover:text-emerald-900 underline whitespace-nowrap"
+                          title="Voltar ao acesso padrão do perfil"
+                        >
+                          Restaurar padrão do perfil
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Permissões */}
                 <div className="md:col-span-2">

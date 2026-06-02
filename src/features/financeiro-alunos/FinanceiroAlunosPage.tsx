@@ -24,20 +24,23 @@ import {
   LATE_FEE_STORAGE_KEY,
   getAtrasoConfigEffective,
   saveAtrasoConfigToDatabase,
+  getPaidParcelaNumerosForEnrollment,
+  formatParcelaLabel,
   type AtrasoConfig,
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
-import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
-import { gerarCobrancaPix } from './pixService';
-import { gerarCobrancaBoleto } from './boletoService';
+import { gerarReciboPDF, enviarReciboPorEmail, buildReciboData } from './reciboService';
+import { gerarCobrancaPix, enviarPixPorEmail } from './pixService';
+import { gerarCobrancaBoleto, enviarBoletoPorEmail } from './boletoService';
+import { criarLinkPagamento } from './paymentLinkService';
 import { createSantanderWorkspace, getSantanderStatus, listSantanderWorkspaces, type SantanderStatusResponse } from './santanderSetupService';
 import { fetchAuthToken } from '../../lib/authApi';
 import { getClientFinanceProvider } from '../../lib/financeProvider';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser, logGestaoAuditoria } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForEnrollments, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudents, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 
 const statusConfig = {
   pago: { label: 'Pago', color: 'bg-green-100 text-green-800 border-green-200', icon: '✅' },
@@ -52,6 +55,14 @@ interface PixChargeLite {
   parcela_numero: number;
   status: PixStatus;
   created_at?: string | null;
+  valor?: number | null;
+}
+
+interface BoletoChargeLite {
+  id: string;
+  parcela_numero: number;
+  status: string;
+  valor?: number | null;
 }
 
 function formatCurrency(value: number): string {
@@ -111,6 +122,7 @@ export default function FinanceiroAlunosPage() {
   const [importResult, setImportResult] = useState<{ ok: number; errors: string[] } | null>(null);
   const [reportAtraso, setReportAtraso] = useState<StudentItem[]>([]);
   const [pixByParcela, setPixByParcela] = useState<Record<number, PixChargeLite | undefined>>({});
+  const [boletoByParcela, setBoletoByParcela] = useState<Record<number, BoletoChargeLite | undefined>>({});
   const [pixReloadKey, setPixReloadKey] = useState(0);
   const [pixStaffOpen, setPixStaffOpen] = useState(false);
   const [pixStaffLoading, setPixStaffLoading] = useState(false);
@@ -121,7 +133,10 @@ export default function FinanceiroAlunosPage() {
     expiresAt: string | null;
     valor: number;
     parcelaNumero: number;
+    dataVencimento?: string;
+    txid?: string;
   } | null>(null);
+  const [pixEmailSending, setPixEmailSending] = useState(false);
   const [boletoStaffOpen, setBoletoStaffOpen] = useState(false);
   const [boletoStaffLoading, setBoletoStaffLoading] = useState(false);
   const [boletoStaffError, setBoletoStaffError] = useState<string | null>(null);
@@ -130,7 +145,12 @@ export default function FinanceiroAlunosPage() {
     pdfUrl: string | null;
     valor: number;
     parcelaNumero: number;
+    dataVencimento?: string;
+    txid?: string;
   } | null>(null);
+  const [boletoEmailSending, setBoletoEmailSending] = useState(false);
+  const [linkPagamentoModal, setLinkPagamentoModal] = useState<{ parcelaNumero: number; url: string; expiresAt?: string | null } | null>(null);
+  const [linkPagamentoLoadingKey, setLinkPagamentoLoadingKey] = useState<string | null>(null);
   const [santanderCovenantInput, setSantanderCovenantInput] = useState('000600010');
   const [santanderSetupLoading, setSantanderSetupLoading] = useState(false);
   const [santanderSetupMsg, setSantanderSetupMsg] = useState<string | null>(null);
@@ -148,9 +168,22 @@ export default function FinanceiroAlunosPage() {
   const parcelasSectionRef = useRef<HTMLDivElement>(null);
   const pendingScrollToParcelasRef = useRef(false);
 
+  const scrollToParcelasSection = () => {
+    const id = window.requestAnimationFrame(() => {
+      parcelasSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  };
+
   const selectStudentAndScrollToParcelas = (student: StudentItem) => {
-    pendingScrollToParcelasRef.current = true;
-    setSelectedStudent(student);
+    const isSameStudent = selectedStudent?.id === student.id;
+    if (!isSameStudent) {
+      // Aluno mudou: o conteúdo ainda vai carregar; rola novamente após chegarem os dados.
+      pendingScrollToParcelasRef.current = true;
+      setSelectedStudent(student);
+    }
+    // Sempre executa o scroll no clique — garante feedback imediato em cliques repetidos.
+    scrollToParcelasSection();
   };
 
   // Filtrar enrollments com dados financeiros
@@ -231,18 +264,8 @@ export default function FinanceiroAlunosPage() {
       const allEnrollmentIds = allEnrollments.map((e) => e.id);
       const [overridesAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(allEnrollmentIds),
-        getFinancePaymentsForEnrollments(allEnrollmentIds),
+        getFinancePaymentsForStudents(list.map((s) => s.id)),
       ]);
-      const paidByEnrollment = new Map<string, Set<number>>();
-      for (const p of allPayments) {
-        if (!p.enrollment_id) continue;
-        let paid = paidByEnrollment.get(p.enrollment_id);
-        if (!paid) {
-          paid = new Set<number>();
-          paidByEnrollment.set(p.enrollment_id, paid);
-        }
-        paid.add(p.parcela_numero);
-      }
       
       for (const student of list) {
         try {
@@ -270,8 +293,8 @@ export default function FinanceiroAlunosPage() {
             valorSemDesconto += (e.valor_sem_desconto ?? e.valor_com_desconto ?? 0) * parcelas.length;
             valorComDesconto += parcelas.reduce((s, p) => s + p.valor_parcela, 0);
             
-            // Contar parcelas em atraso (não pagas e vencidas)
-            const paidParcelas = paidByEnrollment.get(e.id) ?? new Set<number>();
+            // Contar parcelas em atraso (não pagas e vencidas) — mesma regra da tela de parcelas
+            const paidParcelas = getPaidParcelaNumerosForEnrollment(e.id, student.id, allPayments);
             parcelas.forEach(p => {
               if (!paidParcelas.has(p.numero) && p.data_vencimento < hoje) {
                 parcelasEmAtraso++;
@@ -361,42 +384,76 @@ export default function FinanceiroAlunosPage() {
     return () => window.cancelAnimationFrame(id);
   }, [selectedStudent?.id, summary, selectedEnrollment?.id]);
 
-  // Carregar última cobrança PIX por parcela (por matrícula selecionada)
+  const getValorCobrancaGerada = (parcelaNumero: number): number | null => {
+    const pixVal = Number(pixByParcela[parcelaNumero]?.valor ?? 0);
+    if (pixVal > 0) return pixVal;
+    const bolVal = Number(boletoByParcela[parcelaNumero]?.valor ?? 0);
+    if (bolVal > 0) return bolVal;
+    return null;
+  };
+
+  const makeReciboData = (p: ParcelaItem) =>
+    buildReciboData({
+      parcela: p,
+      studentName: selectedStudent?.name || 'Aluno',
+      studentCpf: (selectedStudent as { cpf?: string })?.cpf,
+      courseName: selectedCourse?.name,
+      valorParcelaCheio: summary?.valor_parcela_cheio,
+      valorCobrancaPixBoleto: getValorCobrancaGerada(p.numero),
+      responsavel: getCurrentUser()?.name,
+    });
+
+  // Carregar última cobrança PIX/boleto por parcela (valor de referência no recibo)
   useEffect(() => {
-    async function loadPix() {
+    async function loadCobrancas() {
       if (!selectedEnrollment || !selectedStudent || !summary || summary.parcelas.length === 0) {
         setPixByParcela({});
+        setBoletoByParcela({});
         return;
       }
       const numeros = summary.parcelas.map((p) => p.numero);
       try {
-        const { data, error } = await supabase
-          .from('pix_charges')
-          .select('id, parcela_numero, status, created_at')
-          .eq('student_id', selectedStudent.id)
-          .eq('enrollment_id', selectedEnrollment.id)
-          // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-          // @ts-expect-error supabase-js aceita array em in()
-          .in('parcela_numero', numeros)
-          .order('created_at', { ascending: false });
-        if (error) {
-          console.error('Erro ao carregar cobranças PIX para matrícula:', error);
-          setPixByParcela({});
-          return;
+        const [pixRes, boletoRes] = await Promise.all([
+          supabase
+            .from('pix_charges')
+            .select('id, parcela_numero, status, created_at, valor')
+            .eq('student_id', selectedStudent.id)
+            .eq('enrollment_id', selectedEnrollment.id)
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-expect-error supabase-js aceita array em in()
+            .in('parcela_numero', numeros)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('boleto_charges')
+            .select('id, parcela_numero, status, valor')
+            .eq('student_id', selectedStudent.id)
+            .eq('enrollment_id', selectedEnrollment.id)
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-expect-error supabase-js aceita array em in()
+            .in('parcela_numero', numeros)
+            .order('created_at', { ascending: false }),
+        ]);
+        if (pixRes.error) console.error('Erro ao carregar PIX:', pixRes.error);
+        if (boletoRes.error) console.error('Erro ao carregar boletos:', boletoRes.error);
+        const pixMap: Record<number, PixChargeLite> = {};
+        for (const row of (pixRes.data || []) as PixChargeLite[]) {
+          if (pixMap[row.parcela_numero]) continue;
+          pixMap[row.parcela_numero] = row;
         }
-        const list = (data || []) as PixChargeLite[];
-        const map: Record<number, PixChargeLite> = {};
-        for (const row of list) {
-          if (map[row.parcela_numero]) continue;
-          map[row.parcela_numero] = row;
+        const bolMap: Record<number, BoletoChargeLite> = {};
+        for (const row of (boletoRes.data || []) as BoletoChargeLite[]) {
+          if (bolMap[row.parcela_numero]) continue;
+          bolMap[row.parcela_numero] = row;
         }
-        setPixByParcela(map);
+        setPixByParcela(pixMap);
+        setBoletoByParcela(bolMap);
       } catch (e) {
-        console.error('Erro inesperado ao carregar cobranças PIX para matrícula:', e);
+        console.error('Erro inesperado ao carregar cobranças:', e);
         setPixByParcela({});
+        setBoletoByParcela({});
       }
     }
-    void loadPix();
+    void loadCobrancas();
   }, [selectedEnrollment?.id, selectedStudent?.id, summary?.parcelas.length, pixReloadKey]);
 
   const handleChangeEnrollment = (enrollmentId: string) => {
@@ -536,6 +593,8 @@ export default function FinanceiroAlunosPage() {
         expiresAt: result.expiresAt,
         valor: p.valor_parcela,
         parcelaNumero: p.numero,
+        dataVencimento: p.data_vencimento,
+        txid: result.txid,
       });
       setPixReloadKey((k) => k + 1);
       logGestaoAuditoria(
@@ -605,10 +664,12 @@ export default function FinanceiroAlunosPage() {
         state: selectedStudent.state ?? undefined,
       });
       setBoletoStaffData({
+        txid: result.txid,
         digitableLine: result.digitableLine,
         pdfUrl: result.pdfUrl,
         valor: p.valor_parcela,
         parcelaNumero: p.numero,
+        dataVencimento: p.data_vencimento,
       });
       logGestaoAuditoria(
         'Criação',
@@ -619,6 +680,47 @@ export default function FinanceiroAlunosPage() {
       setBoletoStaffError(e instanceof Error ? e.message : 'Erro ao gerar boleto');
     } finally {
       setBoletoStaffLoading(false);
+    }
+  };
+
+  const handleCriarLinkPagamento = async (p: ParcelaItem) => {
+    if (!selectedStudent || !selectedEnrollment) return;
+    const email = selectedStudent.email?.trim();
+    if (!email) {
+      alert('Cadastre o e-mail do aluno antes de gerar link de pagamento.');
+      return;
+    }
+    const key = `${selectedEnrollment.id}-${p.numero}`;
+    setLinkPagamentoLoadingKey(key);
+    try {
+      const valorTotal = getValorParcelaCorrigido(p);
+      const valorCheio = Number(summary?.valor_parcela_cheio || valorTotal);
+      const desconto = Math.max(0, Math.round((valorCheio - valorTotal) * 100) / 100);
+      const r = await criarLinkPagamento({
+        enrollmentId: selectedEnrollment.id,
+        studentId: selectedStudent.id,
+        parcelaNumero: p.numero,
+        valor: valorTotal,
+        valorCheio,
+        desconto,
+        dataVencimento: p.data_vencimento,
+        studentName: selectedStudent.name || 'Aluno',
+        studentEmail: email,
+        courseName: selectedCourse?.name || null,
+        expiresInDays: 30,
+      });
+      if (!r.ok || !r.url) {
+        alert(r.error || 'Erro ao criar link de pagamento.');
+        return;
+      }
+      setLinkPagamentoModal({ parcelaNumero: p.numero, url: r.url, expiresAt: r.expiresAt || null });
+      logGestaoAuditoria(
+        'Criação',
+        'Financeiro alunos',
+        `Gerou link de pagamento: ${selectedStudent.name} · parcela ${p.numero}`
+      );
+    } finally {
+      setLinkPagamentoLoadingKey(null);
     }
   };
 
@@ -1290,7 +1392,7 @@ export default function FinanceiroAlunosPage() {
                   className="border border-gray-200 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="font-bold text-gray-800">Parcela {p.numero}</span>
+                    <span className="font-bold text-gray-800">{formatParcelaLabel(p.numero)}</span>
                     <span className={`px-3 py-1 rounded-full text-sm font-semibold border ${statusConfig[p.status].color}`}>
                       {statusConfig[p.status].icon} {statusConfig[p.status].label}
                     </span>
@@ -1329,17 +1431,7 @@ export default function FinanceiroAlunosPage() {
                       <>
                         <button
                           type="button"
-                          onClick={() => gerarReciboPDF({
-                            studentName: selectedStudent?.name || 'Aluno',
-                            studentCpf: (selectedStudent as any)?.cpf || undefined,
-                            courseName: selectedCourse?.name,
-                            parcelaNumero: p.numero,
-                            valorParcela: p.valor_parcela,
-                            valorPago: p.valor_pago ?? p.valor_parcela,
-                            dataPagamento: p.data_pagamento || '',
-                            dataVencimento: p.data_vencimento,
-                            responsavel: getCurrentUser()?.name,
-                          })}
+                          onClick={() => gerarReciboPDF(makeReciboData(p))}
                           className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-medium hover:bg-blue-200 text-sm border border-blue-200"
                         >
                           Recibo
@@ -1350,21 +1442,26 @@ export default function FinanceiroAlunosPage() {
                           onClick={async () => {
                             const key = `recibo-${p.numero}`;
                             setEnviandoRecibo(key);
-                            const reciboData = {
-                              studentName: selectedStudent?.name || 'Aluno',
-                              studentCpf: (selectedStudent as any)?.cpf as string | undefined,
-                              courseName: selectedCourse?.name,
-                              parcelaNumero: p.numero,
-                              valorParcela: p.valor_parcela,
-                              valorPago: p.valor_pago ?? p.valor_parcela,
-                              dataPagamento: p.data_pagamento || '',
-                              dataVencimento: p.data_vencimento,
-                              responsavel: getCurrentUser()?.name,
-                            };
+                            const reciboData = makeReciboData(p);
                             const r = await enviarReciboPorEmail(reciboData, selectedStudent?.email || '');
                             setEnviandoRecibo(null);
-                            if (r.ok) alert('Recibo enviado por e-mail com sucesso!');
-                            else alert(r.error || 'Erro ao enviar recibo.');
+                            if (r.ok) {
+                              const lines = [
+                                `Recibo enviado por e-mail com sucesso para ${selectedStudent?.email || '(destinatário)'}.`,
+                                r.sender ? `Remetente: ${r.sender}` : null,
+                                r.emailId ? `ID Resend: ${r.emailId}` : null,
+                                r.warning ? `\n${r.warning}` : null,
+                                `\nNão chegou? Confira:`,
+                                `1) Pasta de SPAM/Promoções da caixa do destinatário.`,
+                                `2) Painel do Resend (https://resend.com/emails) — busque pelo ID acima.`,
+                                r.senderIsSandbox
+                                  ? `3) Cadastre um remetente verificado em Gestão → Notificadores (campo "E-mail do remetente") e verifique o domínio no Resend.`
+                                  : `3) Verifique se o domínio do remetente está com status "Verified" no Resend (DNS SPF/DKIM).`,
+                              ].filter(Boolean);
+                              alert(lines.join('\n'));
+                            } else {
+                              alert(r.error || 'Erro ao enviar recibo.');
+                            }
                           }}
                           className="px-4 py-2 rounded-lg bg-emerald-100 text-emerald-700 font-medium hover:bg-emerald-200 text-sm border border-emerald-200 disabled:opacity-50"
                           title={!selectedStudent?.email ? 'Aluno sem e-mail cadastrado' : 'Enviar recibo por e-mail'}
@@ -1399,6 +1496,15 @@ export default function FinanceiroAlunosPage() {
                         </button>
                         <button
                           type="button"
+                          disabled={linkPagamentoLoadingKey === `${selectedEnrollment?.id}-${p.numero}`}
+                          onClick={() => void handleCriarLinkPagamento({ ...p, valor_parcela: getValorParcelaCorrigido(p) })}
+                          className="px-4 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 text-sm disabled:opacity-60"
+                          title="Cria link público para o aluno pagar PIX ou boleto sem login"
+                        >
+                          {linkPagamentoLoadingKey === `${selectedEnrollment?.id}-${p.numero}` ? 'Gerando link…' : 'Gerar link pagamento'}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openBaixaModal(p)}
                           className="px-4 py-2 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700 text-sm"
                         >
@@ -1429,7 +1535,7 @@ export default function FinanceiroAlunosPage() {
         {cancelarModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4">Cancelar pagamento — Parcela {cancelarModal.parcela.numero}</h3>
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Cancelar pagamento — {formatParcelaLabel(cancelarModal.parcela.numero)}</h3>
               <p className="text-sm text-gray-600 mb-4">
                 Tem certeza que deseja cancelar o pagamento desta parcela?<br />
                 <span className="font-medium">Valor pago: {formatCurrency(cancelarModal.parcela.valor_pago ?? 0)}</span><br />
@@ -1461,7 +1567,7 @@ export default function FinanceiroAlunosPage() {
         {baixaModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4">Dar baixa — Parcela {baixaModal.parcela.numero}</h3>
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Dar baixa — {formatParcelaLabel(baixaModal.parcela.numero)}</h3>
               <p className="text-sm text-gray-600 mb-2">
                 Vencimento: {formatDate(baixaModal.parcela.data_vencimento)} · Valor: {formatCurrency(baixaModal.parcela.valor_parcela)}
                 {baixaModal.parcela.status === 'em_atraso' && atrasoConfig.habilitado && (
@@ -1592,7 +1698,7 @@ export default function FinanceiroAlunosPage() {
         {renegociarModal && selectedEnrollment && selectedStudent && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4">Ajustar valor — Parcela {renegociarModal.parcela.numero}</h3>
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Ajustar valor — {formatParcelaLabel(renegociarModal.parcela.numero)}</h3>
               <p className="text-sm text-gray-600 mb-4">
                 Altere a data de vencimento e/ou o valor para <strong>esta parcela</strong>. Use para desconto em uma parcela específica ou renegociação. O ajuste será aplicado em todos os relatórios.
               </p>
@@ -1710,7 +1816,7 @@ export default function FinanceiroAlunosPage() {
               {pixStaffData && !pixStaffLoading && (
                 <>
                   <p className="text-gray-700 mb-2">
-                    <strong>Parcela {pixStaffData.parcelaNumero}</strong> — {formatCurrency(pixStaffData.valor)}
+                    <strong>{formatParcelaLabel(pixStaffData.parcelaNumero)}</strong> — {formatCurrency(pixStaffData.valor)}
                   </p>
                   {pixStaffData.qrCode && (
                     <div className="flex justify-center mb-4">
@@ -1759,7 +1865,71 @@ export default function FinanceiroAlunosPage() {
                   )}
                 </>
               )}
-              <div className="mt-6 flex justify-end">
+              <div className="mt-6 flex justify-between items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={
+                    pixEmailSending ||
+                    !pixStaffData ||
+                    !pixStaffData.qrCodeText ||
+                    !selectedStudent?.email
+                  }
+                  onClick={async () => {
+                    if (!pixStaffData || !selectedStudent?.email) return;
+                    setPixEmailSending(true);
+                    try {
+                      const r = await enviarPixPorEmail(
+                        {
+                          studentName: selectedStudent.name ?? 'Aluno',
+                          courseName: selectedCourse?.name,
+                          parcelaNumero: pixStaffData.parcelaNumero,
+                          valor: pixStaffData.valor,
+                          dataVencimento: pixStaffData.dataVencimento,
+                          expiresAt: pixStaffData.expiresAt,
+                          qrCode: pixStaffData.qrCode,
+                          qrCodeText: pixStaffData.qrCodeText,
+                          txid: pixStaffData.txid,
+                        },
+                        selectedStudent.email
+                      );
+                      if (r.ok) {
+                        const lines = [
+                          `PIX enviado por e-mail com sucesso para ${selectedStudent.email}.`,
+                          r.sender ? `Remetente: ${r.sender}` : null,
+                          r.emailId ? `ID Resend: ${r.emailId}` : null,
+                          r.warning ? `\n${r.warning}` : null,
+                          `\nNão chegou? Confira:`,
+                          `1) Pasta de SPAM/Promoções da caixa do destinatário.`,
+                          `2) Painel do Resend (https://resend.com/emails) — busque pelo ID acima.`,
+                          r.senderIsSandbox
+                            ? `3) Cadastre um remetente verificado em Gestão → Notificadores (campo "E-mail do remetente") e verifique o domínio no Resend.`
+                            : `3) Verifique se o domínio do remetente está com status "Verified" no Resend (DNS SPF/DKIM).`,
+                        ].filter(Boolean);
+                        alert(lines.join('\n'));
+                        logGestaoAuditoria(
+                          'Edição',
+                          'Financeiro alunos',
+                          `Enviou PIX por e-mail: ${selectedStudent.name} · parcela ${pixStaffData.parcelaNumero} · ${selectedStudent.email}`
+                        );
+                      } else {
+                        alert(r.error || 'Erro ao enviar PIX por e-mail.');
+                      }
+                    } finally {
+                      setPixEmailSending(false);
+                    }
+                  }}
+                  title={
+                    !selectedStudent?.email
+                      ? 'Aluno sem e-mail cadastrado'
+                      : 'Enviar QR Code e código PIX por e-mail ao aluno'
+                  }
+                  className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg font-medium text-sm"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                  </svg>
+                  {pixEmailSending ? 'Enviando…' : 'Enviar por e-mail'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setPixStaffOpen(false)}
@@ -1784,7 +1954,7 @@ export default function FinanceiroAlunosPage() {
               {boletoStaffData && !boletoStaffLoading && (
                 <>
                   <p className="text-gray-700 mb-2">
-                    <strong>Parcela {boletoStaffData.parcelaNumero}</strong> — {formatCurrency(boletoStaffData.valor)}
+                    <strong>{formatParcelaLabel(boletoStaffData.parcelaNumero)}</strong> — {formatCurrency(boletoStaffData.valor)}
                   </p>
                   {boletoStaffData.digitableLine && (
                     <div className="mb-4">
@@ -1818,11 +1988,116 @@ export default function FinanceiroAlunosPage() {
                   )}
                 </>
               )}
-              <div className="mt-6 flex justify-end">
+              <div className="mt-6 flex justify-between items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={
+                    boletoEmailSending ||
+                    !boletoStaffData ||
+                    !boletoStaffData.digitableLine ||
+                    !selectedStudent?.email
+                  }
+                  onClick={async () => {
+                    if (!boletoStaffData || !selectedStudent?.email) return;
+                    setBoletoEmailSending(true);
+                    try {
+                      const r = await enviarBoletoPorEmail(
+                        {
+                          studentName: selectedStudent.name ?? 'Aluno',
+                          courseName: selectedCourse?.name,
+                          parcelaNumero: boletoStaffData.parcelaNumero,
+                          valor: boletoStaffData.valor,
+                          dataVencimento: boletoStaffData.dataVencimento,
+                          digitableLine: boletoStaffData.digitableLine,
+                          pdfUrl: boletoStaffData.pdfUrl || null,
+                          txid: boletoStaffData.txid,
+                        },
+                        selectedStudent.email
+                      );
+                      if (r.ok) {
+                        const lines = [
+                          `Boleto enviado por e-mail com sucesso para ${selectedStudent.email}.`,
+                          r.sender ? `Remetente: ${r.sender}` : null,
+                          r.emailId ? `ID Resend: ${r.emailId}` : null,
+                          r.warning ? `\n${r.warning}` : null,
+                        ].filter(Boolean);
+                        alert(lines.join('\n'));
+                        logGestaoAuditoria(
+                          'Edição',
+                          'Financeiro alunos',
+                          `Enviou boleto por e-mail: ${selectedStudent.name} · parcela ${boletoStaffData.parcelaNumero} · ${selectedStudent.email}`
+                        );
+                      } else {
+                        alert(r.error || 'Erro ao enviar boleto por e-mail.');
+                      }
+                    } finally {
+                      setBoletoEmailSending(false);
+                    }
+                  }}
+                  title={
+                    !selectedStudent?.email
+                      ? 'Aluno sem e-mail cadastrado'
+                      : 'Enviar linha digitável e PDF por e-mail ao aluno'
+                  }
+                  className="inline-flex items-center gap-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg font-medium text-sm"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                  </svg>
+                  {boletoEmailSending ? 'Enviando…' : 'Enviar por e-mail'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setBoletoStaffOpen(false)}
                   className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg font-medium"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {linkPagamentoModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" onClick={() => setLinkPagamentoModal(null)}>
+            <div className="bg-white rounded-xl shadow-2xl max-w-xl w-full p-6" onClick={(e) => e.stopPropagation()}>
+              <h3 className="text-xl font-bold text-gray-800 mb-3">
+                Link de pagamento gerado — parcela {formatParcelaLabel(linkPagamentoModal.parcelaNumero)}
+              </h3>
+              <p className="text-sm text-gray-600 mb-3">
+                Envie este link ao aluno. Ao abrir, ele poderá escolher PIX (padrão) ou boleto sem precisar fazer login.
+              </p>
+              <div className="flex gap-2 mb-3">
+                <input
+                  type="text"
+                  readOnly
+                  value={linkPagamentoModal.url}
+                  className="flex-1 rounded border border-gray-300 px-3 py-2 text-sm bg-gray-50"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(linkPagamentoModal.url);
+                      alert('Link copiado.');
+                    } catch {
+                      alert('Não foi possível copiar automaticamente.');
+                    }
+                  }}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 text-sm font-medium"
+                >
+                  Copiar
+                </button>
+              </div>
+              {linkPagamentoModal.expiresAt ? (
+                <p className="text-xs text-gray-500 mb-4">
+                  Validade do link: {new Date(linkPagamentoModal.expiresAt).toLocaleString('pt-BR')}
+                </p>
+              ) : null}
+              <div className="text-right">
+                <button
+                  type="button"
+                  onClick={() => setLinkPagamentoModal(null)}
+                  className="px-4 py-2 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 font-medium"
                 >
                   Fechar
                 </button>

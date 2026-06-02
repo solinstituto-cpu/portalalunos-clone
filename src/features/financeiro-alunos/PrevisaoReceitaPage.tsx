@@ -3,8 +3,8 @@
  */
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
-import { getAllEnrollments, getFinancePaymentsForEnrollments } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective } from './financeService';
+import { getAllEnrollments, getFinancePaymentsForStudents } from '../../lib/supabaseService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective, getPaidParcelaNumerosForEnrollment } from './financeService';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -40,26 +40,18 @@ export default function PrevisaoReceitaPage() {
 
       const porMes = new Map<string, { previsto: number; parcelas: number }>();
       const enrollmentIds = enrollments.map((e) => e.id);
+      const studentIds = [...new Set(enrollments.map((e) => e.student_id).filter(Boolean))] as string[];
       const [overridesAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(enrollmentIds),
-        getFinancePaymentsForEnrollments(enrollmentIds),
+        getFinancePaymentsForStudents(studentIds),
       ]);
-      const paymentsByEnrollment = new Map<string, Set<number>>();
-      for (const pay of allPayments) {
-        if (!pay.enrollment_id) continue;
-        let paidSet = paymentsByEnrollment.get(pay.enrollment_id);
-        if (!paidSet) {
-          paidSet = new Set<number>();
-          paymentsByEnrollment.set(pay.enrollment_id, paidSet);
-        }
-        paidSet.add(pay.parcela_numero);
-      }
 
       for (const enrollment of enrollments) {
+        if (!enrollment.student_id) continue;
         let parcelas = computeParcelasFromEnrollment(enrollment);
         const overrides = overridesAll.get(enrollment.id);
         if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
-        const payMap = paymentsByEnrollment.get(enrollment.id) ?? new Set<number>();
+        const payMap = getPaidParcelaNumerosForEnrollment(enrollment.id, enrollment.student_id, allPayments);
 
         for (const p of parcelas) {
           if (payMap.has(p.numero)) continue;

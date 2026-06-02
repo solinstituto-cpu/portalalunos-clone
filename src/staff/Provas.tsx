@@ -5,7 +5,7 @@ import {
   upsertExam, deleteExam,
   uid, currentUserHasPermission, logGestaoAuditoria
 } from '../lib/storage';
-import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, getTurmaExamAllowedStudentIds, replaceTurmaExamAllowedStudents, getEnrollmentStatuses, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment, type TurmaExamRow } from '../lib/supabaseService';
+import { getDisciplinas as getSupabaseDisciplinas, getCourses as getSupabaseCourses, getTurmas as getSupabaseTurmas, getAllTurmaExams, upsertTurmaExamSupabase, deleteTurmaExamSupabase, getAllExamQuestions, upsertExamQuestion, deleteExamQuestion, getAttemptsForExam, getAttemptById, getExamQuestionsByIds, getStudents as getStudentsFromSupabase, getEnrollmentsByTurma, getGrades, upsertGrade, deleteGrade, getTurmaExamAllowedStudentIds, replaceTurmaExamAllowedStudents, getEnrollmentStatuses, uploadExamQuestionImage, MAX_QUESTION_IMAGE_SIZE_MB, type StudentAttemptRow, type ExamQuestionRow, type GradeItem, type StudentEnrollment, type TurmaExamRow } from '../lib/supabaseService';
 import { buildEnrollmentStatusNameMap, filterEnrollmentsForManualProvaGrade, resolveNotasLaunchAllowedStatusIds } from '../lib/enrollmentLaunchFilter';
 import Modal from '../components/Modal';
 import { normalizeDisciplinaNameKey } from '../lib/disciplinaNameNormalize';
@@ -193,8 +193,10 @@ export default function ProvasGestao() {
     options: ['', '', '', ''],
     correctAnswer: '',
     points: '1',
-    difficulty: 'medio' as 'facil' | 'medio' | 'dificil'
+    difficulty: 'medio' as 'facil' | 'medio' | 'dificil',
+    imageUrl: '' as string,
   });
+  const [questionImageUploading, setQuestionImageUploading] = useState(false);
 
   // Turma exam form data (filtro cascata: Curso → Disciplina → Turma)
   const [turmaExamFormData, setTurmaExamFormData] = useState({
@@ -535,7 +537,8 @@ Algumas questões podem se repetir entre tentativas.`);
       correctAnswer: questionFormData.correctAnswer,
       points: parseFloat(questionFormData.points),
       difficulty: questionFormData.difficulty,
-      createdAt: editingQuestion?.createdAt || Date.now()
+      createdAt: editingQuestion?.createdAt || Date.now(),
+      imageUrl: questionFormData.imageUrl?.trim() ? questionFormData.imageUrl.trim() : null,
     };
 
     const saved = await upsertExamQuestion(question as import('../lib/supabaseService').QuestionItemForExam);
@@ -561,10 +564,25 @@ Algumas questões podem se repetir entre tentativas.`);
       options: ['', '', '', ''],
       correctAnswer: '',
       points: '1',
-      difficulty: 'medio'
+      difficulty: 'medio',
+      imageUrl: '',
     });
     setEditingQuestion(null);
     setShowQuestionForm(false);
+    setQuestionImageUploading(false);
+  };
+
+  const handleQuestionImageUpload = async (file: File) => {
+    setQuestionImageUploading(true);
+    try {
+      const url = await uploadExamQuestionImage(file);
+      setQuestionFormData((prev) => ({ ...prev, imageUrl: url }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao enviar a imagem.';
+      alert(msg);
+    } finally {
+      setQuestionImageUploading(false);
+    }
   };
 
   // Turma Exam functions
@@ -784,7 +802,8 @@ Algumas questões podem se repetir entre tentativas.`);
       options: question.options || ['', '', '', ''],
       correctAnswer,
       points: question.points.toString(),
-      difficulty: question.difficulty
+      difficulty: question.difficulty,
+      imageUrl: question.imageUrl ?? '',
     });
     setEditingQuestion(question);
     setShowQuestionForm(true);
@@ -1345,6 +1364,49 @@ Algumas questões podem se repetir entre tentativas.`);
                 />
               </div>
 
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Imagem da pergunta (opcional)
+                </label>
+                <div className="flex flex-wrap items-start gap-3">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={questionImageUploading}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleQuestionImageUpload(file);
+                      e.target.value = '';
+                    }}
+                    className="text-sm"
+                  />
+                  {questionImageUploading && (
+                    <span className="text-xs text-gray-500 self-center">Enviando imagem…</span>
+                  )}
+                  {questionFormData.imageUrl && !questionImageUploading && (
+                    <button
+                      type="button"
+                      onClick={() => setQuestionFormData({ ...questionFormData, imageUrl: '' })}
+                      className="text-xs text-red-600 hover:text-red-800 underline self-center"
+                    >
+                      Remover imagem
+                    </button>
+                  )}
+                </div>
+                {questionFormData.imageUrl && (
+                  <div className="mt-2">
+                    <img
+                      src={questionFormData.imageUrl}
+                      alt="Pré-visualização da imagem da questão"
+                      className="max-h-48 rounded-lg border border-gray-200 object-contain bg-gray-50"
+                    />
+                  </div>
+                )}
+                <p className="text-xs text-gray-500 mt-1">
+                  Formatos: JPG, PNG, WEBP. Máx. {MAX_QUESTION_IMAGE_SIZE_MB}MB. A imagem será exibida ao aluno junto da pergunta.
+                </p>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -1687,8 +1749,18 @@ Algumas questões podem se repetir entre tentativas.`);
                   {displayedQuestions.map((question) => (
                     <tr key={question.id} className="hover:bg-orange-50">
                       <td className="px-6 py-4">
-                        <div className="font-medium text-gray-900 max-w-xs truncate">
-                          {question.question}
+                        <div className="flex items-start gap-2">
+                          {question.imageUrl && (
+                            <img
+                              src={question.imageUrl}
+                              alt="Imagem da questão"
+                              className="w-12 h-12 object-cover rounded border border-gray-200 shrink-0"
+                              title="Esta questão possui imagem"
+                            />
+                          )}
+                          <div className="font-medium text-gray-900 max-w-xs truncate">
+                            {question.question}
+                          </div>
                         </div>
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
@@ -2562,6 +2634,13 @@ Algumas questões podem se repetir entre tentativas.`);
                       </span>
                       <div className="min-w-0 flex-1 space-y-1">
                         <p className="text-gray-900 font-medium text-sm">Questão {idx + 1} — {q.question}</p>
+                        {q.image_url && (
+                          <img
+                            src={q.image_url}
+                            alt={`Imagem da questão ${idx + 1}`}
+                            className="my-2 max-h-56 rounded-lg border border-gray-200 object-contain bg-white"
+                          />
+                        )}
                         <p className={`text-sm ${correct ? 'text-green-700' : 'text-red-700'}`}>
                           <span className="text-gray-600">Sua resposta:</span> {studentText} {correct ? '(certa)' : '(errada)'}
                         </p>
@@ -2843,6 +2922,49 @@ Algumas questões podem se repetir entre tentativas.`);
                 placeholder="Digite aqui a pergunta da questão"
                 required
               />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Imagem da pergunta (opcional)
+              </label>
+              <div className="flex flex-wrap items-start gap-3">
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={questionImageUploading}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleQuestionImageUpload(file);
+                    e.target.value = '';
+                  }}
+                  className="text-sm"
+                />
+                {questionImageUploading && (
+                  <span className="text-xs text-gray-500 self-center">Enviando imagem…</span>
+                )}
+                {questionFormData.imageUrl && !questionImageUploading && (
+                  <button
+                    type="button"
+                    onClick={() => setQuestionFormData(prev => ({ ...prev, imageUrl: '' }))}
+                    className="text-xs text-red-600 hover:text-red-800 underline self-center"
+                  >
+                    Remover imagem
+                  </button>
+                )}
+              </div>
+              {questionFormData.imageUrl && (
+                <div className="mt-2">
+                  <img
+                    src={questionFormData.imageUrl}
+                    alt="Pré-visualização da imagem da questão"
+                    className="max-h-48 rounded-lg border border-gray-200 object-contain bg-gray-50"
+                  />
+                </div>
+              )}
+              <p className="text-xs text-gray-500 mt-1">
+                Formatos: JPG, PNG, WEBP. Máx. {MAX_QUESTION_IMAGE_SIZE_MB}MB. A imagem aparece para o aluno junto da pergunta.
+              </p>
             </div>
 
             {questionFormData.type === 'multiple' && (

@@ -1,12 +1,19 @@
 import { getSchoolSettings } from '../documentos/services/documentService';
-import { getBasePath } from '../../lib/basePath';
+import type { SchoolSettings } from '../documentos/types';
 import { getAuthToken } from '../../lib/authToken';
+import { postApiJson } from '../../lib/apiBase';
+import {
+  buildReciboHtml,
+  type SchoolReciboInfo,
+} from './reciboHtml';
+import type { ParcelaItem } from './financeService';
 
 export interface ReciboData {
   studentName: string;
   studentCpf?: string;
   courseName?: string;
   parcelaNumero: number;
+  /** Valor de referência da parcela (contrato ou cobrança PIX/boleto) — não o valor pago na baixa. */
   valorParcela: number;
   valorPago: number;
   dataPagamento: string;
@@ -15,75 +22,75 @@ export interface ReciboData {
   responsavel?: string;
 }
 
-function formatCurrency(v: number) {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+function schoolToReciboInfo(school: SchoolSettings | null): SchoolReciboInfo {
+  return {
+    name: school?.name?.trim() || 'Instituição de Ensino',
+    logoUrl: school?.logo_url?.trim() || undefined,
+    cnpj: school?.cnpj?.trim() || undefined,
+    address: school?.address?.trim() || undefined,
+    city: school?.city?.trim() || undefined,
+    state: school?.state?.trim() || undefined,
+    phone: school?.phone?.trim() || undefined,
+    email: school?.email?.trim() || undefined,
+  };
 }
 
-function formatDate(s: string) {
-  if (!s) return '-';
-  return new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
+/**
+ * Define o "Valor da parcela" do recibo:
+ * 1) Valor da cobrança PIX/boleto gerada (quando existir)
+ * 2) Valor s/ desconto do contrato (valor_parcela_cheio)
+ * 3) Valor contratual da parcela (com desconto, se houver)
+ * Nunca usa valor_pago neste campo.
+ */
+export function resolveValorParcelaRecibo(params: {
+  parcela: Pick<ParcelaItem, 'valor_parcela' | 'valor_pago'>;
+  valorParcelaCheio?: number;
+  valorCobrancaPixBoleto?: number | null;
+}): number {
+  const cobranca = Number(params.valorCobrancaPixBoleto ?? 0);
+  if (cobranca > 0) return Math.round(cobranca * 100) / 100;
+
+  const cheio = Number(params.valorParcelaCheio ?? 0);
+  if (cheio > 0) return Math.round(cheio * 100) / 100;
+
+  const contratual = Number(params.parcela.valor_parcela ?? 0);
+  if (contratual > 0) return Math.round(contratual * 100) / 100;
+
+  return 0;
+}
+
+/** Monta ReciboData com valores corretos para PDF/e-mail. */
+export function buildReciboData(params: {
+  parcela: ParcelaItem;
+  studentName: string;
+  studentCpf?: string;
+  courseName?: string;
+  valorParcelaCheio?: number;
+  valorCobrancaPixBoleto?: number | null;
+  responsavel?: string;
+}): ReciboData {
+  const valorParcela = resolveValorParcelaRecibo({
+    parcela: params.parcela,
+    valorParcelaCheio: params.valorParcelaCheio,
+    valorCobrancaPixBoleto: params.valorCobrancaPixBoleto,
+  });
+  const valorPago = Number(params.parcela.valor_pago ?? params.parcela.valor_parcela ?? 0);
+  return {
+    studentName: params.studentName,
+    studentCpf: params.studentCpf,
+    courseName: params.courseName,
+    parcelaNumero: params.parcela.numero,
+    valorParcela,
+    valorPago: Math.round(valorPago * 100) / 100,
+    dataPagamento: params.parcela.data_pagamento || '',
+    dataVencimento: params.parcela.data_vencimento,
+    responsavel: params.responsavel,
+  };
 }
 
 export async function gerarReciboPDF(data: ReciboData) {
-  const school = await getSchoolSettings();
-  const schoolName = school?.name || 'Instituição de Ensino';
-  const schoolLogo = school?.logo || '';
-
-  const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 30px; border: 2px solid #333; border-radius: 8px;">
-      <div style="text-align: center; margin-bottom: 24px; border-bottom: 2px solid #333; padding-bottom: 16px;">
-        ${schoolLogo ? `<img src="${schoolLogo}" style="max-height: 60px; margin-bottom: 8px;" />` : ''}
-        <h2 style="margin: 0; font-size: 18px; color: #333;">${schoolName}</h2>
-        <h3 style="margin: 8px 0 0; font-size: 16px; color: #555; font-weight: normal;">RECIBO DE PAGAMENTO</h3>
-      </div>
-      
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; width: 40%; font-size: 13px;">Aluno</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${data.studentName}</td>
-        </tr>
-        ${data.studentCpf ? `<tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">CPF</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${data.studentCpf}</td>
-        </tr>` : ''}
-        ${data.courseName ? `<tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Curso</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${data.courseName}</td>
-        </tr>` : ''}
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Parcela</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">#${data.parcelaNumero}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Vencimento</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${formatDate(data.dataVencimento)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Valor da parcela</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${formatCurrency(data.valorParcela)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Valor pago</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px; font-weight: bold; color: #16a34a;">${formatCurrency(data.valorPago)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Data do pagamento</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${formatDate(data.dataPagamento)}</td>
-        </tr>
-      </table>
-
-      <div style="margin-top: 40px; text-align: center;">
-        <div style="border-top: 1px solid #333; width: 250px; margin: 0 auto; padding-top: 8px;">
-          <span style="font-size: 12px; color: #666;">${schoolName}</span>
-          ${data.responsavel ? `<br/><span style="font-size: 11px; color: #555; margin-top: 4px; display: block;">Responsável: ${data.responsavel}</span>` : ''}
-        </div>
-      </div>
-
-      <div style="margin-top: 24px; text-align: center; font-size: 10px; color: #999;">
-        Documento gerado em ${new Date().toLocaleString('pt-BR')}
-      </div>
-    </div>
-  `;
+  const school = schoolToReciboInfo(await getSchoolSettings());
+  const html = buildReciboHtml(school, data);
 
   const container = document.createElement('div');
   container.innerHTML = html;
@@ -102,14 +109,11 @@ export async function gerarReciboPDF(data: ReciboData) {
   }
 }
 
-function getApiUrl(path: string): string {
-  const base = getBasePath();
-  const prefix = typeof window !== 'undefined' ? window.location.origin + (base || '') : '';
-  return `${prefix}/api${path}`;
-}
-
 /** Envia recibo por e-mail. Requer RESEND_API_KEY no backend. */
-export async function enviarReciboPorEmail(data: ReciboData, toEmail: string): Promise<{ ok: boolean; error?: string }> {
+export async function enviarReciboPorEmail(
+  data: ReciboData,
+  toEmail: string
+): Promise<{ ok: boolean; error?: string; emailId?: string | null; sender?: string; senderIsSandbox?: boolean; warning?: string | null }> {
   const email = (toEmail || '').trim();
   if (!email || !email.includes('@')) {
     return { ok: false, error: 'E-mail do destinatário inválido.' };
@@ -118,14 +122,16 @@ export async function enviarReciboPorEmail(data: ReciboData, toEmail: string): P
   if (!token) {
     return { ok: false, error: 'Faça login novamente para enviar o recibo.' };
   }
-  const url = getApiUrl('/financeiro/enviar-recibo');
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
+  const result = await postApiJson<{
+    error?: string;
+    emailId?: string | null;
+    sender?: string;
+    senderIsSandbox?: boolean;
+    warning?: string | null;
+  }>(
+    '/api/financeiro/enviar-recibo',
+    {
+      type: 'recibo',
       toEmail: email,
       studentName: data.studentName,
       studentCpf: data.studentCpf,
@@ -136,11 +142,25 @@ export async function enviarReciboPorEmail(data: ReciboData, toEmail: string): P
       dataPagamento: data.dataPagamento,
       dataVencimento: data.dataVencimento,
       responsavel: data.responsavel,
-    }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    return { ok: false, error: json.error || `Erro ao enviar (${res.status})` };
+    },
+    { Authorization: `Bearer ${token}` }
+  );
+
+  if (!result.ok) {
+    return {
+      ok: false,
+      error:
+        result.data?.error ||
+        (result.status === 0
+          ? 'Não foi possível contatar a API de envio de recibos (sem resposta JSON). Verifique o deploy do Vercel e a variável VITE_API_BASE_URL.'
+          : `Erro ao enviar (${result.status || 'sem status'})`),
+    };
   }
-  return { ok: true };
+  return {
+    ok: true,
+    emailId: result.data?.emailId ?? null,
+    sender: result.data?.sender,
+    senderIsSandbox: result.data?.senderIsSandbox,
+    warning: result.data?.warning ?? null,
+  };
 }

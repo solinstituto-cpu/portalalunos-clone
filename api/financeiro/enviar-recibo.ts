@@ -8,99 +8,43 @@
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAuthPayload, jsonResponse } from '../../server/lib/requireAuth.js';
-import { buildBoletoEmailHtml, buildPixEmailHtml } from '../../server/lib/financeEmailTemplates.js';
+import {
+  buildBoletoEmailHtml,
+  buildPixEmailHtml,
+  buildReciboHtml,
+  type SchoolReciboInfo,
+} from '../../server/lib/financeEmailTemplates.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
-
-function formatCurrency(v: number) {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
-}
-
-function formatDate(s: string) {
-  if (!s) return '-';
-  return new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
-}
-
-function buildReciboHtml(data: {
-  schoolName: string;
-  schoolLogo?: string;
-  studentName: string;
-  studentCpf?: string;
-  courseName?: string;
-  parcelaNumero: number;
-  valorParcela: number;
-  valorPago: number;
-  dataPagamento: string;
-  dataVencimento: string;
-  responsavel?: string;
-}) {
-  return `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 30px; border: 2px solid #333; border-radius: 8px;">
-      <div style="text-align: center; margin-bottom: 24px; border-bottom: 2px solid #333; padding-bottom: 16px;">
-        ${data.schoolLogo ? `<img src="${data.schoolLogo}" style="max-height: 60px; margin-bottom: 8px;" alt="" />` : ''}
-        <h2 style="margin: 0; font-size: 18px; color: #333;">${data.schoolName}</h2>
-        <h3 style="margin: 8px 0 0; font-size: 16px; color: #555; font-weight: normal;">RECIBO DE PAGAMENTO</h3>
-      </div>
-      
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; width: 40%; font-size: 13px;">Aluno</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${data.studentName}</td>
-        </tr>
-        ${data.studentCpf ? `<tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">CPF</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${data.studentCpf}</td>
-        </tr>` : ''}
-        ${data.courseName ? `<tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Curso</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${data.courseName}</td>
-        </tr>` : ''}
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Parcela</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">#${data.parcelaNumero}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Vencimento</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${formatDate(data.dataVencimento)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Valor da parcela</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${formatCurrency(data.valorParcela)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Valor pago</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px; font-weight: bold; color: #16a34a;">${formatCurrency(data.valorPago)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f8f8f8; font-weight: bold; font-size: 13px;">Data do pagamento</td>
-          <td style="padding: 8px 12px; border: 1px solid #ddd; font-size: 13px;">${formatDate(data.dataPagamento)}</td>
-        </tr>
-      </table>
-
-      <div style="margin-top: 40px; text-align: center;">
-        <div style="border-top: 1px solid #333; width: 250px; margin: 0 auto; padding-top: 8px;">
-          <span style="font-size: 12px; color: #666;">${data.schoolName}</span>
-          ${data.responsavel ? `<br/><span style="font-size: 11px; color: #555; margin-top: 4px; display: block;">Responsável: ${data.responsavel}</span>` : ''}
-        </div>
-      </div>
-
-      <div style="margin-top: 24px; text-align: center; font-size: 10px; color: #999;">
-        Documento gerado em ${new Date().toLocaleString('pt-BR')}
-      </div>
-    </div>
-  `;
-}
 
 type EmailType = 'recibo' | 'pix' | 'boleto';
 
 async function loadSchoolAndSender(supabase: SupabaseClient) {
   const { data: schoolRow } = await supabase
     .from('school_settings')
-    .select('name, logo_url')
+    .select('name, logo_url, cnpj, address, city, state, phone, email')
     .limit(1)
     .maybeSingle();
-  const schoolName = (schoolRow as { name?: string } | null)?.name || 'Instituição de Ensino';
-  const schoolLogo = (schoolRow as { logo_url?: string } | null)?.logo_url || '';
+  const row = schoolRow as {
+    name?: string;
+    logo_url?: string;
+    cnpj?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    phone?: string;
+    email?: string;
+  } | null;
+  const school: SchoolReciboInfo = {
+    name: row?.name || 'Instituição de Ensino',
+    logoUrl: row?.logo_url || '',
+    cnpj: row?.cnpj || '',
+    address: row?.address || '',
+    city: row?.city || '',
+    state: row?.state || '',
+    phone: row?.phone || '',
+    email: row?.email || '',
+  };
   const { data: senderRow } = await supabase
     .from('notification_config')
     .select('value')
@@ -109,7 +53,7 @@ async function loadSchoolAndSender(supabase: SupabaseClient) {
   const configuredSender = (senderRow?.value as string) || '';
   const fromEmail = configuredSender || 'onboarding@resend.dev';
   const senderIsSandbox = !configuredSender || /onboarding@resend\.dev/i.test(fromEmail);
-  return { schoolName, schoolLogo, fromEmail, senderIsSandbox };
+  return { school, fromEmail, senderIsSandbox };
 }
 
 async function sendResendEmail(
@@ -198,7 +142,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
-  const { schoolName, schoolLogo, fromEmail, senderIsSandbox } = await loadSchoolAndSender(supabase);
+  const { school, fromEmail, senderIsSandbox } = await loadSchoolAndSender(supabase);
 
   if (emailType === 'pix') {
     const studentName = String(body.studentName || '');
@@ -215,8 +159,8 @@ export async function POST(req: Request): Promise<Response> {
       return jsonResponse({ error: 'qrCodeText inválido (EMV esperado iniciando em 000201).' }, 400);
     }
     const html = buildPixEmailHtml({
-      schoolName,
-      schoolLogo,
+      schoolName: school.name,
+      schoolLogo: school.logoUrl,
       studentName,
       courseName: body.courseName ? String(body.courseName) : undefined,
       parcelaNumero,
@@ -231,7 +175,7 @@ export async function POST(req: Request): Promise<Response> {
       resendKey,
       fromEmail,
       toEmail,
-      `PIX para pagamento - Parcela #${parcelaNumero} - ${schoolName}`,
+      `PIX para pagamento - Parcela #${parcelaNumero} - ${school.name}`,
       html,
       senderIsSandbox,
       'Cobrança PIX enviada por e-mail com sucesso.'
@@ -250,8 +194,8 @@ export async function POST(req: Request): Promise<Response> {
       );
     }
     const html = buildBoletoEmailHtml({
-      schoolName,
-      schoolLogo,
+      schoolName: school.name,
+      schoolLogo: school.logoUrl,
       studentName,
       courseName: body.courseName ? String(body.courseName) : undefined,
       parcelaNumero,
@@ -265,7 +209,7 @@ export async function POST(req: Request): Promise<Response> {
       resendKey,
       fromEmail,
       toEmail,
-      `Boleto para pagamento - Parcela #${parcelaNumero} - ${schoolName}`,
+      `Boleto para pagamento - Parcela #${parcelaNumero} - ${school.name}`,
       html,
       senderIsSandbox,
       'Boleto enviado por e-mail com sucesso.'
@@ -295,9 +239,7 @@ export async function POST(req: Request): Promise<Response> {
     );
   }
 
-  const html = buildReciboHtml({
-    schoolName,
-    schoolLogo,
+  const html = buildReciboHtml(school, {
     studentName,
     studentCpf: body.studentCpf ? String(body.studentCpf) : undefined,
     courseName: body.courseName ? String(body.courseName) : undefined,

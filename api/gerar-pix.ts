@@ -11,6 +11,7 @@ import { createSantanderPixCharge } from '../server/lib/santander/createPixCharg
 import { insertBankCharge } from '../server/lib/bankChargesDb.js';
 import { isOriginAllowed } from '../server/lib/cors.js';
 import { isValidCpf, onlyCpfDigits } from '../server/lib/cpf.js';
+import { generatePixQrCodePngBase64 } from '../server/lib/qrCodeImage.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
@@ -154,9 +155,20 @@ export async function POST(req: Request): Promise<Response> {
       const existingQrText = String(existing.qr_code_text || '').trim();
       const existingLooksEmv = existingQrText.startsWith('000201') && existingQrText.length >= 80;
       if (existingQrText && existingLooksEmv) {
+        let existingQrImage = String(existing.qr_code || '').trim();
+        // Fallback: se o provedor não tinha devolvido imagem, geramos a partir do EMV agora.
+        if (!existingQrImage) {
+          existingQrImage = await generatePixQrCodePngBase64(existingQrText);
+          if (existingQrImage) {
+            await supabase
+              .from('pix_charges')
+              .update({ qr_code: existingQrImage })
+              .eq('id', existing.id);
+          }
+        }
         return jsonResponse(
           {
-            qrCode: existing.qr_code || '',
+            qrCode: existingQrImage,
             qrCodeText: existingQrText,
             expiresAt: existing.expires_at || null,
             txid: existing.txid || '',
@@ -195,6 +207,11 @@ export async function POST(req: Request): Promise<Response> {
         state: userAddress.state || null,
       });
 
+      // Santander (Hub de Cobrança) raramente devolve a imagem do QR. Geramos no backend
+      // a partir do EMV quando vier vazia.
+      const santanderQrImage =
+        pix.qrCodeBase64 || (await generatePixQrCodePngBase64(pix.qrCodeText));
+
       const { error: insertError } = await supabase.from('pix_charges').insert({
         enrollment_id: enrollmentId || null,
         student_id: studentId,
@@ -202,7 +219,7 @@ export async function POST(req: Request): Promise<Response> {
         valor: amount,
         data_vencimento: dataVencimento || null,
         txid: pix.txid,
-        qr_code: pix.qrCodeBase64 || null,
+        qr_code: santanderQrImage || null,
         qr_code_text: pix.qrCodeText,
         status: 'pending',
         expires_at: pix.expiresAt,
@@ -230,7 +247,7 @@ export async function POST(req: Request): Promise<Response> {
 
       return jsonResponse(
         {
-          qrCode: pix.qrCodeBase64,
+          qrCode: santanderQrImage,
           qrCodeText: pix.qrCodeText,
           expiresAt: pix.expiresAt,
           txid: pix.txid,
@@ -291,9 +308,14 @@ export async function POST(req: Request): Promise<Response> {
   const txid = String((mpData as { id?: unknown }).id ?? '');
   const poi = (mpData as { point_of_interaction?: { transaction_data?: Record<string, unknown> } }).point_of_interaction || {};
   const txData = poi.transaction_data || {};
-  const qrCodeBase64 = (txData.qr_code_base64 as string) || '';
+  let qrCodeBase64 = (txData.qr_code_base64 as string) || '';
   const qrCodeText = (txData.qr_code as string) || '';
   const dateOfExpiration = (mpData as { date_of_expiration?: string }).date_of_expiration || null;
+
+  // Fallback: se MP não devolveu imagem, geramos no backend a partir do EMV.
+  if (!qrCodeBase64 && qrCodeText) {
+    qrCodeBase64 = await generatePixQrCodePngBase64(qrCodeText);
+  }
 
   const { error: insertError } = await supabase.from('pix_charges').insert({
     enrollment_id: enrollmentId || null,

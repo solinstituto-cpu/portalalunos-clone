@@ -12,11 +12,13 @@ import { getCurrentUser } from '../../lib/storage';
 import { useStudentPreviewStore } from '../../stores/studentPreviewStore';
 import { useStudentPreview } from '../../contexts/StudentPreviewContext';
 import { getStudents, getCourses, getStudent, getEnrollmentsFromTable, type StudentEnrollment, type CourseItem } from '../../lib/supabaseService';
-import { gerarReciboPDF, enviarReciboPorEmail } from './reciboService';
+import { gerarReciboPDF, enviarReciboPorEmail, buildReciboData } from './reciboService';
+import { supabase } from '../../lib/supabase';
 import {
   getParcelasWithStatusByEnrollment,
   calculateParcelaComAtraso,
   getAtrasoConfigEffective,
+  formatParcelaLabel,
   type ParcelasSummary,
   type ParcelaItem,
   type AtrasoConfig,
@@ -59,6 +61,7 @@ export default function MinhasParcelasPage() {
   const [boletoError, setBoletoError] = useState<string | null>(null);
   const [boletoData, setBoletoData] = useState<{ digitableLine: string; pdfUrl: string | null; valor: number; parcelaNumero: number } | null>(null);
   const [enviandoRecibo, setEnviandoRecibo] = useState<string | null>(null);
+  const [cobrancaValorByParcela, setCobrancaValorByParcela] = useState<Record<number, number>>({});
   const [atrasoConfig, setAtrasoConfig] = useState<AtrasoConfig | null>(null);
   const getValorCobranca = (p: ParcelaItem): number =>
     atrasoConfig ? calculateParcelaComAtraso(p, atrasoConfig).valorCorrigido : p.valor_parcela;
@@ -143,6 +146,61 @@ export default function MinhasParcelasPage() {
     });
     return () => { cancelled = true; };
   }, [selectedEnrollment?.id, student?.id]);
+
+  useEffect(() => {
+    async function loadCobrancas() {
+      if (!selectedEnrollment || !student || !summary?.parcelas.length) {
+        setCobrancaValorByParcela({});
+        return;
+      }
+      const numeros = summary.parcelas.map((p) => p.numero);
+      try {
+        const [pixRes, boletoRes] = await Promise.all([
+          supabase
+            .from('pix_charges')
+            .select('parcela_numero, valor, created_at')
+            .eq('student_id', student.id)
+            .eq('enrollment_id', selectedEnrollment.id)
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-expect-error supabase-js aceita array em in()
+            .in('parcela_numero', numeros)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('boleto_charges')
+            .select('parcela_numero, valor, created_at')
+            .eq('student_id', student.id)
+            .eq('enrollment_id', selectedEnrollment.id)
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-expect-error supabase-js aceita array em in()
+            .in('parcela_numero', numeros)
+            .order('created_at', { ascending: false }),
+        ]);
+        const map: Record<number, number> = {};
+        for (const row of (pixRes.data || []) as { parcela_numero: number; valor?: number }[]) {
+          const v = Number(row.valor ?? 0);
+          if (!map[row.parcela_numero] && v > 0) map[row.parcela_numero] = v;
+        }
+        for (const row of (boletoRes.data || []) as { parcela_numero: number; valor?: number }[]) {
+          const v = Number(row.valor ?? 0);
+          if (!map[row.parcela_numero] && v > 0) map[row.parcela_numero] = v;
+        }
+        setCobrancaValorByParcela(map);
+      } catch {
+        setCobrancaValorByParcela({});
+      }
+    }
+    void loadCobrancas();
+  }, [selectedEnrollment?.id, student?.id, summary?.parcelas.length]);
+
+  const makeReciboData = (p: ParcelaItem) =>
+    buildReciboData({
+      parcela: p,
+      studentName: student?.name || 'Aluno',
+      studentCpf: (student as { cpf?: string })?.cpf,
+      courseName: selectedCourse?.name,
+      valorParcelaCheio: summary?.valor_parcela_cheio,
+      valorCobrancaPixBoleto: cobrancaValorByParcela[p.numero] ?? null,
+    });
 
   const handleChangeEnrollment = (enrollmentId: string) => {
     setSelectedEnrollmentId(enrollmentId);
@@ -358,7 +416,7 @@ export default function MinhasParcelasPage() {
                     className="border border-gray-200 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3">
-                      <h3 className="font-bold text-lg text-gray-800">Parcela {p.numero}</h3>
+                      <h3 className="font-bold text-lg text-gray-800">{formatParcelaLabel(p.numero)}</h3>
                       <span className={`px-3 py-1 rounded-full text-sm font-semibold border ${statusConfig[p.status].color}`}>
                         {statusConfig[p.status].icon} {statusConfig[p.status].label}
                       </span>
@@ -392,16 +450,7 @@ export default function MinhasParcelasPage() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => gerarReciboPDF({
-                            studentName: student?.name || 'Aluno',
-                            studentCpf: (student as any)?.cpf || undefined,
-                            courseName: selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id)?.name : undefined,
-                            parcelaNumero: p.numero,
-                            valorParcela: p.valor_parcela,
-                            valorPago: p.valor_pago ?? p.valor_parcela,
-                            dataPagamento: p.data_pagamento || '',
-                            dataVencimento: p.data_vencimento,
-                          })}
+                          onClick={() => gerarReciboPDF(makeReciboData(p))}
                           className="bg-blue-100 text-blue-700 hover:bg-blue-200 px-3 py-2 rounded-lg font-medium text-xs transition-colors"
                         >
                           Recibo
@@ -412,16 +461,7 @@ export default function MinhasParcelasPage() {
                           onClick={async () => {
                             const key = `recibo-${p.numero}`;
                             setEnviandoRecibo(key);
-                            const reciboData = {
-                              studentName: student?.name || 'Aluno',
-                              studentCpf: (student as any)?.cpf as string | undefined,
-                              courseName: selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id)?.name : undefined,
-                              parcelaNumero: p.numero,
-                              valorParcela: p.valor_parcela,
-                              valorPago: p.valor_pago ?? p.valor_parcela,
-                              dataPagamento: p.data_pagamento || '',
-                              dataVencimento: p.data_vencimento,
-                            };
+                            const reciboData = makeReciboData(p);
                             const destEmail = getCurrentUser()?.email || student?.email || '';
                             const r = await enviarReciboPorEmail(reciboData, destEmail);
                             setEnviandoRecibo(null);
@@ -485,7 +525,7 @@ export default function MinhasParcelasPage() {
             {pixData && !pixLoading && (
               <>
                 <p className="text-gray-700 mb-2">
-                  <strong>Parcela {pixData.parcelaNumero}</strong> — {formatCurrency(pixData.valor)}
+                  <strong>{formatParcelaLabel(pixData.parcelaNumero)}</strong> — {formatCurrency(pixData.valor)}
                 </p>
                 {pixData.qrCode && (
                   <div className="flex justify-center mb-4">
@@ -544,7 +584,7 @@ export default function MinhasParcelasPage() {
             {boletoData && !boletoLoading && (
               <>
                 <p className="text-gray-700 mb-2">
-                  <strong>Parcela {boletoData.parcelaNumero}</strong> — {formatCurrency(boletoData.valor)}
+                  <strong>{formatParcelaLabel(boletoData.parcelaNumero)}</strong> — {formatCurrency(boletoData.valor)}
                 </p>
                 {boletoData.digitableLine && (
                   <div className="mb-4">

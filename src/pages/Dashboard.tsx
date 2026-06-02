@@ -9,6 +9,7 @@ import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { getCurrentUser } from '../lib/storage';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
 import { isVercelPortal } from '../lib/vercelFinance';
+import { currentUserCanAccessModule } from '../lib/modulePermissions';
 import {
   getCourses,
   getTurmas,
@@ -497,16 +498,33 @@ export default function Dashboard({ role }: { role?: string | null }) {
   }
 
   // Define os cards baseado no papel efetivo
-  let visibleCards = [];
+  let visibleCards: typeof adminCards = [];
+  const isStaffRole =
+    effectiveRole === 'admin' ||
+    effectiveRole === 'funcionario' ||
+    effectiveRole === 'coordenador' ||
+    effectiveRole === 'secretaria';
 
-  if (effectiveRole === 'admin') {
-    visibleCards = adminCards;
-  } else if (effectiveRole === 'secretaria') {
-    visibleCards = [adminCards[0], adminCards[2], documentosGestaoCard];
-  } else if (effectiveRole === 'funcionario' || effectiveRole === 'coordenador') {
-    visibleCards = [adminCards[0], adminCards[1]];
+  if (isStaffRole) {
+    // Para todo staff, começamos com os 3 módulos principais.
+    // Para o perfil 'secretaria' incluímos também o atalho "Documentos (gestão)".
+    visibleCards = effectiveRole === 'secretaria'
+      ? [...adminCards, documentosGestaoCard]
+      : [...adminCards];
   } else {
-    visibleCards = studentPortalCards;
+    visibleCards = studentPortalCards as unknown as typeof adminCards;
+  }
+
+  // Filtra cards staff por module_access (admin sempre passa).
+  if (isStaffRole) {
+    visibleCards = visibleCards.filter((card) => {
+      if (card.path === '/financeiro') return currentUserCanAccessModule('financeiro');
+      if (card.path === '/gestao') return currentUserCanAccessModule('gestao');
+      if (card.path === '/secretaria') return currentUserCanAccessModule('secretaria');
+      // /gestao/documentos (card extra da secretaria) depende do módulo gestão
+      if (card.path === '/gestao/documentos') return currentUserCanAccessModule('gestao');
+      return true;
+    });
   }
 
   const handleLogout = async () => {

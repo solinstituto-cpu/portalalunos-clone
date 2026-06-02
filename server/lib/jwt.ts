@@ -39,7 +39,12 @@ export function signJwt(payload: JwtPayload, secret: string, expiresInSeconds = 
   return `${signingInput}.${sigB64}`;
 }
 
-export function verifyJwt(token: string, secret: string): JwtPayload | null {
+/** Valida assinatura; opcionalmente ignora expiração (renovação de sessão). */
+export function verifyJwt(
+  token: string,
+  secret: string,
+  options?: { ignoreExpiration?: boolean; maxExpiredAgeSeconds?: number }
+): JwtPayload | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
@@ -50,9 +55,20 @@ export function verifyJwt(token: string, secret: string): JwtPayload | null {
     if (sigB64 !== expectedB64) return null;
     const payloadRaw = base64UrlDecode(payloadB64).toString('utf8');
     const payload = JSON.parse(payloadRaw) as JwtPayload & { exp?: number; iat?: number };
-    if (payload.exp != null && payload.exp < Math.floor(Date.now() / 1000)) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp != null && payload.exp < now) {
+      if (options?.ignoreExpiration) {
+        const maxAge = options.maxExpiredAgeSeconds ?? 90 * 86400;
+        if (now - payload.exp > maxAge) return null;
+      } else {
+        return null;
+      }
+    }
     return payload;
   } catch {
     return null;
   }
 }
+
+/** TTL padrão do JWT de login (30 dias). */
+export const JWT_SESSION_TTL_SECONDS = 30 * 86400;

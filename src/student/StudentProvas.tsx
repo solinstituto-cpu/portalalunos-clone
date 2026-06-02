@@ -621,6 +621,13 @@ export default function StudentProvas() {
                                             <p className={`font-medium ${isDark ? 'text-white' : 'text-gray-900'}`}>
                                               <span className={isDark ? 'text-blue-400' : 'text-orange-600'}>Questão {idx + 1}</span> — {q.question}
                                             </p>
+                                            {q.image_url && (
+                                              <img
+                                                src={q.image_url}
+                                                alt={`Imagem da questão ${idx + 1}`}
+                                                className="max-h-56 rounded-lg border border-white/20 object-contain bg-white/80"
+                                              />
+                                            )}
                                             <div className="grid gap-1 text-sm">
                                               <p className={correct ? 'text-green-600' : 'text-red-600'}>
                                                 <span className={isDark ? 'text-blue-300' : 'text-gray-600'}>Sua resposta:</span> {studentText}
@@ -677,6 +684,13 @@ export default function StudentProvas() {
                   <p className={`font-medium mb-3 ${isDark ? 'text-white' : 'text-gray-900'}`}>
                     {idx + 1}. {q.question}
                   </p>
+                  {q.image_url && (
+                    <img
+                      src={q.image_url}
+                      alt={`Imagem da questão ${idx + 1}`}
+                      className="mb-3 max-h-72 w-full rounded-lg border border-white/20 object-contain bg-white/90"
+                    />
+                  )}
                   <div className="space-y-2">
                     {(q.options || []).map((opt, optIdx) => (
                       <label key={optIdx} className={`flex items-center gap-2 cursor-pointer ${isDark ? 'text-blue-100 hover:text-white' : 'text-gray-700 hover:text-gray-900'}`}>

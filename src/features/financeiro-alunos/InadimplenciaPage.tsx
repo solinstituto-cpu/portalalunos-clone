@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useTheme } from '../../hooks/useTheme';
-import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForEnrollments, triggerSendNotifications, type CourseItem } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective } from './financeService';
+import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudents, triggerSendNotifications, type CourseItem } from '../../lib/supabaseService';
+import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective, getPaidParcelaNumerosForEnrollment } from './financeService';
 import { getSchoolSettings } from '../documentos/services/documentService';
 import { getTemplateMessage } from '../../lib/whatsappUtils';
 import { WhatsAppButton } from '../../components/WhatsAppButton';
@@ -73,27 +73,18 @@ export default function InadimplenciaPage() {
       const inadMap = new Map<string, Inadimplente>();
 
       const enrollmentIds = enrollments.map((e) => e.id);
+      const studentIds = [...new Set(enrollments.map((e) => e.student_id).filter(Boolean))] as string[];
       const [overridesAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(enrollmentIds),
-        getFinancePaymentsForEnrollments(enrollmentIds),
+        getFinancePaymentsForStudents(studentIds),
       ]);
-      const paymentsByEnrollment = new Map<string, Set<number>>();
-      for (const p of allPayments) {
-        if (!p.enrollment_id) continue;
-        let paidSet = paymentsByEnrollment.get(p.enrollment_id);
-        if (!paidSet) {
-          paidSet = new Set<number>();
-          paymentsByEnrollment.set(p.enrollment_id, paidSet);
-        }
-        paidSet.add(p.parcela_numero);
-      }
 
       for (const enrollment of enrollments) {
         if (!enrollment.student_id) continue;
         let parcelas = computeParcelasFromEnrollment(enrollment);
         const overrides = overridesAll.get(enrollment.id);
         if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
-        const paidParcelas = paymentsByEnrollment.get(enrollment.id) ?? new Set<number>();
+        const paidParcelas = getPaidParcelaNumerosForEnrollment(enrollment.id, enrollment.student_id, allPayments);
         const student = studentMap.get(enrollment.student_id);
 
         const parcelasAtrasoList: ParcelaAtraso[] = [];

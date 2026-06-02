@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { EnvelopeIcon, LockClosedIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 import { isSupabaseReady, supabase } from '../lib/supabase';
 import { validateLogin, sanitizeUserForStorage, safeSetItem } from '../lib/storage';
-import { fetchAuthToken, logAuthTokenStatus } from '../lib/authApi';
+import { fetchAuthToken, logAuthTokenStatus, roleNeedsApiToken } from '../lib/authApi';
+import { getAuthToken } from '../lib/authToken';
 import { logApiError, logApiWarn } from '../lib/apiDebug';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
 import type { UserPermission } from '../lib/storage';
@@ -163,6 +164,11 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
         if (permList && permList.length > 0) {
           u.permissions = permList;
         }
+        const rawModules = (apiLogin.user as { modules_access?: unknown; modulesAccess?: unknown }).modules_access
+          ?? (apiLogin.user as { modulesAccess?: unknown }).modulesAccess;
+        if (rawModules != null) {
+          u.modules_access = rawModules;
+        }
         const sanitized = sanitizeUserForStorage(u);
         safeSetItem('currentUser', JSON.stringify(sanitized));
         safeSetItem('userId', apiLogin.user.id);
@@ -180,6 +186,14 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
             const jwt = await fetchAuthToken(email, password);
             if (!jwt.ok) {
               logApiError('Login adapter OK, mas JWT da API não obtido', { error: jwt.error, url: jwt.url });
+              const canonicalRole = toCanonicalUserRole(user.role);
+              if (roleNeedsApiToken(canonicalRole)) {
+                setError(
+                  jwt.error ||
+                    'Não foi possível iniciar sessão da API. E-mails e financeiro exigem login com senha válida na API.'
+                );
+                return;
+              }
             }
             logAuthTokenStatus();
             console.log('✅ Login realizado via adapter:', user);
@@ -203,6 +217,18 @@ export default function Login({ onLogin, role }: { onLogin: (role: string) => vo
         }
       }
       if (user) {
+        const canonicalRole = toCanonicalUserRole(user.role);
+        if (roleNeedsApiToken(canonicalRole) && !getAuthToken()) {
+          const jwtRetry = await fetchAuthToken(email, password);
+          if (!jwtRetry.ok) {
+            setError(
+              jwtRetry.error ||
+                'Login no portal OK, mas não foi possível obter sessão da API (necessária para e-mails e financeiro). ' +
+                  'Confira se a senha está correta ou contacte o suporte.'
+            );
+            return;
+          }
+        }
         onLogin(user.role);
         navigate('/dashboard', { replace: true });
         return;

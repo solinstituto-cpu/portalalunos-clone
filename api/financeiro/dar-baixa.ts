@@ -133,14 +133,21 @@ export async function POST(req: Request): Promise<Response> {
   if (enrollmentId) {
     const { data: enrollment, error: enErr } = await supabase
       .from('student_enrollments')
-      .select('data_vencimento')
+      .select('data_vencimento, data_inicio_prevista')
       .eq('id', enrollmentId)
       .maybeSingle();
     if (enErr || !enrollment?.data_vencimento) {
       return withCors(req, { error: 'Matrícula não encontrada' }, 404);
     }
     const primeiraData = String(enrollment.data_vencimento).slice(0, 10);
-    dataVencimento = addMonths(primeiraData, parcelaNumero - 1);
+    if (parcelaNumero === 0) {
+      const fromInicio = enrollment.data_inicio_prevista
+        ? String(enrollment.data_inicio_prevista).slice(0, 10)
+        : '';
+      dataVencimento = fromInicio || primeiraData;
+    } else {
+      dataVencimento = addMonths(primeiraData, parcelaNumero - 1);
+    }
   } else {
     const { data: student, error: stErr } = await supabase
       .from('students')

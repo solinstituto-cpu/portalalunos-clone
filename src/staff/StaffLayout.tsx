@@ -9,6 +9,7 @@ import { getSchoolSettings } from '../features/documentos/services/documentServi
 import { getCurrentUser, logAccess, currentUserHasPermission } from '../lib/storage';
 import { canAccessGestaoPath } from '../lib/gestaoPermissions';
 import { toCanonicalUserRole } from '../lib/roleNormalization';
+import { ensureAuthToken } from '../lib/authApi';
 import { clearSession } from '../lib/authToken';
 import { SunIcon, MoonIcon } from '@heroicons/react/24/outline';
 import { getCachedMenuPrimary, hexToRgba, darkenHex } from '../lib/menuColor';
@@ -113,6 +114,11 @@ export default function StaffLayout() {
         setMenuPrimaryColor(hex);
       }
     }).catch(() => {});
+  }, []);
+
+  /** Renova JWT expirado ao abrir a gestão (e-mail de matrícula, financeiro, etc.). */
+  useEffect(() => {
+    ensureAuthToken().catch(() => {});
   }, []);
 
   // Definir variáveis CSS para botões e acentos (usado por AccentButton, PrimaryButton, etc.)

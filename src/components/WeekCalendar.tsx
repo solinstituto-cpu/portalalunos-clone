@@ -174,19 +174,94 @@ function PortalStudentsButton({ onClick }: { onClick: (e: React.MouseEvent) => v
   );
 }
 
+function openRecordingLink(e: React.MouseEvent, url: string) {
+  e.preventDefault();
+  e.stopPropagation();
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/** Botão de gravação da aula — análogo ao MeetLinkButton, em verde (emerald). */
+function RecordingLinkButton({
+  recordingLink,
+  portalMode,
+  variant = 'card',
+}: {
+  recordingLink?: string;
+  portalMode: boolean;
+  variant?: 'card' | 'inline' | 'chip';
+}) {
+  const url = recordingLink?.trim();
+  if (!url) return null;
+
+  if (variant === 'inline') {
+    return (
+      <button
+        type="button"
+        className={
+          portalMode
+            ? 'inline-flex items-center gap-1.5 mt-2 ml-3 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white shadow-md hover:bg-emerald-700 ring-2 ring-emerald-200 border-0 cursor-pointer'
+            : 'inline-flex items-center gap-1 mt-1 ml-3 text-sm text-emerald-600 hover:text-emerald-800 hover:underline bg-transparent border-0 cursor-pointer p-0'
+        }
+        title="Assistir a gravação desta aula"
+        onClick={(e) => openRecordingLink(e, url)}
+      >
+        🎬 Link gravação da aula
+      </button>
+    );
+  }
+
+  if (variant === 'chip') {
+    return (
+      <button
+        type="button"
+        className={`${portalChipButtonClass} bg-white text-emerald-800 hover:bg-emerald-50 hover:text-emerald-900 border-emerald-200/80`}
+        title="Assistir a gravação desta aula"
+        onClick={(e) => openRecordingLink(e, url)}
+      >
+        <span aria-hidden>🎬</span>
+        <span>Gravação</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className={
+        portalMode
+          ? `absolute bottom-1.5 right-1.5 z-10 ${portalChipButtonClass} bg-white text-emerald-800 hover:bg-emerald-50 hover:text-emerald-900 border-emerald-200/80`
+          : 'absolute bottom-1 right-1 p-1 bg-white/25 hover:bg-white/40 rounded text-xs'
+      }
+      title="Assistir a gravação desta aula"
+      onClick={(e) => openRecordingLink(e, url)}
+    >
+      {portalMode ? (
+        <>
+          <span aria-hidden>🎬</span>
+          <span>Gravação</span>
+        </>
+      ) : (
+        '🎬'
+      )}
+    </button>
+  );
+}
+
 function PortalCardActionBar({
   event,
   hasLink,
+  hasRecording,
   getEventStudentNames,
   onStudentsClick,
 }: {
   event: CalendarEvent;
   hasLink: boolean;
+  hasRecording: boolean;
   getEventStudentNames?: (event: CalendarEvent) => string[];
   onStudentsClick?: (e: React.MouseEvent, event: CalendarEvent) => void;
 }) {
   const showStudents = Boolean(getEventStudentNames && onStudentsClick);
-  if (!hasLink && !showStudents) return null;
+  if (!hasLink && !hasRecording && !showStudents) return null;
 
   return (
     <div className="absolute bottom-1.5 left-1.5 right-1.5 z-10 flex justify-end items-center gap-1 flex-wrap pointer-events-none">
@@ -200,6 +275,7 @@ function PortalCardActionBar({
         />
       )}
       {hasLink && <MeetLinkButton meetLink={event.meetLink} portalMode variant="chip" />}
+      {hasRecording && <RecordingLinkButton recordingLink={event.recordingLink} portalMode variant="chip" />}
     </div>
   );
 }
@@ -241,6 +317,7 @@ function CalendarEventCard({
   const start = new Date(event.start);
   const end = new Date(event.end);
   const hasLink = Boolean(event.meetLink?.trim());
+  const hasRecording = Boolean(event.recordingLink?.trim());
   const titleFull = [
     event.title,
     isMonth ? formatTime(start) : `${formatTime(start)} - ${formatTime(end)}`,
@@ -318,13 +395,14 @@ function CalendarEventCard({
         <PortalCardActionBar
           event={event}
           hasLink={hasLink}
+          hasRecording={hasRecording}
           getEventStudentNames={getEventStudentNames}
           onStudentsClick={onPortalStudentsClick}
         />
       ) : (
         hasLink && <MeetLinkButton meetLink={event.meetLink} portalMode={false} variant="card" />
       )}
-      {!portalMode && event.recordingLink?.trim() && (
+      {!portalMode && hasRecording && (
         <button
           type="button"
           className={`absolute p-1 bg-white/25 hover:bg-white/40 rounded text-xs ${
@@ -638,19 +716,7 @@ export default function WeekCalendar({
                           onClick={(e) => handlePortalStudentsClick(e, event)}
                         />
                       )}
-                      {event.recordingLink?.trim() && !portalMode && (
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 mt-1 ml-3 text-sm text-blue-600 hover:text-blue-800 hover:underline bg-transparent border-0 cursor-pointer p-0"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (event.recordingLink) window.open(event.recordingLink, '_blank', 'noopener,noreferrer');
-                          }}
-                        >
-                          🎬 Link gravação da aula
-                        </button>
-                      )}
+                      <RecordingLinkButton recordingLink={event.recordingLink} portalMode={portalMode} variant="inline" />
                     </div>
                     {!portalMode && (
                       <div className="opacity-0 group-hover:opacity-100 flex gap-1 flex-shrink-0">

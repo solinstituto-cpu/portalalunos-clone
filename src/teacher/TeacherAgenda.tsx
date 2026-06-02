@@ -139,6 +139,7 @@ export default function TeacherAgenda() {
         turmaId: ev.turma_id,
         roomId: ev.room_id,
         meetLink: ev.online_link,
+        recordingLink: ev.recording_link,
         teacherName: undefined,
         disciplinaName: disciplinas.find(d => d.id === ev.disciplina_id)?.name,
         courseName: course?.name,
@@ -375,6 +376,19 @@ export default function TeacherAgenda() {
                             }`}
                           >
                             🔗 Link da aula
+                          </a>
+                        )}
+                        {ev.recording_link?.trim() && (
+                          <a
+                            href={ev.recording_link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`inline-flex items-center gap-1 text-sm font-medium hover:underline ${
+                              isDark ? 'text-emerald-300 hover:text-emerald-200' : 'text-emerald-600 hover:text-emerald-800'
+                            }`}
+                            title="Assistir a gravação desta aula"
+                          >
+                            🎬 Link gravação da aula
                           </a>
                         )}
                       </div>

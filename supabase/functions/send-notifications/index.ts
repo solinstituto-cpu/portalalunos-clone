@@ -71,8 +71,10 @@ interface EnrollmentRow {
   course_id: string;
   num_parcelas?: number;
   data_vencimento?: string;
+  data_inicio_prevista?: string;
   valor_com_desconto?: number;
   valor_sem_desconto?: number;
+  valor_matricula?: number;
 }
 
 function addMonths(dateStr: string, months: number): string {
@@ -530,7 +532,7 @@ Deno.serve(async (req) => {
       emNdias.setDate(emNdias.getDate() + diasAntesVencimento);
       const limiteProx = emNdias.toISOString().slice(0, 10);
 
-      const { data: enrollments } = await supabase.from("student_enrollments").select("id, student_id, course_id, num_parcelas, data_vencimento, valor_com_desconto, valor_sem_desconto").order("created_at");
+      const { data: enrollments } = await supabase.from("student_enrollments").select("id, student_id, course_id, num_parcelas, data_vencimento, data_inicio_prevista, valor_com_desconto, valor_sem_desconto, valor_matricula").order("created_at");
       const { data: allPayments } = await supabase.from("student_finance_payments").select("student_id, parcela_numero, enrollment_id");
 
       const paySet = new Set<string>();
@@ -550,7 +552,10 @@ Deno.serve(async (req) => {
         const n = enrollment.num_parcelas ?? 0;
         const valorParcela = Number(enrollment.valor_com_desconto ?? enrollment.valor_sem_desconto ?? 0);
         const primeiraData = enrollment.data_vencimento?.slice(0, 10);
-        if (n <= 0 || !primeiraData) continue;
+        const valorMatriculaCheck = Number(enrollment.valor_matricula ?? 0);
+        const hasTaxa = Number.isFinite(valorMatriculaCheck) && valorMatriculaCheck > 0;
+        const hasRegular = n > 0 && !!primeiraData;
+        if (!hasTaxa && !hasRegular) continue;
 
         const student = studentMap.get(enrollment.student_id) as { name?: string; email?: string } | undefined;
         const email = student?.email?.trim();
@@ -558,19 +563,7 @@ Deno.serve(async (req) => {
 
         const courseName = (courseMap.get(enrollment.course_id || "") as string) || "Curso";
 
-        for (let i = 1; i <= n; i++) {
-          const dataVenc = addMonths(primeiraData, i - 1);
-          const paidByEnrollment = enrollment.id && paySet.has(`${enrollment.id}-${i}`);
-          const paidByStudent = paySet.has(`${enrollment.student_id}-${i}`);
-          if (paidByEnrollment || paidByStudent) continue;
-
-          const emAtraso = dataVenc < hoje;
-          const venceEmBreve = dataVenc >= hoje && dataVenc <= limiteProx;
-          if (!emAtraso && !venceEmBreve) continue;
-
-          const diasAtraso = emAtraso ? Math.floor((new Date(hoje).getTime() - new Date(dataVenc).getTime()) / 86400000) : undefined;
-
-          const info = { numero: i, vencimento: dataVenc, valor: valorParcela, emAtraso: !!emAtraso, diasAtraso };
+        const pushParcela = (info: { numero: number; vencimento: string; valor: number; emAtraso: boolean; diasAtraso?: number }) => {
           const existing = alunosParaLembrete.get(enrollment.student_id);
           if (existing) {
             existing.parcelas.push(info);
@@ -582,6 +575,52 @@ Deno.serve(async (req) => {
               courseName,
             });
           }
+        };
+
+        const valorMatricula = valorMatriculaCheck;
+        if (hasTaxa) {
+          const dataTaxa =
+            enrollment.data_inicio_prevista?.slice(0, 10) ||
+            enrollment.data_vencimento?.slice(0, 10) ||
+            "";
+          if (dataTaxa) {
+            const paid0 =
+              (enrollment.id && paySet.has(`${enrollment.id}-0`)) ||
+              paySet.has(`${enrollment.student_id}-0`);
+            if (!paid0) {
+              const emAtraso = dataTaxa < hoje;
+              const venceEmBreve = dataTaxa >= hoje && dataTaxa <= limiteProx;
+              if (emAtraso || venceEmBreve) {
+                const diasAtraso = emAtraso
+                  ? Math.floor((new Date(hoje).getTime() - new Date(dataTaxa).getTime()) / 86400000)
+                  : undefined;
+                pushParcela({
+                  numero: 0,
+                  vencimento: dataTaxa,
+                  valor: valorMatricula,
+                  emAtraso: !!emAtraso,
+                  diasAtraso,
+                });
+              }
+            }
+          }
+        }
+
+        if (hasRegular) {
+        for (let i = 1; i <= n; i++) {
+          const dataVenc = addMonths(primeiraData!, i - 1);
+          const paidByEnrollment = enrollment.id && paySet.has(`${enrollment.id}-${i}`);
+          const paidByStudent = paySet.has(`${enrollment.student_id}-${i}`);
+          if (paidByEnrollment || paidByStudent) continue;
+
+          const emAtraso = dataVenc < hoje;
+          const venceEmBreve = dataVenc >= hoje && dataVenc <= limiteProx;
+          if (!emAtraso && !venceEmBreve) continue;
+
+          const diasAtraso = emAtraso ? Math.floor((new Date(hoje).getTime() - new Date(dataVenc).getTime()) / 86400000) : undefined;
+
+          pushParcela({ numero: i, vencimento: dataVenc, valor: valorParcela, emAtraso: !!emAtraso, diasAtraso });
+        }
         }
       }
 
@@ -592,7 +631,7 @@ Deno.serve(async (req) => {
         const detalhes = aluno.parcelas
           .map((p) => {
             const status = p.emAtraso ? `Em atraso (${p.diasAtraso}d)` : "Vencendo em breve";
-            return `#${p.numero} - ${new Date(p.vencimento + "T12:00:00").toLocaleDateString("pt-BR")} - ${formatCurrencyBr(p.valor)} - ${status}`;
+            return `${p.numero === 0 ? "Taxa matrícula" : `#${p.numero}`} - ${new Date(p.vencimento + "T12:00:00").toLocaleDateString("pt-BR")} - ${formatCurrencyBr(p.valor)} - ${status}`;
           })
           .join("\n");
 

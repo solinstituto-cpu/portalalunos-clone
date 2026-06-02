@@ -10,8 +10,10 @@ import {
   getCourses,
   getDisciplinas,
   getEvents,
+  getAttendance,
   getGrades,
   getStudents,
+  type AttendanceItem,
   getTurmas,
   getAllEnrollments,
   getTurmaExamsFromSupabase,
@@ -38,6 +40,7 @@ import {
 } from '../features/exercicios';
 import Modal from '../components/Modal';
 import { logGestaoAuditoria } from '../lib/storage';
+import { freqPctForDiscipline } from '../lib/frequencyForGrades';
 
 type Situation = 'aprovado' | 'reprovado' | 'em_andamento' | 'pendente';
 
@@ -63,40 +66,6 @@ function enrollmentCoversDiscipline(e: StudentEnrollment, disciplinaId: string):
   const discs = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
   if (discs.length === 0) return true;
   return discs.includes(disciplinaId);
-}
-
-function freqPctForDiscipline(
-  student: StudentItem,
-  disciplina: DisciplinaItem,
-  events: EventItem[],
-  enrollments: StudentEnrollment[],
-  enrolledTurmaIds: Set<string>,
-  enrolledCourseIds: string[]
-): number {
-  const eventInScope = (ev: EventItem) => {
-    if (enrollments.length > 0) return eventMatchesStudentEnrollments(ev, enrollments);
-    if (enrolledTurmaIds.size > 0) return enrolledTurmaIds.has(ev.turma_id || '');
-    return enrolledCourseIds.includes(ev.course_id || '');
-  };
-  const list = events.filter(
-    (e) =>
-      e.disciplina_id === disciplina.id &&
-      e.status === 'concluido' &&
-      eventInScope(e)
-  );
-  let present = 0;
-  let absent = 0;
-  const sid = student.id;
-  const uid = student.user_id;
-  for (const ev of list) {
-    const att = (ev.attendance_list || []).find(
-      (a: { studentId?: string }) => a.studentId === sid || (uid && a.studentId === uid)
-    );
-    if (att?.present) present++;
-    else if (att?.present === false) absent++;
-  }
-  const t = present + absent;
-  return t > 0 ? Math.round((present / t) * 100) : 100;
 }
 
 function hasConcludedEventsForDiscipline(
@@ -249,6 +218,7 @@ export default function NotasGerais() {
       setEnrollments(en);
       setGrades(gr);
       setEvents(ev);
+      setAttendanceAll(att);
       setPracticalAll(pr);
     } catch (e) {
       console.error(e);
@@ -483,6 +453,7 @@ export default function NotasGerais() {
           student,
           disc,
           events,
+          attendanceAll,
           mine,
           enrolledTurmaIds,
           enrolledCourseIds
@@ -543,6 +514,7 @@ export default function NotasGerais() {
     disciplinas,
     grades,
     events,
+    attendanceAll,
     practicalAll,
     bonusesAll,
     minAvgPct,
@@ -649,6 +621,7 @@ export default function NotasGerais() {
           student,
           disc,
           events,
+          attendanceAll,
           mine,
           enrolledTurmaIds,
           enrolledCourseIds
@@ -709,6 +682,7 @@ export default function NotasGerais() {
     practicalAll,
     bonusesAll,
     events,
+    attendanceAll,
     minAvgPct,
     minFreq,
     enrollmentsForStudent,
@@ -826,6 +800,7 @@ export default function NotasGerais() {
         student,
         disc,
         events,
+        attendanceAll,
         mine,
         enrolledTurmaIds,
         enrolledCourseIds

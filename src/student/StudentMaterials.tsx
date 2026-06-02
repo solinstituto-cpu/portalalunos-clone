@@ -17,6 +17,7 @@ import {
   type TurmaItem,
 } from '../lib/supabaseService';
 import { useTheme } from '../contexts/ThemeContext';
+import { toEmbedVideoUrl, isEmbedOrDirectVideo, isDirectVideoFile } from '../lib/videoUrl';
 
 type MaterialType = 'video' | 'documento' | 'arquivo' | 'link' | 'texto';
 
@@ -27,22 +28,6 @@ function sanitizeHtml(html: string): string {
     .replace(/<script\b[\s\S]*?<\/script>/gi, '')
     .replace(/\s on\w+=["'][^"']*["']/gi, '')
     .replace(/javascript:/gi, '');
-}
-
-/** Converte URL do YouTube (watch?v=...) em embed para rodar dentro do sistema */
-function toEmbedVideoUrl(url: string): string {
-  if (!url?.trim()) return '';
-  const u = url.trim();
-  if (u.includes('/embed/')) return u;
-  const match = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]+)/);
-  if (match) return `https://www.youtube.com/embed/${match[1]}`;
-  const vimeo = u.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-  if (vimeo) return `https://player.vimeo.com/video/${vimeo[1]}`;
-  return u;
-}
-
-function isEmbedOrDirectVideo(url: string): boolean {
-  return /youtube\.com|youtu\.be|vimeo\.com|\.mp4|\.webm|\.ogg/i.test(url);
 }
 
 function isPptUrl(url: string): boolean {
@@ -560,7 +545,7 @@ export default function StudentMaterials() {
           {type === 'video' && videoUrl && (
             <div className="rounded-xl overflow-hidden bg-black">
               {isEmbedOrDirectVideo(videoUrl) ? (
-                videoUrl.match(/\.(mp4|webm|ogg)(\?|$)/i) ? (
+                isDirectVideoFile(videoUrl) ? (
                   <video controls className="w-full max-h-[70vh]" src={videoUrl} title={viewingMaterial.title}>
                     Seu navegador não suporta vídeo.
                   </video>

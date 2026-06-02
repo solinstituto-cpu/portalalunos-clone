@@ -12,6 +12,7 @@ import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { getStudents, getCourses, getStudent, getEnrollmentsFromTable, type StudentEnrollment } from '../lib/supabaseService';
 import {
   getParcelasWithStatusByEnrollment,
+  formatParcelaLabel,
   type ParcelasSummary,
   type ParcelaItem,
 } from '../features/financeiro-alunos/financeService';
@@ -230,7 +231,7 @@ export default function StudentParcelas() {
                   className="border border-gray-200 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="font-bold text-gray-800">Parcela {p.numero}</span>
+                    <span className="font-bold text-gray-800">{formatParcelaLabel(p.numero)}</span>
                     <span className={`px-3 py-1 rounded-full text-sm font-semibold border ${statusConfig[p.status].color}`}>
                       {statusConfig[p.status].icon} {statusConfig[p.status].label}
                     </span>

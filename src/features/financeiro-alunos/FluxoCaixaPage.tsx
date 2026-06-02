@@ -3,7 +3,7 @@
  */
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
-import { getAllEnrollments, getFinancePaymentsForEnrollments } from '../../lib/supabaseService';
+import { getAllEnrollments, getFinancePaymentsForStudents } from '../../lib/supabaseService';
 import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from './financeService';
 
 function formatCurrency(v: number) {
@@ -36,26 +36,23 @@ export default function FluxoCaixaPage() {
 
       const porMes = new Map<string, { previsto: number; recebido: number }>();
       const enrollmentIds = enrollments.map((e) => e.id);
+      const studentIds = [...new Set(enrollments.map((e) => e.student_id).filter(Boolean))] as string[];
       const [overridesAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(enrollmentIds),
-        getFinancePaymentsForEnrollments(enrollmentIds),
+        getFinancePaymentsForStudents(studentIds),
       ]);
-      const paymentsByEnrollment = new Map<string, Map<number, { valor_pago: number; data_pagamento: string }>>();
-      for (const pay of allPayments) {
-        if (!pay.enrollment_id) continue;
-        let map = paymentsByEnrollment.get(pay.enrollment_id);
-        if (!map) {
-          map = new Map();
-          paymentsByEnrollment.set(pay.enrollment_id, map);
-        }
-        map.set(pay.parcela_numero, { valor_pago: Number(pay.valor_pago), data_pagamento: pay.data_pagamento });
-      }
 
       for (const enrollment of enrollments) {
+        if (!enrollment.student_id) continue;
         let parcelas = computeParcelasFromEnrollment(enrollment);
         const overrides = overridesAll.get(enrollment.id);
         if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
-        const payMap = paymentsByEnrollment.get(enrollment.id) ?? new Map();
+        const payMap = new Map<number, { valor_pago: number; data_pagamento: string }>();
+        for (const pay of allPayments) {
+          if (pay.student_id !== enrollment.student_id) continue;
+          if (pay.enrollment_id && pay.enrollment_id !== enrollment.id) continue;
+          payMap.set(pay.parcela_numero, { valor_pago: Number(pay.valor_pago), data_pagamento: pay.data_pagamento });
+        }
 
         for (const p of parcelas) {
           const ym = p.data_vencimento.slice(0, 7);

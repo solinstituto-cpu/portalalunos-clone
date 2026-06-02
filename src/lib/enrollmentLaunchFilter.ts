@@ -45,8 +45,9 @@ export function isEnrollmentStatusCanceled(
  * Regras específicas de lista de chamada / frequência:
  * - Concluído: nunca entra na lista.
  * - Transferido / Cancelado: entra só para aulas com data **anterior** ao dia em que o status foi registrado (`status_changed_at`).
- * - Tipo de matrícula: não restringe por `disciplina_ids` para não excluir alunos de matrícula por disciplina
- *   em chamadas/frequência (pedido da escola: qualquer tipo de matrícula deve aparecer).
+ * - `disciplina_ids` da matrícula: matrícula completa (lista vazia) entra em qualquer disciplina;
+ *   matrícula por disciplina só entra em chamadas das disciplinas listadas.
+ *   Isso evita que um aluno em reposição de "Florais" apareça na chamada de "Meditação" da mesma turma mista.
  * - Reposição / Confirmado / Curso rápido: entram quando o `status_id` está em `allowedStatusIds` (whitelist LAUNCH).
  * - Demais status: se `allowedStatusIds` estiver vazio, libera; senão exige status_id permitido.
  * - Migração/legado: quando não há `status_id`, considera permitido para não sumir aluno válido em aulas antigas.
@@ -60,7 +61,11 @@ export function enrollmentRowPassesFrequencyAccess(
     allowedStatusIds: Set<string>;
   }
 ): boolean {
-  const { eventDate, statusIdToName, allowedStatusIds } = opts;
+  const { eventDisciplinaId, eventDate, statusIdToName, allowedStatusIds } = opts;
+
+  if (eventDisciplinaId && !enrollmentCoversDisciplineAccess(e, eventDisciplinaId)) {
+    return false;
+  }
 
   const name = (e.status_id && statusIdToName.get(e.status_id)) || '';
   const n = normalizeStatusLabel(name);

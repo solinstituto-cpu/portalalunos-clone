@@ -103,8 +103,10 @@ import PrevisaoReceitaPage from './features/financeiro-alunos/PrevisaoReceitaPag
 import FluxoCaixaPage from './features/financeiro-alunos/FluxoCaixaPage';
 import NotaFiscalPage from './features/financeiro-alunos/NotaFiscalPage';
 import RemessaRetornoPage from './features/financeiro-alunos/RemessaRetornoPage';
+import PublicParcelaPaymentPage from './features/financeiro-alunos/PublicParcelaPaymentPage';
 import { currentUserHasPermission } from './lib/storage';
 import { normalizeAppRole, toCanonicalUserRole } from './lib/roleNormalization';
+import { currentUserCanAccessModule, type ModuleKey } from './lib/modulePermissions';
 import './App.css';
 
 // Verifica se um role corresponde a um dos roles permitidos (acentos e variações do banco)
@@ -119,6 +121,20 @@ function PrivateRoute({ children, allowed }: { children: ReactNode, allowed: str
   if (!role) return <Navigate to="/login" replace />;
   if (!roleMatches(role, allowed)) return <Navigate to="/dashboard" replace />;
   return children;
+}
+
+/**
+ * Guard de módulo staff: bloqueia o acesso à rota se o usuário (não-admin)
+ * não tiver o módulo liberado em `users.modules_access`.
+ */
+function ModuleRoute({ moduleKey, children }: { moduleKey: ModuleKey; children: ReactNode }) {
+  const role = localStorage.getItem('role') || '';
+  const canonical = toCanonicalUserRole(role);
+  if (canonical === 'admin') return <>{children}</>;
+  if (!currentUserCanAccessModule(moduleKey)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <>{children}</>;
 }
 
 /** Permite acesso ao portal do aluno quando role é 'aluno' OU quando o staff está em "Visualizar como Aluno". */
@@ -214,8 +230,9 @@ function App() {
           <Route path="/" element={<Navigate to={role ? "/dashboard" : "/login"} replace />} />
           <Route path="/login" element={<Login onLogin={handleLogin} role={role} />} />
           <Route path="/dashboard" element={role ? <ErrorBoundary><Dashboard role={role} /></ErrorBoundary> : <Navigate to="/login" replace />} />
+          <Route path="/pagar/:token" element={<PublicParcelaPaymentPage />} />
           {/* Portal Pagamentos: aluno vê Minhas Parcelas; staff vê layout com menu lateral */}
-          <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador','secretaria']}><ErrorBoundary><FinancePortalWrapper /></ErrorBoundary></PrivateRoute>}>
+          <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador','secretaria']}><ModuleRoute moduleKey="financeiro"><ErrorBoundary><FinancePortalWrapper /></ErrorBoundary></ModuleRoute></PrivateRoute>}>
             <Route index element={<DashboardFinanceiroPage />} />
             <Route path="alunos" element={<FinanceiroAlunosPage />} />
             <Route path="pix" element={<PixCobrancasPage />} />
@@ -261,7 +278,7 @@ function App() {
           {/* Rotas genéricas depois */}
           <Route path="/materiais" element={<PrivateRoute allowed={['admin','professor','aluno']}><Materiais /></PrivateRoute>} />
           <Route path="/provas" element={<PrivateRoute allowed={['admin','professor','aluno']}><Provas /></PrivateRoute>} />
-          <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador', 'secretaria']}><StaffLayout /></PrivateRoute>}>
+          <Route path="/gestao" element={<PrivateRoute allowed={['admin', 'funcionario', 'coordenador', 'secretaria']}><ModuleRoute moduleKey="gestao"><StaffLayout /></ModuleRoute></PrivateRoute>}>
             <Route index element={<GestaoPathGuard path="/gestao"><StaffHome /></GestaoPathGuard>} />
             <Route path="ultimos-acessos" element={<GestaoPathGuard path="/gestao/ultimos-acessos"><UltimosAcessosPage /></GestaoPathGuard>} />
             <Route path="usuarios" element={<GestaoPathGuard path="/gestao/usuarios"><UsersManageRoute><Usuarios /></UsersManageRoute></GestaoPathGuard>} />
@@ -315,7 +332,7 @@ function App() {
             <Route path="recados" element={<TeacherRecados />} />
             <Route path="perfil" element={<TeacherPerfil />} />
           </Route>
-          <Route path="/secretaria" element={<PrivateRoute allowed={['admin', 'secretaria']}><SecretariaManageRoute><ErrorBoundary><SecretariaLayout /></ErrorBoundary></SecretariaManageRoute></PrivateRoute>}>
+          <Route path="/secretaria" element={<PrivateRoute allowed={['admin', 'secretaria', 'funcionario', 'coordenador']}><ModuleRoute moduleKey="secretaria"><SecretariaManageRoute><ErrorBoundary><SecretariaLayout /></ErrorBoundary></SecretariaManageRoute></ModuleRoute></PrivateRoute>}>
             <Route index element={<SecretariaDashboard />} />
             <Route path="caixa" element={<CashboxPage />} />
             <Route path="caixa-cofre" element={<CaixaCofrePage />} />

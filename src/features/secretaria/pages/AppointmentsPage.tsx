@@ -227,6 +227,22 @@ export default function AppointmentsPage() {
   const [manualConsultationValue, setManualConsultationValue] = useState<number>(0);
   const [recurrenceEnabled, setRecurrenceEnabled] = useState(false);
   const [recurrenceFrequency, setRecurrenceFrequency] = useState<'semanal' | 'quinzenal' | 'mensal'>('semanal');
+  const [calendarDayModalDate, setCalendarDayModalDate] = useState<{
+    dateLabel: string;
+    dateIso: string;
+  } | null>(null);
+
+  const CALENDAR_DAY_PREVIEW = 3;
+
+  const calendarDayModalItems = useMemo(() => {
+    if (!calendarDayModalDate) return [];
+    return appointments
+      .filter((apt) => {
+        const aptDate = new Date(apt.date).toISOString().split('T')[0];
+        return aptDate === calendarDayModalDate.dateIso;
+      })
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  }, [appointments, calendarDayModalDate]);
 
   const patientMap = useMemo(() => new Map(patients.map((p) => [p.id, p])), [patients]);
 
@@ -241,6 +257,10 @@ export default function AppointmentsPage() {
   useEffect(() => {
     loadAppointments();
   }, [selectedDate, viewMode, listDateStart, listDateEnd]);
+
+  useEffect(() => {
+    setCalendarDayModalDate(null);
+  }, [selectedDate, viewMode]);
 
   useEffect(() => {
     if (viewMode !== 'report') return;
@@ -878,6 +898,31 @@ export default function AppointmentsPage() {
     }
   };
 
+  const getCalendarBarClass = (status: Appointment['status']) => {
+    switch (status) {
+      case 'agendado': return 'bg-blue-500';
+      case 'confirmado': return 'bg-green-500';
+      case 'atendido': return 'bg-purple-500';
+      case 'faltou': return 'bg-red-500';
+      default: return 'bg-gray-500';
+    }
+  };
+
+  const openCalendarDayModal = (date: Date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    setCalendarDayModalDate({
+      dateIso: `${y}-${m}-${d}`,
+      dateLabel: date.toLocaleDateString('pt-BR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }),
+    });
+  };
+
   /** Na lista: consultas do período filtradas por nome (paciente, profissional ou pacote) */
   const listDisplayAppointments = listSearchName.trim()
     ? appointments.filter((a) => {
@@ -1459,15 +1504,20 @@ export default function AppointmentsPage() {
               const isSelected = date.toISOString().split('T')[0] === selectedDate;
               const isToday = date.toISOString().split('T')[0] === new Date().toISOString().split('T')[0];
               
-              const dayAppointments = appointments.filter(apt => {
-                const aptDate = new Date(apt.date).toISOString().split('T')[0];
-                return aptDate === date.toISOString().split('T')[0];
-              });
+              const dayAppointments = appointments
+                .filter((apt) => {
+                  const aptDate = new Date(apt.date).toISOString().split('T')[0];
+                  return aptDate === date.toISOString().split('T')[0];
+                })
+                .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+              const dayDateIso = date.toISOString().split('T')[0];
+              const visibleAppointments = dayAppointments.slice(0, CALENDAR_DAY_PREVIEW);
+              const hiddenCount = dayAppointments.length - CALENDAR_DAY_PREVIEW;
               
               return (
                 <div
                   key={i}
-                  onClick={() => setSelectedDate(date.toISOString().split('T')[0])}
+                  onClick={() => setSelectedDate(dayDateIso)}
                   className={`min-h-[100px] sm:min-h-[120px] p-2 sm:p-3 rounded-lg cursor-pointer border-2 transition-all ${
                     isSelected 
                       ? 'border-orange-500 bg-orange-50' 
@@ -1484,16 +1534,10 @@ export default function AppointmentsPage() {
                   </div>
                   
                   <div className="space-y-1">
-                    {dayAppointments.slice(0, 3).map((apt) => (
+                    {visibleAppointments.map((apt) => (
                       <div
                         key={apt.id}
-                        className={`text-xs p-1 rounded text-white text-center ${
-                          apt.status === 'agendado' ? 'bg-blue-500' :
-                          apt.status === 'confirmado' ? 'bg-green-500' :
-                          apt.status === 'atendido' ? 'bg-purple-500' :
-                          apt.status === 'faltou' ? 'bg-red-500' :
-                          'bg-gray-500'
-                        }`}
+                        className={`text-xs p-1 rounded text-white text-center ${getCalendarBarClass(apt.status)}`}
                       >
                         <div className="hidden sm:block">
                           {new Date(apt.date).toLocaleTimeString('pt-BR', { 
@@ -1510,10 +1554,18 @@ export default function AppointmentsPage() {
                       </div>
                     ))}
                     
-                    {dayAppointments.length > 3 && (
-                      <div className="text-xs text-gray-500 text-center">
-                        +{dayAppointments.length - 3} mais
-                      </div>
+                    {hiddenCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCalendarDayModal(date);
+                        }}
+                        className="w-full text-xs text-orange-600 hover:text-orange-800 font-medium text-center py-0.5 rounded hover:bg-orange-100 transition-colors"
+                        title={`Ver todas as ${dayAppointments.length} consultas`}
+                      >
+                        +{hiddenCount} mais
+                      </button>
                     )}
                     
                     {dayAppointments.length === 0 && (
@@ -1549,6 +1601,153 @@ export default function AppointmentsPage() {
         </div>
       )}
         </>
+      )}
+
+      {/* Modal: todas as consultas do dia (calendário semanal) */}
+      {calendarDayModalDate && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setCalendarDayModalDate(null)}
+        >
+          <div
+            className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-gray-200">
+              <div>
+                <h3 className="text-base sm:text-lg font-semibold text-gray-900">
+                  Consultas do dia
+                </h3>
+                <p className="text-sm text-gray-600 capitalize mt-0.5">
+                  {calendarDayModalDate.dateLabel}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  {calendarDayModalItems.length} agendamento(s)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCalendarDayModalDate(null)}
+                className="text-gray-400 hover:text-gray-600 text-xl leading-none p-1"
+                aria-label="Fechar"
+              >
+                ×
+              </button>
+            </div>
+            <ul className="overflow-y-auto p-4 sm:p-5 space-y-3 flex-1">
+              {calendarDayModalItems.length === 0 ? (
+                <li className="text-center py-8 text-sm text-gray-500">
+                  Nenhuma consulta neste dia.
+                </li>
+              ) : (
+                calendarDayModalItems.map((apt) => {
+                  const patient = patientMap.get(apt.patientId);
+                  const consultaData =
+                    new Date(apt.date).toLocaleDateString('pt-BR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                    }) +
+                    ' às ' +
+                    new Date(apt.date).toLocaleTimeString('pt-BR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                  return (
+                    <li
+                      key={apt.id}
+                      className="p-3 sm:p-4 rounded-lg border border-gray-200 bg-gray-50"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div
+                          className={`w-1.5 self-stretch rounded-full shrink-0 min-h-[2.5rem] ${getCalendarBarClass(apt.status)}`}
+                          aria-hidden
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-gray-900">
+                                {apt.patientName}
+                              </p>
+                              <p className="text-xs text-gray-600 mt-0.5">
+                                {new Date(apt.date).toLocaleTimeString('pt-BR', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                                {apt.duration ? ` · ${apt.duration} min` : ''}
+                              </p>
+                              <p className="text-xs text-gray-500 mt-0.5 truncate">
+                                {apt.professionalName || apt.packageName || '—'}
+                                {apt.roomName ? ` · ${apt.roomName}` : ''}
+                              </p>
+                              {apt.observations && (
+                                <p className="text-xs text-gray-500 mt-1 line-clamp-2">
+                                  💬 {apt.observations}
+                                </p>
+                              )}
+                            </div>
+                            <select
+                              value={apt.status}
+                              onChange={(e) =>
+                                handleStatusChange(apt.id, e.target.value as Appointment['status'])
+                              }
+                              className={`shrink-0 text-xs font-semibold rounded-full px-2 py-1 border border-gray-200 ${getStatusColor(apt.status)}`}
+                            >
+                              <option value="agendado">Agendado</option>
+                              <option value="confirmado">Confirmado</option>
+                              <option value="atendido">Atendido</option>
+                              <option value="faltou">Faltou</option>
+                              <option value="cancelado">Cancelado</option>
+                            </select>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-gray-200">
+                            <WhatsAppButton
+                              phone={patient?.phone || ''}
+                              message={getTemplateMessage(whatsappTemplates, 'paciente_consulta', {
+                                nome: apt.patientName || '',
+                                data: consultaData,
+                              })}
+                              title="Enviar lembrete de consulta via WhatsApp"
+                              className="!py-1 !px-2 text-xs"
+                              hideWhenNoPhone={false}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => generateAppointmentPDF(apt)}
+                              className="px-3 py-1 text-xs font-medium bg-blue-100 text-blue-700 rounded-lg hover:bg-blue-200 transition-colors"
+                            >
+                              📄 Comprovante
+                            </button>
+                            {canDeleteAppointments && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDeleteAppointment(apt.id, apt.patientName, apt.date)
+                                }
+                                className="px-3 py-1 text-xs font-medium bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors"
+                              >
+                                🗑️ Excluir
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+            <div className="p-4 border-t border-gray-200">
+              <button
+                type="button"
+                onClick={() => setCalendarDayModalDate(null)}
+                className="w-full py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal Nova Consulta */}

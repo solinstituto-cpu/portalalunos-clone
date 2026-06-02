@@ -828,6 +828,30 @@ export async function getFinancePaymentsForEnrollments(enrollmentIds: string[]):
   return (data as StudentFinancePaymentRow[]) || [];
 }
 
+const FINANCE_PAYMENTS_STUDENT_CHUNK = 200;
+
+/** Busca todos os pagamentos de vários alunos (inclui baixas legadas sem enrollment_id). */
+export async function getFinancePaymentsForStudents(studentIds: string[]): Promise<StudentFinancePaymentRow[]> {
+  if (!studentIds?.length) return [];
+  const unique = [...new Set(studentIds.filter(Boolean))];
+  const out: StudentFinancePaymentRow[] = [];
+  for (let i = 0; i < unique.length; i += FINANCE_PAYMENTS_STUDENT_CHUNK) {
+    const chunk = unique.slice(i, i + FINANCE_PAYMENTS_STUDENT_CHUNK);
+    const { data, error } = await supabase
+      .from('student_finance_payments')
+      .select('*')
+      .in('student_id', chunk)
+      .order('student_id', { ascending: true })
+      .order('parcela_numero', { ascending: true });
+    if (error) {
+      console.error('Erro ao carregar pagamentos dos alunos:', error);
+      continue;
+    }
+    out.push(...((data as StudentFinancePaymentRow[]) || []));
+  }
+  return out;
+}
+
 export async function insertFinancePayment(payment: Omit<StudentFinancePaymentRow, 'id' | 'created_at'>): Promise<StudentFinancePaymentRow | null> {
   const { data, error } = await supabase
     .from('student_finance_payments')
@@ -3265,17 +3289,42 @@ export async function getEnrollmentsFromTable(studentId?: string, userId?: strin
 
 /** Busca TODAS as matrículas (sem filtro por aluno). Usado em relatórios financeiros. */
 export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
-  const { data, error } = await supabase
-    .from('student_enrollments')
-    .select('*')
-    .order('created_at', { ascending: true });
+  // Pagina para evitar o limite padrão de 1000 linhas do PostgREST/Supabase.
+  type RawEnrollmentRow = Record<string, unknown>;
+  const rows = await fetchAllWithPagination<RawEnrollmentRow>(
+    'student_enrollments',
+    '*',
+    'created_at',
+    true
+  );
 
-  if (error) {
-    console.error('Erro ao carregar todas as matrículas:', error);
-    return [];
-  }
-
-  return (data || []).map((row) => ({
+  return rows.map((raw) => {
+    const row = raw as unknown as {
+      id: string;
+      user_id?: string;
+      student_id?: string;
+      course_id: string;
+      turma_id: string;
+      disciplina_ids?: string[];
+      status_id?: string | null;
+      status_changed_at?: string | null;
+      status_reason?: string | null;
+      transferred_to_turma_id?: string | null;
+      num_parcelas?: number | null;
+      data_inicio_prevista?: string | null;
+      data_vencimento?: string | null;
+      dia_vencimento_parcelas?: number | null;
+      valor_sem_desconto?: number | null;
+      valor_com_desconto?: number | null;
+      valor_matricula?: number | null;
+      duracao_meses?: number | string | null;
+      numero_semestres?: number | null;
+      quantidade_aulas?: number | null;
+      vendido_por?: string | null;
+      created_at?: string;
+      updated_at?: string;
+    };
+    return ({
     id: row.id,
     user_id: row.user_id,
     student_id: row.student_id,
@@ -3306,7 +3355,8 @@ export async function getAllEnrollments(): Promise<StudentEnrollment[]> {
     matricula_curso: (row as { matricula_curso?: string | null }).matricula_curso ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
-  }));
+  });
+  });
 }
 
 /** Busca uma matrícula específica por ID. */

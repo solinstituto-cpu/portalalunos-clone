@@ -5,6 +5,7 @@ import {
 } from '../lib/supabaseService';
 import { uid, currentUserHasPermission, logGestaoAuditoria } from '../lib/storage';
 import Modal from '../components/Modal';
+import { toEmbedVideoUrl, isEmbedOrDirectVideo, isDirectVideoFile } from '../lib/videoUrl';
 
 /** Remove scripts e atributos perigosos do HTML; permite iframe para incorporação (Google Slides, etc.) */
 function sanitizeHtml(html: string): string {
@@ -13,21 +14,6 @@ function sanitizeHtml(html: string): string {
     .replace(/<script\b[\s\S]*?<\/script>/gi, '')
     .replace(/\s on\w+=["'][^"']*["']/gi, '')
     .replace(/javascript:/gi, '');
-}
-
-function toEmbedVideoUrl(url: string): string {
-  if (!url?.trim()) return '';
-  const u = url.trim();
-  if (u.includes('/embed/')) return u;
-  const match = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]+)/);
-  if (match) return `https://www.youtube.com/embed/${match[1]}`;
-  const vimeo = u.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-  if (vimeo) return `https://player.vimeo.com/video/${vimeo[1]}`;
-  return u;
-}
-
-function isEmbedOrDirectVideo(url: string): boolean {
-  return /youtube\.com|youtu\.be|vimeo\.com|\.mp4|\.webm|\.ogg/i.test(url);
 }
 
 function isPptUrl(url: string): boolean {
@@ -224,7 +210,7 @@ export default function MateriaisGestao() {
     if (!form.disciplinaId) return alert('Selecione uma disciplina');
 
     if (form.type === 'video' && !form.videoUrl?.trim()) {
-      return alert('Informe a URL do vídeo (YouTube, Vimeo ou link direto .mp4/.webm)');
+      return alert('Informe a URL do vídeo (YouTube, Vimeo, Google Drive ou link direto .mp4/.webm)');
     }
     if (form.type === 'texto' && !form.content?.trim()) {
       return alert('Informe o conteúdo do material (texto ou HTML).');
@@ -1047,7 +1033,7 @@ export default function MateriaisGestao() {
 
           {form.type === 'video' && (
             <div>
-              <label className="text-xs text-gray-500">URL do vídeo (YouTube, Vimeo ou link direto .mp4/.webm)</label>
+              <label className="text-xs text-gray-500">URL do vídeo (YouTube, Vimeo, Google Drive ou link direto .mp4/.webm)</label>
               <input className="w-full border rounded p-2" placeholder="https://www.youtube.com/embed/... ou https://.../video.mp4" value={form.videoUrl || ''} onChange={e => setForm({ ...form, videoUrl: e.target.value })} />
               <p className="text-xs text-gray-400 mt-1">O vídeo será exibido dentro do portal do aluno.</p>
             </div>
@@ -1185,7 +1171,7 @@ export default function MateriaisGestao() {
             {previewMaterial.type === 'video' && previewMaterial.url && (
               <div className="rounded-xl overflow-hidden bg-black">
                 {isEmbedOrDirectVideo(previewMaterial.url) ? (
-                  previewMaterial.url.match(/\.(mp4|webm|ogg)(\?|$)/i) ? (
+                  isDirectVideoFile(previewMaterial.url) ? (
                     <video controls className="w-full max-h-[60vh]" src={previewMaterial.url} title={previewMaterial.title} />
                   ) : (
                     <iframe

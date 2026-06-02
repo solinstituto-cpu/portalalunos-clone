@@ -4,7 +4,7 @@
  * Resposta: { token, user: { id, role, name, email } } ou { error }.
  */
 import { createClient } from '@supabase/supabase-js';
-import { signJwt } from '../../server/lib/jwt.js';
+import { JWT_SESSION_TTL_SECONDS, signJwt } from '../../server/lib/jwt.js';
 import { verifyPassword } from '../../server/lib/password.js';
 import { isOriginAllowed, jsonResponseCors, optionsResponse } from '../../server/lib/cors.js';
 
@@ -54,7 +54,7 @@ export async function POST(req: Request): Promise<Response> {
   const supabase = createClient(supabaseUrl, supabaseKey);
   const { data: userRow, error } = await supabase
     .from('users')
-    .select('id, email, password, name, role, status, permissions')
+    .select('id, email, password, name, role, status, permissions, modules_access')
     .eq('email', email)
     .maybeSingle();
 
@@ -88,12 +88,29 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
+  const rawModules = (userRow as { modules_access?: unknown }).modules_access;
+  let modulesAccessOut: string[] | null | undefined;
+  if (Array.isArray(rawModules)) {
+    modulesAccessOut = rawModules.filter((m): m is string => typeof m === 'string');
+  } else if (typeof rawModules === 'string' && rawModules.trim()) {
+    try {
+      const parsed = JSON.parse(rawModules);
+      if (Array.isArray(parsed)) {
+        modulesAccessOut = parsed.filter((m): m is string => typeof m === 'string');
+      }
+    } catch {
+      /* ignore */
+    }
+  } else if (rawModules === null) {
+    modulesAccessOut = null;
+  }
+
   const payload = {
     userId: userRow.id,
     role,
     email: userRow.email ?? undefined,
   };
-  const token = signJwt(payload, jwtSecret, 86400);
+  const token = signJwt(payload, jwtSecret, JWT_SESSION_TTL_SECONDS);
 
   try {
     await supabase.from('users').update({ last_login: new Date().toISOString() }).eq('id', userRow.id);
@@ -109,6 +126,7 @@ export async function POST(req: Request): Promise<Response> {
       name: userRow.name ?? '',
       email: userRow.email ?? '',
       ...(permissionsOut && permissionsOut.length > 0 ? { permissions: permissionsOut } : {}),
+      ...(modulesAccessOut !== undefined ? { modules_access: modulesAccessOut } : {}),
     },
   });
 }
