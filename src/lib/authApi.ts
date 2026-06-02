@@ -20,11 +20,6 @@ type LoginResponse = {
   error?: string;
 };
 
-type RefreshResponse = {
-  token?: string;
-  error?: string;
-};
-
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'] as const;
 
 export function roleNeedsApiToken(role: string): boolean {
@@ -74,31 +69,9 @@ export async function refreshAuthToken(existingToken?: string): Promise<{
   error?: string;
 }> {
   const token = (existingToken || getAuthToken() || '').trim();
-  if (!token) {
-    return { ok: false, error: 'Sem token para renovar.' };
-  }
-
-  logApiInfo('Renovando JWT (refresh)…');
-
-  const result = await postApiJson<RefreshResponse>(
-    '/auth/refresh',
-    { token },
-    { Authorization: `Bearer ${token}` }
-  );
-
-  if (!result.ok || !result.data.token) {
-    const err =
-      result.data.error ||
-      (result.status === 401
-        ? 'Sessão expirada. Saia e entre novamente.'
-        : `Não foi possível renovar o token (HTTP ${result.status || '—'}).`);
-    logApiWarn('Refresh JWT falhou', { error: err, url: result.url });
-    return { ok: false, error: err };
-  }
-
-  setAuthToken(result.data.token);
-  logApiInfo('JWT renovado com sucesso');
-  return { ok: true, token: result.data.token };
+  if (!token) return { ok: false, error: 'Sem token para renovar.' };
+  logApiWarn('Refresh JWT desativado neste plano/deploy; solicitar novo login.');
+  return { ok: false, error: 'Sessão expirada. Faça login novamente.' };
 }
 
 let refreshInFlight: Promise<{ ok: boolean; token?: string; error?: string }> | null = null;

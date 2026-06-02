@@ -14,10 +14,21 @@ import {
   buildReciboHtml,
   type SchoolReciboInfo,
 } from '../../server/lib/financeEmailTemplates.js';
+import {
+  fetchPaymentLinkByToken,
+  generatePaymentLinkToken,
+  isParcelaAlreadyPaid,
+  paymentLinkToPublicPayload,
+} from '../../server/lib/paymentLink.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
-type EmailType = 'recibo' | 'pix' | 'boleto';
+type EmailType =
+  | 'recibo'
+  | 'pix'
+  | 'boleto'
+  | 'payment_link_create'
+  | 'payment_link_info';
 
 async function loadSchoolAndSender(supabase: SupabaseClient) {
   const { data: schoolRow } = await supabase
@@ -97,19 +108,6 @@ export async function POST(req: Request): Promise<Response> {
     return jsonResponse({ error: 'Método não permitido' }, 405);
   }
 
-  const auth = getAuthPayload(req);
-  if (!auth) {
-    return jsonResponse({ error: 'Token inválido ou ausente' }, 401);
-  }
-  const isStaff = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'].includes(
-    String(auth.role || '').toLowerCase()
-  );
-
-  const resendKey = process.env.RESEND_API_KEY;
-  if (!resendKey) {
-    return jsonResponse({ error: 'RESEND_API_KEY não configurada. Configure em Vercel → Settings → Environment Variables.' }, 500);
-  }
-
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseKey) {
@@ -124,25 +122,90 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const emailType = String(body.type || 'recibo').toLowerCase() as EmailType;
-  if (!['recibo', 'pix', 'boleto'].includes(emailType)) {
-    return jsonResponse({ error: 'type inválido. Use: recibo, pix ou boleto.' }, 400);
+  if (!['recibo', 'pix', 'boleto', 'payment_link_create', 'payment_link_info'].includes(emailType)) {
+    return jsonResponse({ error: 'type inválido.' }, 400);
   }
 
-  const toEmail = String(body.toEmail || '')
-    .trim()
-    .toLowerCase();
+  const auth = getAuthPayload(req);
+  const isStaff = auth
+    ? ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'].includes(String(auth.role || '').toLowerCase())
+    : false;
+
+  if (emailType === 'payment_link_info') {
+    const supabase = createClient(supabaseUrl, supabaseKey);
+    const token = String(body.token || '').trim();
+    const fetched = await fetchPaymentLinkByToken(supabase, token);
+    if (!fetched.ok) return jsonResponse({ error: fetched.error }, fetched.status);
+    const row = fetched.row;
+    const alreadyPaid = await isParcelaAlreadyPaid(
+      supabase,
+      row.student_id,
+      row.enrollment_id,
+      row.parcela_numero
+    );
+    const { data: school } = await supabase
+      .from('school_settings')
+      .select('name, logo_url')
+      .limit(1)
+      .maybeSingle();
+    return jsonResponse(paymentLinkToPublicPayload(row, school || {}, alreadyPaid), 200);
+  }
+
+  if (emailType === 'payment_link_create') {
+    if (!auth || !isStaff) return jsonResponse({ error: 'Acesso restrito a staff' }, 403);
+    const studentId = String(body.studentId || '').trim();
+    const studentEmail = String(body.studentEmail || '').trim();
+    const parcelaNumero = Number(body.parcelaNumero);
+    const valor = Number(body.valor);
+    if (!studentId || !studentEmail || !Number.isFinite(parcelaNumero) || !Number.isFinite(valor) || valor <= 0) {
+      return jsonResponse(
+        { error: 'Campos obrigatórios: studentId, studentEmail, parcelaNumero, valor' },
+        400
+      );
+    }
+    const enrollmentId = body.enrollmentId ? String(body.enrollmentId).trim() : null;
+    const token = generatePaymentLinkToken();
+    const expiresInDays = Number(body.expiresInDays ?? 30);
+    const expiresAt = Number.isFinite(expiresInDays) && expiresInDays > 0
+      ? new Date(Date.now() + expiresInDays * 86400000).toISOString()
+      : null;
+    const supabase = createClient(supabaseUrl, supabaseKey);
+    const { error } = await supabase.from('parcela_payment_links').insert({
+      token,
+      enrollment_id: enrollmentId,
+      student_id: studentId,
+      parcela_numero: parcelaNumero,
+      valor_cobranca: Math.round(valor * 100) / 100,
+      valor_cheio: body.valorCheio != null ? Math.round(Number(body.valorCheio) * 100) / 100 : null,
+      desconto: body.desconto != null ? Math.round(Number(body.desconto) * 100) / 100 : null,
+      data_vencimento: body.dataVencimento ? String(body.dataVencimento) : null,
+      course_name: body.courseName ? String(body.courseName) : null,
+      student_display_name: body.studentName ? String(body.studentName) : null,
+      student_email: studentEmail,
+      created_by: auth.userId || null,
+      expires_at: expiresAt,
+    });
+    if (error) return jsonResponse({ error: `Erro ao criar link: ${error.message}` }, 500);
+    const appUrl = (process.env.PORTAL_PUBLIC_URL || process.env.VITE_APP_URL || 'https://portalalunos.vercel.app').replace(/\/+$/, '');
+    const payUrl = `${appUrl}/pagar/${token}`;
+    return jsonResponse({ ok: true, token, url: payUrl, expiresAt }, 200);
+  }
+
+  const supabase = createClient(supabaseUrl, supabaseKey);
+  const { school, fromEmail, senderIsSandbox } = await loadSchoolAndSender(supabase);
+  const resendKey = process.env.RESEND_API_KEY;
+  if (!resendKey) {
+    return jsonResponse({ error: 'RESEND_API_KEY não configurada. Configure em Vercel → Settings → Environment Variables.' }, 500);
+  }
+  if (!auth) return jsonResponse({ error: 'Token inválido ou ausente' }, 401);
+  const toEmail = String(body.toEmail || '').trim().toLowerCase();
   if (!toEmail || !toEmail.includes('@')) {
     return jsonResponse({ error: 'toEmail obrigatório e deve ser um e-mail válido' }, 400);
   }
   if (!isStaff) {
     const userEmail = (auth.email || '').trim().toLowerCase();
-    if (userEmail !== toEmail) {
-      return jsonResponse({ error: 'Alunos só podem enviar para o próprio e-mail' }, 403);
-    }
+    if (userEmail !== toEmail) return jsonResponse({ error: 'Alunos só podem enviar para o próprio e-mail' }, 403);
   }
-
-  const supabase = createClient(supabaseUrl, supabaseKey);
-  const { school, fromEmail, senderIsSandbox } = await loadSchoolAndSender(supabase);
 
   if (emailType === 'pix') {
     const studentName = String(body.studentName || '');

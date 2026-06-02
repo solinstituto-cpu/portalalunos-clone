@@ -111,6 +111,7 @@ async function handleStatus(req: Request): Promise<Response> {
   };
 
   const cfgResult = loadSantanderConfig({ requireChargeFields: false });
+  const cfgError = cfgResult.ok ? null : cfgResult.error;
   const result: Record<string, unknown> = {
     env,
     config: cfgResult.ok
@@ -125,7 +126,7 @@ async function handleStatus(req: Request): Promise<Response> {
           beneficiaryDocumentSet: Boolean(cfgResult.config.beneficiaryDocument),
           tlsKind: cfgResult.config.tls.pfx ? 'pfx' : cfgResult.config.tls.certPem ? 'pem' : 'none',
         }
-      : { ok: false, error: cfgResult.error },
+      : { ok: false, error: cfgError },
   };
 
   if (!cfgResult.ok) return json(req, result, 200);
@@ -184,7 +185,10 @@ export async function GET(req: Request): Promise<Response> {
   }
 
   const cfg = loadSantanderConfig({ requireChargeFields: false });
-  if (!cfg.ok) return json(req, { error: cfg.error }, 503);
+  if (!cfg.ok) {
+    const err = cfg.error;
+    return json(req, { error: err }, 503);
+  }
 
   try {
     const workspaces = await listSantanderWorkspaces(cfg.config);
@@ -212,7 +216,10 @@ export async function POST(req: Request): Promise<Response> {
   if (denied) return denied;
 
   const cfg = loadSantanderConfig({ requireChargeFields: false });
-  if (!cfg.ok) return json(req, { error: cfg.error }, 503);
+  if (!cfg.ok) {
+    const err = cfg.error;
+    return json(req, { error: err }, 503);
+  }
 
   let body: { covenantCode?: string; description?: string; webhookUrl?: string } = {};
   try {

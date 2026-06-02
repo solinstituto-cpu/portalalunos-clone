@@ -21,8 +21,8 @@ export async function criarLinkPagamento(input: CreatePaymentLinkInput): Promise
   expiresAt?: string | null;
 }> {
   const res = await postApiJson<{ url?: string; error?: string; expiresAt?: string | null }>(
-    '/financeiro/criar-link-pagamento',
-    input
+    '/financeiro/enviar-recibo',
+    { type: 'payment_link_create', ...input }
   );
   if (!res.ok) return { ok: false, error: res.data?.error || `Erro (${res.status})` };
   return { ok: true, url: res.data?.url, expiresAt: res.data?.expiresAt || null };
@@ -42,10 +42,21 @@ export async function getPublicPaymentLinkData(token: string) {
     desconto?: number;
     valorTotal?: number;
     dataVencimento?: string | null;
-  }>('/financeiro/link-pagamento', { token });
+  }>('/financeiro/enviar-recibo', { type: 'payment_link_info', token });
 }
 
 export async function gerarCobrancaViaLink(token: string, method: 'pix' | 'boleto') {
+  if (method === 'pix') {
+    return postApiJson<{
+      error?: string;
+      qrCode?: string;
+      qrCodeText?: string;
+      expiresAt?: string | null;
+      txid?: string;
+      digitableLine?: string;
+      pdfUrl?: string | null;
+    }>('/gerar-pix', { paymentLinkToken: token });
+  }
   return postApiJson<{
     error?: string;
     qrCode?: string;
@@ -54,5 +65,5 @@ export async function gerarCobrancaViaLink(token: string, method: 'pix' | 'bolet
     txid?: string;
     digitableLine?: string;
     pdfUrl?: string | null;
-  }>('/financeiro/pagar-link', { token, method });
+  }>('/gerar-boleto', { paymentLinkToken: token });
 }

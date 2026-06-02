@@ -12,6 +12,7 @@ import { insertBankCharge } from '../server/lib/bankChargesDb.js';
 import { isOriginAllowed } from '../server/lib/cors.js';
 import { isValidCpf, onlyCpfDigits } from '../server/lib/cpf.js';
 import { generatePixQrCodePngBase64 } from '../server/lib/qrCodeImage.js';
+import { resolvePaymentLinkForCharge } from '../server/lib/paymentLink.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
@@ -22,6 +23,7 @@ export const config = {
 };
 
 type GerarPixBody = {
+  paymentLinkToken?: string;
   userId?: string;
   enrollmentId?: string;
   studentId: string;
@@ -61,12 +63,27 @@ export async function POST(req: Request): Promise<Response> {
     return jsonResponse({ error: 'Body JSON inválido' }, 400);
   }
 
-  const { userId: bodyUserId, enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento } = body;
+  let { userId: bodyUserId, enrollmentId, studentId, parcelaNumero, valor, studentName, studentEmail, dataVencimento } = body;
+  const authPayload = getAuthPayload(req);
+  const supabase = createClient(supabaseUrl, supabaseKey);
+
+  if (body.paymentLinkToken) {
+    const linked = await resolvePaymentLinkForCharge(supabase, String(body.paymentLinkToken));
+    if (!linked.ok) return jsonResponse({ error: linked.error }, linked.status);
+    bodyUserId = linked.params.userId;
+    enrollmentId = linked.params.enrollmentId || undefined;
+    studentId = linked.params.studentId;
+    parcelaNumero = linked.params.parcelaNumero;
+    valor = linked.params.valor;
+    studentName = linked.params.studentName;
+    studentEmail = linked.params.studentEmail;
+    dataVencimento = linked.params.dataVencimento || undefined;
+  }
+
   if (!studentId || parcelaNumero == null || valor == null || !studentEmail) {
     return jsonResponse({ error: 'Campos obrigatórios: studentId, parcelaNumero, valor, studentEmail' }, 400);
   }
 
-  const authPayload = getAuthPayload(req);
   const userId = (authPayload?.userId ?? (typeof bodyUserId === 'string' ? bodyUserId.trim() : '')).trim();
   if (!userId) {
     return jsonResponse({ error: 'Usuário não identificado (faça login ou envie userId)' }, 403);
@@ -78,7 +95,6 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const description = `Parcela ${parcelaNumero} - ${studentName || 'Aluno'}`.slice(0, 255);
-  const supabase = createClient(supabaseUrl, supabaseKey);
 
   const { data: studentRow, error: studentError } = await supabase
     .from('students')
@@ -185,7 +201,8 @@ export async function POST(req: Request): Promise<Response> {
   if (provider === 'santander') {
     const cfg = loadSantanderConfig({ requireChargeFields: true });
     if (!cfg.ok) {
-      return jsonResponse({ error: cfg.error }, 503);
+      const cfgError = cfg.error;
+      return jsonResponse({ error: cfgError }, 503);
     }
 
     try {

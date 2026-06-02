@@ -11,6 +11,7 @@ import { createSantanderBoleto } from '../server/lib/santander/boletoCollection.
 import { insertBankCharge } from '../server/lib/bankChargesDb.js';
 import { isOriginAllowed } from '../server/lib/cors.js';
 import { isValidCpf } from '../server/lib/cpf.js';
+import { resolvePaymentLinkForCharge } from '../server/lib/paymentLink.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
@@ -46,6 +47,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   let body: {
+    paymentLinkToken?: string;
     userId?: string;
     enrollmentId?: string;
     studentId: string;
@@ -68,7 +70,7 @@ export async function POST(req: Request): Promise<Response> {
     return jsonResponse({ error: 'Body JSON inválido' }, 400);
   }
 
-  const {
+  let {
     userId,
     enrollmentId,
     studentId,
@@ -86,6 +88,20 @@ export async function POST(req: Request): Promise<Response> {
     state,
   } = body;
 
+  const supabase = createClient(supabaseUrl, supabaseKey);
+  if (body.paymentLinkToken) {
+    const linked = await resolvePaymentLinkForCharge(supabase, String(body.paymentLinkToken));
+    if (!linked.ok) return jsonResponse({ error: linked.error }, linked.status);
+    userId = linked.params.userId;
+    enrollmentId = linked.params.enrollmentId || undefined;
+    studentId = linked.params.studentId;
+    parcelaNumero = linked.params.parcelaNumero;
+    valor = linked.params.valor;
+    studentName = linked.params.studentName;
+    studentEmail = linked.params.studentEmail;
+    dataVencimento = linked.params.dataVencimento || undefined;
+  }
+
   if (!studentId || parcelaNumero == null || valor == null || !studentEmail) {
     return jsonResponse({ error: 'Campos obrigatórios: studentId, parcelaNumero, valor, studentEmail' }, 400);
   }
@@ -102,8 +118,6 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const description = `Parcela ${parcelaNumero} - ${studentName || 'Aluno'}`.slice(0, 255);
-  const supabase = createClient(supabaseUrl, supabaseKey);
-
   const { data: studentRow, error: studentError } = await supabase
     .from('students')
     .select('id, user_id, cpf, name')
@@ -173,7 +187,10 @@ export async function POST(req: Request): Promise<Response> {
 
   if (provider === 'santander') {
     const cfg = loadSantanderConfig({ requireChargeFields: true });
-    if (!cfg.ok) return jsonResponse({ error: cfg.error }, 503);
+    if (!cfg.ok) {
+      const cfgError = cfg.error;
+      return jsonResponse({ error: cfgError }, 503);
+    }
 
     try {
       const result = await createSantanderBoleto(cfg.config, {
