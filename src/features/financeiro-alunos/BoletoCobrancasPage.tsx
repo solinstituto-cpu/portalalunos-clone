@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
-import { cancelarCobrancaViaApi } from './financeService';
+import { cancelarCobrancaViaApi, sincronizarBoletosComBanco } from './financeService';
 import { gerarCobrancaBoleto } from './boletoService';
 import { useTheme } from '../../hooks/useTheme';
 
@@ -57,6 +57,7 @@ export default function BoletoCobrancasPage() {
   const [filterStatus, setFilterStatus] = useState<'todos' | BoletoStatus>('todos');
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [gerandoSegundaViaId, setGerandoSegundaViaId] = useState<string | null>(null);
   const [segundaViaModal, setSegundaViaModal] = useState<{
@@ -129,6 +130,34 @@ export default function BoletoCobrancasPage() {
 
   const totalPending = charges.filter((c) => c.status === 'pending').reduce((sum, c) => sum + (c.valor || 0), 0);
   const totalPaid = charges.filter((c) => c.status === 'paid').reduce((sum, c) => sum + (c.valor || 0), 0);
+
+  async function handleSyncWithBank() {
+    if (!getAuthToken()) {
+      alert('Faça login novamente para sincronizar com o banco.');
+      return;
+    }
+    setSyncing(true);
+    try {
+      const res = await sincronizarBoletosComBanco({ days: 60 });
+      if (!res.ok) {
+        alert(`Erro ao sincronizar: ${res.error || 'verifique sua sessão.'}`);
+        return;
+      }
+      const msg = [
+        `${res.settled ?? 0} boleto(s) baixado(s)`,
+        `${res.alreadyPaid ?? 0} já constavam como pagos`,
+        `${res.checked ?? 0} consultado(s)`,
+      ].join(' · ');
+      if (res.errors?.length) {
+        alert(`${msg}\n\nAvisos:\n${res.errors.slice(0, 5).join('\n')}`);
+      } else {
+        alert(msg);
+      }
+      await loadCharges();
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   async function handleCancel(id: string) {
     const charge = charges.find((c) => c.id === id);
@@ -205,14 +234,24 @@ export default function BoletoCobrancasPage() {
           <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Boletos</h1>
           <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>Cobranças em boleto geradas pelo portal do aluno.</p>
         </div>
-        <button
-          type="button"
-          onClick={() => { setRefreshing(true); loadCharges().then(() => setRefreshing(false)); }}
-          disabled={loading || refreshing}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 disabled:opacity-60"
-        >
-          {refreshing ? 'Atualizando…' : 'Atualizar'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => { void handleSyncWithBank(); }}
+            disabled={loading || syncing}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-60"
+          >
+            {syncing ? 'Sincronizando…' : 'Sincronizar com banco'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setRefreshing(true); loadCharges().then(() => setRefreshing(false)); }}
+            disabled={loading || refreshing}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 disabled:opacity-60"
+          >
+            {refreshing ? 'Atualizando…' : 'Atualizar'}
+          </button>
+        </div>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <div className={`rounded-xl border p-4 ${isDark ? 'border-amber-700 bg-amber-900/40' : 'border-amber-200 bg-amber-50/60'}`}>

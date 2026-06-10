@@ -213,7 +213,7 @@ export default function Agenda() {
     { value: 'hibrido', label: 'Híbrido', hasLink: true, hasRoom: true },
   ]);
   const [agendaStatusOptions, setAgendaStatusOptions] = useState<AgendaStatusConfig[]>(DEFAULT_AGENDA_STATUSES);
-  // Filtros do relatório exportável (não alteram a agenda)
+  // Filtros do relatório exportável (só CSV; o calendário mostra todos os eventos ativos)
   const [filterReportStart, setFilterReportStart] = useState('');
   const [filterReportEnd, setFilterReportEnd] = useState('');
   const [filterReportCourse, setFilterReportCourse] = useState('');
@@ -294,6 +294,51 @@ export default function Agenda() {
     setConflicts({ teacherConflicts: [], roomConflicts: [], hasConflicts: false });
   }
 
+  function clearReportFilters() {
+    setFilterReportStart('');
+    setFilterReportEnd('');
+    setFilterReportCourse('');
+    setFilterReportTurma('');
+    setFilterReportDisciplina('');
+    setFilterReportProfessor('');
+    setAgendaCardFilter(null);
+    setCustomAgendaMonth('');
+  }
+
+  /** Após criar/editar: ir para a semana do evento e limpar filtros que escondiam o calendário. */
+  function focusAgendaOnEventTime(startMs: number) {
+    setWeekStart(startOfWeek(new Date(startMs)));
+    clearReportFilters();
+  }
+
+  function mapEventToCalendar(ev: EventItem) {
+    const startMs = new Date(ev.start_time).getTime();
+    const endMs = new Date(ev.end_time).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+    const turma = turmas.find((t) => t.id === ev.turma_id);
+    const courseName = turma?.course_id ? courses.find((c) => c.id === turma.course_id)?.name : undefined;
+    const course = ev.course_id ? courses.find((c) => c.id === ev.course_id) : undefined;
+    return {
+      ...ev,
+      id: ev.id,
+      title: ev.title,
+      start: startMs,
+      end: endMs,
+      teacherId: ev.teacher_id || '',
+      disciplinaId: ev.disciplina_id || '',
+      turmaId: ev.turma_id || '',
+      roomId: ev.room_id,
+      meetLink: ev.online_link,
+      recordingLink: ev.recording_link,
+      type: ev.modality || 'presencial',
+      teacherName: ev.teacher_id ? teachers.find((t) => t.id === ev.teacher_id)?.name : undefined,
+      disciplinaName: ev.disciplina_id ? disciplinas.find((d) => d.id === ev.disciplina_id)?.name : undefined,
+      courseName: courseName ?? course?.name,
+      turmaName: ev.turma_id ? turmas.find((t) => t.id === ev.turma_id)?.name : undefined,
+      courseColor: course?.color ?? undefined,
+    };
+  }
+
   /** Retorna a data da última aula da recorrência (só exibição; não editável). */
   function getLastRecurrenceDate(): Date | null {
     if (!form.hasRecurrence || !form.startDate || form.repetitions < 1) return null;
@@ -365,7 +410,7 @@ export default function Agenda() {
   
   // Verificar se uma data está em período de férias ou feriado (Supabase)
   function isDateBlocked(date: Date): { blocked: boolean; reason?: string } {
-    const dateStr = date.toISOString().slice(0, 10);
+    const dateStr = toLocalDateString(date);
     const holiday = findHolidayBlockingDate(dateStr, holidays);
     if (holiday) {
       return {
@@ -518,6 +563,7 @@ export default function Agenda() {
       };
       await upsertEvent(supabaseEvent);
       await loadData();
+      focusAgendaOnEventTime(start);
       setOpen(false);
       resetForm();
       logGestaoAuditoria(
@@ -569,7 +615,9 @@ export default function Agenda() {
       const created = await upsertEvent(supabaseEvent);
       if (!created) {
         await loadData();
-        alert('Erro ao salvar um ou mais eventos. Verifique o console (F12) para detalhes. Os eventos podem não ter sido criados.');
+        alert(
+          'Erro ao salvar um ou mais eventos no banco (Supabase). Abra o console (F12) e procure "Erro ao criar evento". Os eventos podem não ter sido gravados.'
+        );
         return;
       }
     }
@@ -581,9 +629,11 @@ export default function Agenda() {
     );
     
     await loadData();
+    const firstCreatedMs = Math.min(...eventsToCreate.map((e) => e.start));
+    focusAgendaOnEventTime(firstCreatedMs);
     setOpen(false);
     resetForm();
-    
+
     const expectedCount = generation.targetCount;
     const skippedPreview = generation.skippedBlockedDates.slice(0, 5).join('\n- ');
     const hasBlockedSkips = generation.skippedBlockedDates.length > 0;
@@ -598,7 +648,7 @@ export default function Agenda() {
       const lastDate = new Date(Math.max(...eventsToCreate.map(e => e.end)));
       alert(`${eventsToCreate.length} aula(s) criada(s) na agenda.\nInício: ${firstDate.toLocaleDateString('pt-BR')} (1ª aula)\nTérmino: ${lastDate.toLocaleDateString('pt-BR')} (última recorrência)\nRespeitando feriados e férias.${hasBlockedSkips ? `\n\nDatas bloqueadas puladas:\n- ${skippedPreview}${generation.skippedBlockedDates.length > 5 ? '\n- ...' : ''}` : ''}`);
     } else {
-      alert('Evento criado com sucesso!');
+      alert('Evento criado com sucesso! A agenda foi posicionada na semana da aula.');
     }
   }
 
@@ -683,12 +733,13 @@ export default function Agenda() {
     setOpen(true);
   }
 
+  /** Exclusão direta (sem confirm — a confirmação fica em openDeleteFlow ou no modal de recorrência). */
   async function remove(id: string) {
-    if (!confirm('Deseja realmente excluir este evento? Esta ação não pode ser desfeita.')) return;
     const ev = events.find((e) => e.id === id);
     await deleteEvent(id);
     logGestaoAuditoria('Exclusão', 'Agenda', `Excluiu evento "${ev?.title ?? id}"`);
     await loadData();
+    alert('Evento excluído com sucesso!');
   }
 
   /** Aplica a exclusão conforme o escopo: apenas este / todos / deste em diante. eventId: do formulário ou do calendário/lista. */
@@ -874,6 +925,7 @@ export default function Agenda() {
       }));
       const ok = await upsertAttendanceBatch(records);
       if (ok) {
+        await loadData();
         const updated = await getAttendance();
         setAttendance(updated);
         setEventForFrequencia(null);
@@ -1079,6 +1131,23 @@ export default function Agenda() {
 
   const activeEvents = events.filter((e) => e.status !== 'cancelado');
 
+  const calendarEvents = useMemo(
+    () =>
+      activeEvents
+        .map((ev) => mapEventToCalendar(ev))
+        .filter((ev): ev is NonNullable<ReturnType<typeof mapEventToCalendar>> => ev != null),
+    [activeEvents, turmas, courses, teachers, disciplinas]
+  );
+
+  const hasReportFilters = Boolean(
+    filterReportStart ||
+      filterReportEnd ||
+      filterReportCourse ||
+      filterReportTurma ||
+      filterReportDisciplina ||
+      filterReportProfessor
+  );
+
   const agendaStats = useMemo(() => {
     const now = new Date();
     const thisYear = now.getFullYear();
@@ -1119,6 +1188,7 @@ export default function Agenda() {
     if (type === 'this_week') {
       const ws = startOfWeek(now);
       const we = addDays(ws, 6);
+      setWeekStart(ws);
       setFilterReportStart(toLocalDateString(ws));
       setFilterReportEnd(toLocalDateString(we));
       setAgendaCardFilter('this_week');
@@ -1140,6 +1210,7 @@ export default function Agenda() {
     setCustomAgendaMonth(yyyyMm);
     if (yyyyMm) {
       const [y, m] = yyyyMm.split('-').map(Number);
+      setWeekStart(startOfWeek(new Date(y, m - 1, 1)));
       setFilterReportStart(`${y}-${String(m).padStart(2, '0')}-01`);
       setFilterReportEnd(new Date(y, m, 0).toISOString().slice(0, 10));
       setAgendaCardFilter('custom');
@@ -1285,7 +1356,18 @@ export default function Agenda() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Agenda Escolar</h1>
-          <p className="text-gray-600">Gerencie aulas e eventos da instituição</p>
+          <p className="text-gray-600">
+            Gerencie aulas e eventos da instituição
+            {events.length > 0 && (
+              <span className="text-gray-500">
+                {' '}
+                · {activeEvents.length} evento(s) ativo(s) carregado(s)
+                {events.length !== activeEvents.length
+                  ? ` (${events.length - activeEvents.length} cancelado(s) oculto(s) no calendário)`
+                  : ''}
+              </span>
+            )}
+          </p>
         </div>
         <button
           onClick={() => { resetForm(); setOpen(true); }}
@@ -1345,9 +1427,14 @@ export default function Agenda() {
       <div className="bg-white rounded-xl shadow border border-gray-200 p-4">
         <h2 className="text-base font-semibold text-gray-900 mb-3">Exportar relatório da Agenda</h2>
         <p className="text-sm text-gray-500 mb-3">
-          Filtros opcionais em cascata: <strong>Curso</strong> restringe as <strong>turmas</strong>; a turma restringe as <strong>disciplinas</strong> vinculadas a ela;
-          com disciplina escolhida, <strong>Professor</strong> lista quem já tem aula nessa disciplina (na agenda). O CSV e a visualização do calendário abaixo seguem os mesmos filtros.
+          Filtros opcionais em cascata para o <strong>CSV</strong>: curso → turma → disciplina → professor.
+          O <strong>calendário abaixo mostra todos os eventos ativos</strong>; use os cards &quot;esta semana / este mês&quot; só para pré-preencher datas do export.
         </p>
+        {hasReportFilters && (
+          <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+            Filtros de exportação ativos ({eventsForReport.length} evento(s) no relatório). O calendário não é filtrado por eles.
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <label className="text-xs font-medium text-gray-600">Início:</label>
@@ -1425,6 +1512,14 @@ export default function Agenda() {
           </select>
           <button
             type="button"
+            onClick={clearReportFilters}
+            disabled={!hasReportFilters}
+            className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm font-medium disabled:opacity-40"
+          >
+            Limpar filtros de exportação
+          </button>
+          <button
+            type="button"
             onClick={exportAgendaReportCSV}
             className="px-4 py-2 bg-green-100 text-green-800 rounded-lg hover:bg-green-200 text-sm font-medium"
           >
@@ -1434,30 +1529,7 @@ export default function Agenda() {
       </div>
 
       <WeekCalendar 
-        events={eventsForReport.map(ev => {
-          const turma = turmas.find(t => t.id === ev.turma_id);
-          const courseName = turma?.course_id ? courses.find(c => c.id === turma.course_id)?.name : undefined;
-          const course = ev.course_id ? courses.find(c => c.id === ev.course_id) : undefined;
-          return {
-            ...ev,
-            id: ev.id,
-            title: ev.title,
-            start: new Date(ev.start_time).getTime(),
-            end: new Date(ev.end_time).getTime(),
-            teacherId: ev.teacher_id || '',
-            disciplinaId: ev.disciplina_id || '',
-            turmaId: ev.turma_id || '',
-      roomId: ev.room_id,
-      meetLink: ev.online_link,
-      recordingLink: ev.recording_link,
-      type: ev.modality || 'presencial',
-            teacherName: ev.teacher_id ? teachers.find(t => t.id === ev.teacher_id)?.name : undefined,
-            disciplinaName: ev.disciplina_id ? disciplinas.find(d => d.id === ev.disciplina_id)?.name : undefined,
-            courseName: courseName ?? course?.name,
-            turmaName: ev.turma_id ? turmas.find(t => t.id === ev.turma_id)?.name : undefined,
-            courseColor: course?.color ?? undefined
-          };
-        }) as any}
+        events={calendarEvents as any}
         weekStart={weekStart}
         startHour={agendaStartHour}
         endHour={agendaEndHour}

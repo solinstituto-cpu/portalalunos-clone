@@ -741,6 +741,37 @@ export async function getParcelasWithStatusByEnrollment(
 /**
  * Cancela cobrança PIX ou boleto via API (requer JWT de staff).
  */
+export type SyncBoletosComBancoResult = {
+  ok: boolean;
+  checked?: number;
+  settled?: number;
+  alreadyPaid?: number;
+  notFound?: number;
+  errors?: string[];
+  error?: string;
+};
+
+/**
+ * Reconcilia boletos pendentes com o Santander (LIQUIDADO) e aplica baixa automática.
+ */
+export async function sincronizarBoletosComBanco(options?: {
+  days?: number;
+  maxPending?: number;
+}): Promise<SyncBoletosComBancoResult> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const result = await postApiJson<SyncBoletosComBancoResult>(
+    '/financeiro/dar-baixa',
+    { action: 'sincronizar-boletos', ...(options || {}) },
+    headers
+  );
+  if (!result.ok) {
+    return { ok: false, error: result.data.error || `Erro HTTP ${result.status}` };
+  }
+  return { ...result.data, ok: !!result.data.ok };
+}
+
 export async function cancelarCobrancaViaApi(
   type: 'pix' | 'boleto',
   chargeId: string

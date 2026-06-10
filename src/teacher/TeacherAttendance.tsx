@@ -207,6 +207,7 @@ export default function TeacherAttendance() {
 
       const success = await upsertAttendanceBatch(records);
       if (success) {
+        await loadData();
         const updatedRecords = await getAttendanceByEvent(selectedEvent.id);
         setExistingAttendanceRecords(updatedRecords);
         setAllAttendance(prev => [...prev.filter(a => a.event_id !== selectedEvent.id), ...updatedRecords]);

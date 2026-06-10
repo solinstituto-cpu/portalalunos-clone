@@ -2,17 +2,45 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { planningService } from '../services/planningService';
 import {
   getTeachers,
+  getEvents,
+  getCourses,
+  getTurmas,
+  getDisciplinas,
   getPlanningLessonFinanceOverrides,
   setPlanningLessonFinanceOverride,
   clearPlanningLessonFinanceOverride,
+  setAgendaFinanceOverride,
+  clearAgendaFinanceOverride,
+  getAgendaFinanceOverrides,
+  getAttendance,
   type TeacherItem,
+  type EventItem,
+  type AttendanceItem,
 } from '../../../lib/supabaseService';
+import { getSchoolSettings } from '../../documentos/services/documentService';
 import type { PlanningLesson } from '../types';
+import {
+  buildPlanningOccurrenceStatuses,
+  buildAgendaOccurrenceStatuses,
+  findPlanningLessonSlotForEvent,
+  groupAgendaOnlyEvents,
+  agendaFinanceOverrideKey,
+  collectTransferredEventGroups,
+  transferFinanceOverrideKey,
+  isPayableAgendaEvent,
+  buildEventIdsWithAttendance,
+  type ClassOccurrenceStatus,
+} from '../utils/financeAgendaMatch';
 import jsPDF from 'jspdf';
 
 const fmt = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-type ModalityKey = 'presencial' | 'online' | 'hibrido';
+const DEFAULT_AGENDA_STATUSES = [
+  { value: 'pendente', label: 'Não definido' },
+  { value: 'agendado', label: 'Agendada' },
+  { value: 'concluido', label: 'Aula dada' },
+  { value: 'cancelado', label: 'Cancelada' },
+];
 
 function getTeacherValorByModality(teacher: TeacherItem | undefined, modality: string): number | null {
   if (!teacher) return null;
@@ -36,25 +64,56 @@ function formatDateNum(ts: number | undefined): string {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+type FinanceRowSource = 'planning' | 'agenda' | 'transfer';
+
 interface FinanceRow {
-  lesson: PlanningLesson;
+  id: string;
+  overrideKey: string;
+  source: FinanceRowSource;
+  lesson?: PlanningLesson;
+  agendaEvents?: EventItem[];
+  transferredFromLessonId?: string;
+  transferredFromTitle?: string;
+  originalProfessorName?: string;
+  title: string;
+  courseId: string;
+  courseName: string;
+  disciplinaId: string;
+  disciplinaName: string;
+  turmaId: string;
+  turmaName: string;
+  professorId: string;
+  professorName: string;
+  modality: string;
+  date: number;
+  endDate: number;
   repetitions: number;
   valorUnitDefault: number | null;
   valorOverride: number | null;
   valorUnitEffective: number;
-  valorTotal: number;
+  valorTotalPrevisto: number;
+  valorTotalCalculado: number;
+  aulasDadas: number;
+  aulasNaoDadas: number;
+  occurrences: ClassOccurrenceStatus[];
 }
 
 export default function PlanejamentoFinanceiroPage() {
   const [lessons, setLessons] = useState<PlanningLesson[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceItem[]>([]);
   const [teachers, setTeachers] = useState<TeacherItem[]>([]);
+  const [courseMap, setCourseMap] = useState<Record<string, string>>({});
+  const [turmaMap, setTurmaMap] = useState<Record<string, string>>({});
+  const [disciplinaMap, setDisciplinaMap] = useState<Record<string, string>>({});
   const [overrides, setOverrides] = useState<Record<string, number>>({});
+  const [agendaStatusOptions, setAgendaStatusOptions] = useState(DEFAULT_AGENDA_STATUSES);
   const [loading, setLoading] = useState(true);
   const [editingOverrideId, setEditingOverrideId] = useState<string | null>(null);
-  const [editingOverrideValue, setEditingOverrideValue] = useState<string>('');
+  const [editingOverrideValue, setEditingOverrideValue] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
-  // Filtros
   const [filterDataInicial, setFilterDataInicial] = useState('');
   const [filterDataFinal, setFilterDataFinal] = useState('');
   const [filterCurso, setFilterCurso] = useState('');
@@ -62,23 +121,55 @@ export default function PlanejamentoFinanceiroPage() {
   const [filterProfessor, setFilterProfessor] = useState('');
   const [filterTurma, setFilterTurma] = useState('');
   const [filterModalidade, setFilterModalidade] = useState('');
+  const [filterOrigem, setFilterOrigem] = useState<'all' | 'planning' | 'agenda' | 'transfer'>('all');
   const [cardFilter, setCardFilter] = useState<'this_month' | 'next_month' | 'year' | 'custom' | null>(null);
-  const [customMonth, setCustomMonth] = useState(''); // YYYY-MM
+  const [customMonth, setCustomMonth] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [list, teachersList] = await Promise.all([
-      planningService.listLessons(),
-      getTeachers(),
-    ]);
+    const [list, teachersList, eventsList, attendanceList, courses, turmas, disciplinas, schoolSettings] =
+      await Promise.all([
+        planningService.listLessons(),
+        getTeachers(),
+        getEvents(),
+        getAttendance(),
+        getCourses(),
+        getTurmas(),
+        getDisciplinas(),
+        getSchoolSettings(),
+      ]);
     const withProfessor = list.filter(
       (l) => l.professorSelecionadoId && (l.status === 'professor_selecionado' || l.status === 'concluido')
     );
     setLessons(withProfessor);
     setTeachers(teachersList);
-    const ids = withProfessor.map((l) => l.id);
-    const ov = await getPlanningLessonFinanceOverrides(ids);
-    setOverrides(ov);
+    setEvents(eventsList);
+    setAttendance(attendanceList);
+    setCourseMap(Object.fromEntries(courses.map((c) => [c.id, c.name])));
+    setTurmaMap(Object.fromEntries(turmas.map((t) => [t.id, t.name])));
+    setDisciplinaMap(Object.fromEntries(disciplinas.map((d) => [d.id, d.name])));
+
+    const statuses = schoolSettings?.agenda_event_statuses;
+    if (Array.isArray(statuses) && statuses.length > 0) {
+      setAgendaStatusOptions(
+        statuses.map((s) => ({ value: s.value, label: s.label }))
+      );
+    }
+
+    const planningIds = withProfessor.map((l) => l.id);
+    const payableEvents = eventsList.filter(isPayableAgendaEvent);
+    const agendaOnly = payableEvents.filter((ev) => !findPlanningLessonSlotForEvent(ev, withProfessor));
+    const agendaKeys = groupAgendaOnlyEvents(agendaOnly).map((group) => agendaFinanceOverrideKey(group));
+    const transferKeys = collectTransferredEventGroups(withProfessor, eventsList).map((g) =>
+      transferFinanceOverrideKey(g.lesson.id, g.substituteTeacherId)
+    );
+
+    const [planningOv, agendaOv, transferOv] = await Promise.all([
+      getPlanningLessonFinanceOverrides(planningIds),
+      getAgendaFinanceOverrides(agendaKeys),
+      getAgendaFinanceOverrides(transferKeys),
+    ]);
+    setOverrides({ ...planningOv, ...agendaOv, ...transferOv });
     setLoading(false);
   }, []);
 
@@ -87,41 +178,191 @@ export default function PlanejamentoFinanceiroPage() {
   }, [load]);
 
   const teacherMap = Object.fromEntries(teachers.map((t) => [t.id, t]));
+  const teacherNameById = Object.fromEntries(teachers.map((t) => [t.id, t.name]));
+  const eventIdsWithAttendance = useMemo(() => buildEventIdsWithAttendance(attendance), [attendance]);
 
-  const rows: FinanceRow[] = lessons.map((lesson) => {
-    const rep = lesson.repetitions ?? 1;
-    const teacher = lesson.professorSelecionadoId ? teacherMap[lesson.professorSelecionadoId] : undefined;
-    const valorDefault = getTeacherValorByModality(teacher, lesson.modality || 'presencial');
-    const override = overrides[lesson.id] ?? null;
-    const valorUnit = override != null ? override : (valorDefault ?? 0);
-    const valorTotal = valorUnit * rep;
-    return {
-      lesson,
-      repetitions: rep,
-      valorUnitDefault: valorDefault,
-      valorOverride: override,
-      valorUnitEffective: valorUnit,
-      valorTotal,
-    };
-  });
+  const rows: FinanceRow[] = useMemo(() => {
+    const result: FinanceRow[] = [];
 
-  // Aplicar filtros
+    for (const lesson of lessons) {
+      const rep = lesson.repetitions ?? 1;
+      const teacher = lesson.professorSelecionadoId ? teacherMap[lesson.professorSelecionadoId] : undefined;
+      const valorDefault = getTeacherValorByModality(teacher, lesson.modality || 'presencial');
+      const override = overrides[lesson.id] ?? null;
+      const valorUnit = override != null ? override : (valorDefault ?? 0);
+      const occurrences = buildPlanningOccurrenceStatuses(
+        lesson,
+        events,
+        agendaStatusOptions,
+        teacherNameById,
+        eventIdsWithAttendance
+      );
+      const aulasDadas = occurrences.filter((o) => o.isGiven).length;
+      const aulasNaoDadas = rep - aulasDadas;
+
+      result.push({
+        id: lesson.id,
+        overrideKey: lesson.id,
+        source: 'planning',
+        lesson,
+        title: lesson.title,
+        courseId: lesson.courseId,
+        courseName: lesson.courseName || courseMap[lesson.courseId] || '—',
+        disciplinaId: lesson.disciplinaId,
+        disciplinaName: lesson.disciplinaName || disciplinaMap[lesson.disciplinaId] || '—',
+        turmaId: lesson.turmaId,
+        turmaName: lesson.turmaName || turmaMap[lesson.turmaId] || '—',
+        professorId: lesson.professorSelecionadoId || '',
+        professorName: lesson.professorSelecionadoName || teacher?.name || '—',
+        modality: lesson.modality || 'presencial',
+        date: lesson.date,
+        endDate: lesson.endDate || lesson.date,
+        repetitions: rep,
+        valorUnitDefault: valorDefault,
+        valorOverride: override,
+        valorUnitEffective: valorUnit,
+        valorTotalPrevisto: valorUnit * rep,
+        valorTotalCalculado: valorUnit * aulasDadas,
+        aulasDadas,
+        aulasNaoDadas,
+        occurrences,
+      });
+    }
+
+    const transferGroups = collectTransferredEventGroups(lessons, events);
+    for (const group of transferGroups) {
+      const { lesson, substituteTeacherId, events: transferEvents } = group;
+      const substitute = teacherMap[substituteTeacherId];
+      const modality = lesson.modality || transferEvents[0]?.modality || transferEvents[0]?.type || 'presencial';
+      const overrideKey = transferFinanceOverrideKey(lesson.id, substituteTeacherId);
+      const valorDefault = getTeacherValorByModality(substitute, modality);
+      const override = overrides[overrideKey] ?? null;
+      const valorUnit = override != null ? override : (valorDefault ?? 0);
+      const occurrences = buildAgendaOccurrenceStatuses(transferEvents, agendaStatusOptions, {
+        isTransfer: true,
+        eventIdsWithAttendance,
+      });
+      const rep = transferEvents.length;
+      const aulasDadas = occurrences.filter((o) => o.isGiven).length;
+      const dates = transferEvents.map((ev) => new Date(ev.start_time).getTime());
+      const minDate = Math.min(...dates);
+      const maxDate = Math.max(...dates);
+
+      result.push({
+        id: overrideKey,
+        overrideKey,
+        source: 'transfer',
+        lesson,
+        agendaEvents: transferEvents,
+        transferredFromLessonId: lesson.id,
+        transferredFromTitle: lesson.title,
+        originalProfessorName: lesson.professorSelecionadoName || teacherMap[lesson.professorSelecionadoId || '']?.name,
+        title: lesson.title,
+        courseId: lesson.courseId,
+        courseName: lesson.courseName || courseMap[lesson.courseId] || '—',
+        disciplinaId: lesson.disciplinaId,
+        disciplinaName: lesson.disciplinaName || disciplinaMap[lesson.disciplinaId] || '—',
+        turmaId: lesson.turmaId,
+        turmaName: lesson.turmaName || turmaMap[lesson.turmaId] || '—',
+        professorId: substituteTeacherId,
+        professorName: substitute?.name || '—',
+        modality,
+        date: minDate,
+        endDate: maxDate,
+        repetitions: rep,
+        valorUnitDefault: valorDefault,
+        valorOverride: override,
+        valorUnitEffective: valorUnit,
+        valorTotalPrevisto: valorUnit * rep,
+        valorTotalCalculado: valorUnit * aulasDadas,
+        aulasDadas,
+        aulasNaoDadas: rep - aulasDadas,
+        occurrences,
+      });
+    }
+
+    const payableEvents = events.filter(isPayableAgendaEvent);
+    const agendaOnly = payableEvents.filter((ev) => !findPlanningLessonSlotForEvent(ev, lessons));
+    const groups = groupAgendaOnlyEvents(agendaOnly);
+
+    for (const group of groups) {
+      const first = group[0];
+      const overrideKey = agendaFinanceOverrideKey(group);
+      const teacher = first.teacher_id ? teacherMap[first.teacher_id] : undefined;
+      const modality = first.modality || first.type || 'presencial';
+      const valorDefault = getTeacherValorByModality(teacher, modality);
+      const override = overrides[overrideKey] ?? null;
+      const valorUnit = override != null ? override : (valorDefault ?? 0);
+      const occurrences = buildAgendaOccurrenceStatuses(group, agendaStatusOptions, { eventIdsWithAttendance });
+      const rep = group.length;
+      const aulasDadas = occurrences.filter((o) => o.isGiven).length;
+      const dates = group.map((ev) => new Date(ev.start_time).getTime());
+      const minDate = Math.min(...dates);
+      const maxDate = Math.max(...dates);
+
+      result.push({
+        id: overrideKey,
+        overrideKey,
+        source: 'agenda',
+        agendaEvents: group,
+        title: first.title,
+        courseId: first.course_id || '',
+        courseName: first.course_id ? courseMap[first.course_id] || '—' : '—',
+        disciplinaId: first.disciplina_id || '',
+        disciplinaName: first.disciplina_id ? disciplinaMap[first.disciplina_id] || '—' : '—',
+        turmaId: first.turma_id || '',
+        turmaName: first.turma_id ? turmaMap[first.turma_id] || '—' : '—',
+        professorId: first.teacher_id || '',
+        professorName: teacher?.name || '—',
+        modality,
+        date: minDate,
+        endDate: maxDate,
+        repetitions: rep,
+        valorUnitDefault: valorDefault,
+        valorOverride: override,
+        valorUnitEffective: valorUnit,
+        valorTotalPrevisto: valorUnit * rep,
+        valorTotalCalculado: valorUnit * aulasDadas,
+        aulasDadas,
+        aulasNaoDadas: rep - aulasDadas,
+        occurrences,
+      });
+    }
+
+    return result.sort((a, b) => a.date - b.date);
+  }, [
+    lessons,
+    events,
+    teachers,
+    overrides,
+    courseMap,
+    turmaMap,
+    disciplinaMap,
+    agendaStatusOptions,
+    teacherMap,
+    teacherNameById,
+    eventIdsWithAttendance,
+  ]);
+
   const filteredRows = rows.filter((r) => {
     if (filterDataInicial) {
       const filterStart = new Date(filterDataInicial + 'T00:00:00').getTime();
-      const lessonEnd = r.lesson.endDate || r.lesson.date;
-      if (lessonEnd < filterStart) return false;
+      const rowEnd = r.endDate || r.date;
+      if (rowEnd < filterStart) return false;
     }
     if (filterDataFinal) {
       const filterEnd = new Date(filterDataFinal + 'T23:59:59.999').getTime();
-      if (r.lesson.date > filterEnd) return false;
+      if (r.date > filterEnd) return false;
     }
-    if (filterCurso && r.lesson.courseId !== filterCurso) return false;
-    if (filterDisciplina && r.lesson.disciplinaId !== filterDisciplina) return false;
-    if (filterProfessor && r.lesson.professorSelecionadoId !== filterProfessor) return false;
-    if (filterTurma && r.lesson.turmaId !== filterTurma) return false;
+    if (filterCurso && r.courseId !== filterCurso) return false;
+    if (filterDisciplina && r.disciplinaId !== filterDisciplina) return false;
+    if (filterProfessor && r.professorId !== filterProfessor) return false;
+    if (filterTurma && r.turmaId !== filterTurma) return false;
+    if (filterOrigem === 'planning' && r.source !== 'planning') return false;
+    if (filterOrigem === 'agenda' && r.source !== 'agenda') return false;
+    if (filterOrigem === 'transfer' && r.source !== 'transfer') return false;
     if (filterModalidade) {
-      const mod = (r.lesson.modality || 'presencial').toLowerCase().replace(/[íi]/g, 'i');
+      const mod = (r.modality || 'presencial').toLowerCase().replace(/[íi]/g, 'i');
       if (filterModalidade === 'presencial' && mod !== 'presencial') return false;
       if (filterModalidade === 'online' && mod !== 'online') return false;
       if (filterModalidade === 'hibrido' && mod !== 'hibrido') return false;
@@ -129,28 +370,39 @@ export default function PlanejamentoFinanceiroPage() {
     return true;
   });
 
-  const totalGeral = filteredRows.reduce((s, r) => s + r.valorTotal, 0);
+  const totalPrevisto = filteredRows
+    .filter((r) => r.source !== 'transfer')
+    .reduce((s, r) => s + r.valorTotalPrevisto, 0);
+  const totalCalculado = filteredRows.reduce((s, r) => s + r.valorTotalCalculado, 0);
 
   const now = new Date();
   const thisYear = now.getFullYear();
   const thisMonth = now.getMonth() + 1;
-  const nextMonth = now.getMonth() === 11 ? { year: now.getFullYear() + 1, month: 1 } : { year: now.getFullYear(), month: now.getMonth() + 2 };
+  const nextMonth =
+    now.getMonth() === 11
+      ? { year: now.getFullYear() + 1, month: 1 }
+      : { year: now.getFullYear(), month: now.getMonth() + 2 };
 
   const financeStats = useMemo(() => {
     const overlapsPeriod = (r: FinanceRow, startStr: string, endStr: string) => {
-      const lessonEnd = r.lesson.endDate || r.lesson.date;
+      const rowEnd = r.endDate || r.date;
       const start = new Date(startStr + 'T00:00:00').getTime();
       const end = new Date(endStr + 'T23:59:59').getTime();
-      return lessonEnd >= start && r.lesson.date <= end;
+      return rowEnd >= start && r.date <= end;
     };
+    const sum = (list: FinanceRow[]) => ({
+      previsto: list.filter((r) => r.source !== 'transfer').reduce((s, r) => s + r.valorTotalPrevisto, 0),
+      calculado: list.reduce((s, r) => s + r.valorTotalCalculado, 0),
+    });
     const thisMonthStart = `${thisYear}-${String(thisMonth).padStart(2, '0')}-01`;
     const thisMonthEnd = new Date(thisYear, thisMonth, 0).toISOString().slice(0, 10);
     const nextMonthStart = `${nextMonth.year}-${String(nextMonth.month).padStart(2, '0')}-01`;
     const nextMonthEnd = new Date(nextMonth.year, nextMonth.month, 0).toISOString().slice(0, 10);
-    const thisMonthTotal = rows.filter((r) => overlapsPeriod(r, thisMonthStart, thisMonthEnd)).reduce((s, r) => s + r.valorTotal, 0);
-    const nextMonthTotal = rows.filter((r) => overlapsPeriod(r, nextMonthStart, nextMonthEnd)).reduce((s, r) => s + r.valorTotal, 0);
-    const yearTotal = rows.filter((r) => overlapsPeriod(r, `${thisYear}-01-01`, `${thisYear}-12-31`)).reduce((s, r) => s + r.valorTotal, 0);
-    return { thisMonthTotal, nextMonthTotal, yearTotal };
+    return {
+      thisMonth: sum(rows.filter((r) => overlapsPeriod(r, thisMonthStart, thisMonthEnd))),
+      nextMonth: sum(rows.filter((r) => overlapsPeriod(r, nextMonthStart, nextMonthEnd))),
+      year: sum(rows.filter((r) => overlapsPeriod(r, `${thisYear}-01-01`, `${thisYear}-12-31`))),
+    };
   }, [rows, thisYear, thisMonth, nextMonth.year, nextMonth.month]);
 
   const applyCardFilter = (type: 'this_month' | 'next_month' | 'year') => {
@@ -190,31 +442,33 @@ export default function PlanejamentoFinanceiroPage() {
     }
   };
 
-  // Opções únicas para os selects (a partir dos lessons carregados)
   const uniqueCourses = Array.from(
-    new Map(lessons.map((l) => [l.courseId, { id: l.courseId, name: l.courseName || '—' }])).values()
+    new Map(rows.map((r) => [r.courseId, { id: r.courseId, name: r.courseName || '—' }])).values()
   ).filter((c) => c.id);
   const uniqueDisciplinas = Array.from(
-    new Map(lessons.map((l) => [l.disciplinaId, { id: l.disciplinaId, name: l.disciplinaName || '—' }])).values()
+    new Map(rows.map((r) => [r.disciplinaId, { id: r.disciplinaId, name: r.disciplinaName || '—' }])).values()
   ).filter((d) => d.id);
   const uniqueTurmas = Array.from(
-    new Map(lessons.map((l) => [l.turmaId, { id: l.turmaId, name: l.turmaName || '—' }])).values()
+    new Map(rows.map((r) => [r.turmaId, { id: r.turmaId, name: r.turmaName || '—' }])).values()
   ).filter((t) => t.id);
   const uniqueProfessores = Array.from(
     new Map(
-      lessons
-        .filter((l) => l.professorSelecionadoId)
-        .map((l) => [l.professorSelecionadoId!, { id: l.professorSelecionadoId!, name: l.professorSelecionadoName || '—' }])
+      rows
+        .filter((r) => r.professorId)
+        .map((r) => [r.professorId, { id: r.professorId, name: r.professorName || '—' }])
     ).values()
   );
 
-  const handleSetOverride = async (lessonId: string, value: number) => {
-    if (value <= 0) return handleClearOverride(lessonId);
-    setSavingId(lessonId);
-    const res = await setPlanningLessonFinanceOverride(lessonId, value);
+  const handleSetOverride = async (row: FinanceRow, value: number) => {
+    if (value <= 0) return handleClearOverride(row);
+    setSavingId(row.id);
+    const res =
+      row.source === 'planning'
+        ? await setPlanningLessonFinanceOverride(row.overrideKey, value)
+        : await setAgendaFinanceOverride(row.overrideKey, value); // agenda e transferência
     setSavingId(null);
     if (res.ok) {
-      setOverrides((prev) => ({ ...prev, [lessonId]: value }));
+      setOverrides((prev) => ({ ...prev, [row.overrideKey]: value }));
       setEditingOverrideId(null);
       setEditingOverrideValue('');
     } else {
@@ -222,14 +476,17 @@ export default function PlanejamentoFinanceiroPage() {
     }
   };
 
-  const handleClearOverride = async (lessonId: string) => {
-    setSavingId(lessonId);
-    const res = await clearPlanningLessonFinanceOverride(lessonId);
+  const handleClearOverride = async (row: FinanceRow) => {
+    setSavingId(row.id);
+    const res =
+      row.source === 'planning'
+        ? await clearPlanningLessonFinanceOverride(row.overrideKey)
+        : await clearAgendaFinanceOverride(row.overrideKey);
     setSavingId(null);
     if (res.ok) {
       setOverrides((prev) => {
         const next = { ...prev };
-        delete next[lessonId];
+        delete next[row.overrideKey];
         return next;
       });
       setEditingOverrideId(null);
@@ -240,13 +497,14 @@ export default function PlanejamentoFinanceiroPage() {
   };
 
   const startEditOverride = (row: FinanceRow) => {
-    setEditingOverrideId(row.lesson.id);
+    setEditingOverrideId(row.id);
     setEditingOverrideValue(row.valorOverride != null ? String(row.valorOverride) : String(row.valorUnitDefault ?? ''));
   };
 
   const exportCSV = () => {
     const BOM = '\uFEFF';
     const headers = [
+      'Origem',
       'Data inicial',
       'Data final',
       'Título',
@@ -255,22 +513,34 @@ export default function PlanejamentoFinanceiroPage() {
       'Turma',
       'Professor',
       'Modalidade',
-      'Nº aulas',
+      'Nº aulas previstas',
+      'Aulas dadas',
+      'Aulas não dadas',
       'Valor unit.',
-      'Valor total',
+      'Total previsto',
+      'Total calculado',
     ];
+    const originLabel = (source: FinanceRowSource) => {
+      if (source === 'agenda') return 'Agenda';
+      if (source === 'transfer') return 'Aula transferida';
+      return 'Planejamento';
+    };
     const dataRows = filteredRows.map((r) => [
-      formatDateNum(r.lesson.date),
-      formatDateNum(r.lesson.endDate),
-      r.lesson.title || '',
-      r.lesson.courseName || '',
-      r.lesson.disciplinaName || '',
-      r.lesson.turmaName || '',
-      r.lesson.professorSelecionadoName || '',
-      modalityLabel(r.lesson.modality || 'presencial'),
+      originLabel(r.source),
+      formatDateNum(r.date),
+      formatDateNum(r.endDate),
+      r.title || '',
+      r.courseName || '',
+      r.disciplinaName || '',
+      r.turmaName || '',
+      r.professorName || '',
+      modalityLabel(r.modality),
       String(r.repetitions),
+      String(r.aulasDadas),
+      String(r.aulasNaoDadas),
       fmt.format(r.valorUnitEffective),
-      fmt.format(r.valorTotal),
+      fmt.format(r.valorTotalPrevisto),
+      fmt.format(r.valorTotalCalculado),
     ]);
     const csv =
       BOM +
@@ -302,7 +572,7 @@ export default function PlanejamentoFinanceiroPage() {
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
     doc.text(
-      `Relatório · ${filterDataInicial || '—'} a ${filterDataFinal || '—'} · Total: R$ ${fmt.format(totalGeral)}`,
+      `Relatório · ${filterDataInicial || '—'} a ${filterDataFinal || '—'} · Previsto: R$ ${fmt.format(totalPrevisto)} · Calculado: R$ ${fmt.format(totalCalculado)}`,
       pageW / 2,
       28,
       { align: 'center' }
@@ -314,18 +584,20 @@ export default function PlanejamentoFinanceiroPage() {
     doc.setTextColor(0, 0, 0);
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
-    doc.text('Total geral (filtrado): R$ ' + fmt.format(totalGeral), margin, y);
+    doc.text(`Total previsto: R$ ${fmt.format(totalPrevisto)}`, margin, y);
+    y += 6;
+    doc.text(`Total calculado (aulas dadas): R$ ${fmt.format(totalCalculado)}`, margin, y);
     y += 10;
 
-    const colWidths = [22, 22, 26, 20, 20, 20, 20, 16, 12, 16, 20];
-    const headers = ['Data ini.', 'Data fim', 'Título', 'Curso', 'Disciplina', 'Turma', 'Professor', 'Mod.', 'Nº', 'Unit.', 'Total'];
-    doc.setFontSize(8);
+    const colWidths = [14, 20, 20, 24, 18, 18, 16, 18, 12, 10, 10, 16, 16];
+    const headers = ['Orig.', 'Data ini.', 'Data fim', 'Título', 'Curso', 'Disciplina', 'Turma', 'Professor', 'Mod.', 'Nº', 'Dadas', 'Prev.', 'Calc.'];
+    doc.setFontSize(7);
     doc.setFont('helvetica', 'bold');
     doc.setFillColor(248, 250, 252);
     doc.rect(margin, y - 4, pageW - 2 * margin, 8, 'F');
     let x = margin;
     headers.forEach((h, i) => {
-      doc.text(h.slice(0, 12), x + 2, y + 2);
+      doc.text(h.slice(0, 10), x + 2, y + 2);
       x += colWidths[i];
     });
     y += 10;
@@ -336,19 +608,20 @@ export default function PlanejamentoFinanceiroPage() {
         doc.addPage();
         y = 20;
       }
-      const mod = modalityLabel(r.lesson.modality || 'presencial');
       const cells = [
-        formatDateNum(r.lesson.date),
-        formatDateNum(r.lesson.endDate),
-        (r.lesson.title || '').slice(0, 18),
-        (r.lesson.courseName || '—').slice(0, 12),
-        (r.lesson.disciplinaName || '—').slice(0, 12),
-        (r.lesson.turmaName || '—').slice(0, 12),
-        (r.lesson.professorSelecionadoName || '—').slice(0, 12),
-        mod.slice(0, 6),
+        r.source === 'agenda' ? 'Agenda' : r.source === 'transfer' ? 'Transf.' : 'Plan.',
+        formatDateNum(r.date),
+        formatDateNum(r.endDate),
+        (r.title || '').slice(0, 16),
+        (r.courseName || '—').slice(0, 10),
+        (r.disciplinaName || '—').slice(0, 10),
+        (r.turmaName || '—').slice(0, 10),
+        (r.professorName || '—').slice(0, 10),
+        modalityLabel(r.modality).slice(0, 6),
         String(r.repetitions),
-        fmt.format(r.valorUnitEffective),
-        fmt.format(r.valorTotal),
+        String(r.aulasDadas),
+        fmt.format(r.valorTotalPrevisto),
+        fmt.format(r.valorTotalCalculado),
       ];
       x = margin;
       cells.forEach((cell, i) => {
@@ -369,6 +642,7 @@ export default function PlanejamentoFinanceiroPage() {
     setFilterProfessor('');
     setFilterTurma('');
     setFilterModalidade('');
+    setFilterOrigem('all');
     setCardFilter(null);
     setCustomMonth('');
   };
@@ -394,7 +668,8 @@ export default function PlanejamentoFinanceiroPage() {
     filterDisciplina ||
     filterProfessor ||
     filterTurma ||
-    filterModalidade;
+    filterModalidade ||
+    filterOrigem !== 'all';
 
   if (loading) {
     return (
@@ -408,13 +683,14 @@ export default function PlanejamentoFinanceiroPage() {
     <div className="space-y-6 p-4">
       <div className="flex flex-wrap justify-between items-center gap-4">
         <h1 className="text-2xl font-bold text-gray-900">Planejamento Financeiro</h1>
-        <p className="text-sm text-gray-600 max-w-xl">
-          Valores calculados a partir dos planejamentos com professor selecionado. Use &quot;Valor diferenciado&quot;
-          para definir um valor manual por item. O total acima considera os filtros aplicados.
+        <p className="text-sm text-gray-600 max-w-2xl">
+          Valores com base nos planejamentos, aulas da Agenda e transferências entre professores. O{' '}
+          <strong>Total previsto</strong> considera todas as aulas planejadas; o{' '}
+          <strong>Total calculado</strong> considera aulas com status &quot;Aula dada&quot; ou com frequência
+          já lançada, inclusive transferidas para outro professor.
         </p>
       </div>
 
-      {/* Cards interativos */}
       {rows.length > 0 && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -423,24 +699,27 @@ export default function PlanejamentoFinanceiroPage() {
               onClick={() => applyCardFilter('this_month')}
               className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'this_month' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-gray-200 bg-white hover:border-amber-200'}`}
             >
-              <div className="text-xl font-bold text-amber-700">{fmt.format(financeStats.thisMonthTotal)}</div>
-              <div className="text-xs text-gray-500">Total este mês</div>
+              <div className="text-lg font-bold text-amber-700">{fmt.format(financeStats.thisMonth.calculado)}</div>
+              <div className="text-xs text-gray-500">Calculado este mês</div>
+              <div className="text-xs text-gray-400 mt-1">Previsto: {fmt.format(financeStats.thisMonth.previsto)}</div>
             </button>
             <button
               type="button"
               onClick={() => applyCardFilter('next_month')}
               className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'next_month' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-gray-200 bg-white hover:border-amber-200'}`}
             >
-              <div className="text-xl font-bold text-amber-700">{fmt.format(financeStats.nextMonthTotal)}</div>
-              <div className="text-xs text-gray-500">Total mês que vem</div>
+              <div className="text-lg font-bold text-amber-700">{fmt.format(financeStats.nextMonth.calculado)}</div>
+              <div className="text-xs text-gray-500">Calculado mês que vem</div>
+              <div className="text-xs text-gray-400 mt-1">Previsto: {fmt.format(financeStats.nextMonth.previsto)}</div>
             </button>
             <button
               type="button"
               onClick={() => applyCardFilter('year')}
               className={`rounded-xl border p-4 text-left transition-all hover:shadow-md ${cardFilter === 'year' ? 'ring-2 ring-amber-500 border-amber-300 bg-amber-50' : 'border-gray-200 bg-white hover:border-amber-200'}`}
             >
-              <div className="text-xl font-bold text-amber-700">{fmt.format(financeStats.yearTotal)}</div>
-              <div className="text-xs text-gray-500">Total previsto ano</div>
+              <div className="text-lg font-bold text-amber-700">{fmt.format(financeStats.year.calculado)}</div>
+              <div className="text-xs text-gray-500">Calculado no ano</div>
+              <div className="text-xs text-gray-400 mt-1">Previsto: {fmt.format(financeStats.year.previsto)}</div>
             </button>
             <div className="rounded-xl border border-gray-200 bg-white p-4">
               <label className="block text-xs text-gray-500 mb-1">Escolher mês</label>
@@ -451,7 +730,9 @@ export default function PlanejamentoFinanceiroPage() {
               >
                 <option value="">Selecionar...</option>
                 {monthOptions.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
                 ))}
               </select>
             </div>
@@ -459,7 +740,6 @@ export default function PlanejamentoFinanceiroPage() {
         </div>
       )}
 
-      {/* Filtros */}
       <div className="bg-white rounded-lg border border-gray-200 p-4">
         <div className="flex flex-wrap items-end gap-3">
           <div>
@@ -481,6 +761,19 @@ export default function PlanejamentoFinanceiroPage() {
             />
           </div>
           <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Origem</label>
+            <select
+              value={filterOrigem}
+              onChange={(e) => setFilterOrigem(e.target.value as 'all' | 'planning' | 'agenda' | 'transfer')}
+              className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[120px]"
+            >
+              <option value="all">Todas</option>
+              <option value="planning">Planejamento</option>
+              <option value="agenda">Agenda</option>
+              <option value="transfer">Aula transferida</option>
+            </select>
+          </div>
+          <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Curso</label>
             <select
               value={filterCurso}
@@ -489,7 +782,9 @@ export default function PlanejamentoFinanceiroPage() {
             >
               <option value="">Todos</option>
               {uniqueCourses.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
               ))}
             </select>
           </div>
@@ -502,7 +797,9 @@ export default function PlanejamentoFinanceiroPage() {
             >
               <option value="">Todas</option>
               {uniqueDisciplinas.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
               ))}
             </select>
           </div>
@@ -515,7 +812,9 @@ export default function PlanejamentoFinanceiroPage() {
             >
               <option value="">Todos</option>
               {uniqueProfessores.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
               ))}
             </select>
           </div>
@@ -528,7 +827,9 @@ export default function PlanejamentoFinanceiroPage() {
             >
               <option value="">Todas</option>
               {uniqueTurmas.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
               ))}
             </select>
           </div>
@@ -580,11 +881,23 @@ export default function PlanejamentoFinanceiroPage() {
         )}
       </div>
 
-      <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-        <p className="text-sm text-gray-700">
-          <strong>Total geral{hasActiveFilters ? ' (filtrado)' : ''}:</strong>{' '}
-          <span className="text-lg font-semibold text-gray-900">{fmt.format(totalGeral)}</span> (R$)
-        </p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
+          <p className="text-sm text-gray-700">
+            <strong>Total previsto{hasActiveFilters ? ' (filtrado)' : ''}:</strong>{' '}
+            <span className="text-lg font-semibold text-gray-900">{fmt.format(totalPrevisto)}</span>
+          </p>
+          <p className="text-xs text-gray-500 mt-1">Soma de todas as aulas previstas (dadas e não dadas).</p>
+        </div>
+        <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+          <p className="text-sm text-gray-700">
+            <strong>Total calculado{hasActiveFilters ? ' (filtrado)' : ''}:</strong>{' '}
+            <span className="text-lg font-semibold text-green-800">{fmt.format(totalCalculado)}</span>
+          </p>
+          <p className="text-xs text-gray-500 mt-1">
+            Aulas com status &quot;Aula dada&quot; ou frequência lançada, incluindo transferências.
+          </p>
+        </div>
       </div>
 
       <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
@@ -592,110 +905,210 @@ export default function PlanejamentoFinanceiroPage() {
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Data inicial</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Data final</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Título</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Curso</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Disciplina</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Turma</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Professor</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Modalidade</th>
-                <th className="px-4 py-2 text-right text-xs font-medium text-gray-700 uppercase">Nº aulas</th>
-                <th className="px-4 py-2 text-right text-xs font-medium text-gray-700 uppercase">Valor unit.</th>
-                <th className="px-4 py-2 text-right text-xs font-medium text-gray-700 uppercase">Valor total</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-700 uppercase">Valor diferenciado</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase w-8" />
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Origem</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Data inicial</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Data final</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Título</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Curso</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Disciplina</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Turma</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Professor</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Modalidade</th>
+                <th className="px-3 py-2 text-right text-xs font-medium text-gray-700 uppercase">Nº aulas</th>
+                <th className="px-3 py-2 text-right text-xs font-medium text-gray-700 uppercase">Dadas</th>
+                <th className="px-3 py-2 text-right text-xs font-medium text-gray-700 uppercase">Valor unit.</th>
+                <th className="px-3 py-2 text-right text-xs font-medium text-gray-700 uppercase">Total previsto</th>
+                <th className="px-3 py-2 text-right text-xs font-medium text-gray-700 uppercase">Total calculado</th>
+                <th className="px-3 py-2 text-left text-xs font-medium text-gray-700 uppercase">Valor diferenciado</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={16} className="px-4 py-8 text-center text-gray-500">
                     {rows.length === 0
-                      ? 'Nenhum planejamento com professor selecionado. Vá em Planejamento e selecione o professor nos itens.'
+                      ? 'Nenhum item encontrado. Cadastre planejamentos com professor selecionado ou crie aulas na Agenda.'
                       : 'Nenhum item corresponde aos filtros. Tente alterar ou limpar os filtros.'}
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => (
-                  <tr key={row.lesson.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-2 text-sm text-gray-700 whitespace-nowrap">{formatDateNum(row.lesson.date)}</td>
-                    <td className="px-4 py-2 text-sm text-gray-700 whitespace-nowrap">{formatDateNum(row.lesson.endDate)}</td>
-                    <td className="px-4 py-2 text-sm text-gray-900">{row.lesson.title}</td>
-                    <td className="px-4 py-2 text-sm text-gray-700">{row.lesson.courseName || '—'}</td>
-                    <td className="px-4 py-2 text-sm text-gray-700">{row.lesson.disciplinaName || '—'}</td>
-                    <td className="px-4 py-2 text-sm text-gray-700">{row.lesson.turmaName || '—'}</td>
-                    <td className="px-4 py-2 text-sm text-gray-700">{row.lesson.professorSelecionadoName || '—'}</td>
-                    <td className="px-4 py-2 text-sm text-gray-700 capitalize">
-                      {modalityLabel(row.lesson.modality || 'presencial')}
-                    </td>
-                    <td className="px-4 py-2 text-sm text-right text-gray-700">{row.repetitions}</td>
-                    <td className="px-4 py-2 text-sm text-right text-gray-700">
-                      {row.valorOverride != null ? (
-                        <span className="text-amber-700" title="Valor customizado">
-                          {fmt.format(row.valorUnitEffective)}
-                        </span>
-                      ) : (
-                        fmt.format(row.valorUnitEffective)
+                filteredRows.map((row) => {
+                  const pendingOccurrences = row.occurrences.filter((o) => !o.isGiven);
+                  const transferredOccurrences = row.occurrences.filter((o) => o.isTransferred);
+                  const hasExpandable = pendingOccurrences.length > 0;
+                  const isExpanded = expandedRowId === row.id;
+                  const rowTint =
+                    row.source === 'transfer'
+                      ? 'bg-purple-50/40'
+                      : transferredOccurrences.length > 0
+                        ? 'bg-orange-50/30'
+                        : row.aulasNaoDadas > 0
+                          ? 'bg-red-50/30'
+                          : '';
+                  return (
+                    <React.Fragment key={row.id}>
+                      <tr className={`hover:bg-gray-50 ${rowTint}`}>
+                        <td className="px-3 py-2 text-sm">
+                          {hasExpandable && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedRowId(isExpanded ? null : row.id)}
+                              className="text-gray-500 hover:text-gray-800"
+                              title="Ver detalhes das aulas"
+                            >
+                              {isExpanded ? '▼' : '▶'}
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-sm">
+                          {row.source === 'agenda' ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800"
+                              title="Criado diretamente na Agenda"
+                            >
+                              📅 Agenda
+                            </span>
+                          ) : row.source === 'transfer' ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800"
+                              title={`Transferida do planejamento de ${row.originalProfessorName || 'outro professor'}`}
+                            >
+                              ↔️ Transferida
+                            </span>
+                          ) : (
+                            <span className="text-xs text-gray-500">Planejamento</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-sm text-gray-700 whitespace-nowrap">{formatDateNum(row.date)}</td>
+                        <td className="px-3 py-2 text-sm text-gray-700 whitespace-nowrap">{formatDateNum(row.endDate)}</td>
+                        <td className="px-3 py-2 text-sm text-gray-900">
+                          <div>{row.title}</div>
+                          {row.source === 'transfer' && row.originalProfessorName && (
+                            <div className="text-xs text-purple-700 mt-0.5">
+                              Do planejamento de {row.originalProfessorName}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-sm text-gray-700">{row.courseName || '—'}</td>
+                        <td className="px-3 py-2 text-sm text-gray-700">{row.disciplinaName || '—'}</td>
+                        <td className="px-3 py-2 text-sm text-gray-700">{row.turmaName || '—'}</td>
+                        <td className="px-3 py-2 text-sm text-gray-700">{row.professorName || '—'}</td>
+                        <td className="px-3 py-2 text-sm text-gray-700 capitalize">{modalityLabel(row.modality)}</td>
+                        <td className="px-3 py-2 text-sm text-right text-gray-700">{row.repetitions}</td>
+                        <td className="px-3 py-2 text-sm text-right">
+                          <span className={row.aulasDadas === row.repetitions ? 'text-green-700 font-medium' : 'text-amber-700'}>
+                            {row.aulasDadas}/{row.repetitions}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-sm text-right text-gray-700">
+                          {row.valorOverride != null ? (
+                            <span className="text-amber-700" title="Valor customizado">
+                              {fmt.format(row.valorUnitEffective)}
+                            </span>
+                          ) : (
+                            fmt.format(row.valorUnitEffective)
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-sm text-right text-gray-700">{fmt.format(row.valorTotalPrevisto)}</td>
+                        <td className="px-3 py-2 text-sm text-right font-medium text-green-800">
+                          {fmt.format(row.valorTotalCalculado)}
+                        </td>
+                        <td className="px-3 py-2 text-sm">
+                          {editingOverrideId === row.id ? (
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={editingOverrideValue}
+                                onChange={(e) => setEditingOverrideValue(e.target.value)}
+                                className="w-24 px-2 py-1 border border-gray-300 rounded text-sm"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const v = parseFloat(editingOverrideValue.replace(',', '.'));
+                                  if (!Number.isNaN(v) && v > 0) handleSetOverride(row, v);
+                                }}
+                                disabled={savingId === row.id}
+                                className="px-2 py-1 bg-green-600 text-white rounded text-xs hover:bg-green-700 disabled:opacity-50"
+                              >
+                                {savingId === row.id ? '...' : 'Salvar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleClearOverride(row)}
+                                disabled={savingId === row.id}
+                                className="px-2 py-1 bg-gray-500 text-white rounded text-xs hover:bg-gray-600"
+                              >
+                                Remover
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingOverrideId(null);
+                                  setEditingOverrideValue('');
+                                }}
+                                className="px-2 py-1 border border-gray-300 rounded text-xs hover:bg-gray-100"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => startEditOverride(row)}
+                              className="text-orange-600 hover:text-orange-800 text-sm font-medium"
+                            >
+                              {row.valorOverride != null
+                                ? `Editar (${fmt.format(row.valorOverride)})`
+                                : 'Usar valor diferenciado'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {isExpanded && pendingOccurrences.length > 0 && (
+                        <tr className={row.source === 'transfer' ? 'bg-purple-50/50' : 'bg-red-50/50'}>
+                          <td colSpan={16} className="px-6 py-3">
+                            <div className="text-sm text-gray-700">
+                              <strong
+                                className={
+                                  row.source === 'transfer' ? 'text-purple-800' : 'text-red-800'
+                                }
+                              >
+                                {row.source === 'transfer'
+                                  ? `Aulas transferidas pendentes (${pendingOccurrences.length}):`
+                                  : `Aulas não contabilizadas (${pendingOccurrences.length}):`}
+                              </strong>
+                              <ul className="mt-2 space-y-1 list-disc list-inside">
+                                {pendingOccurrences.map((occ) => (
+                                  <li key={`${row.id}-${occ.date}-${occ.eventId || 'none'}`}>
+                                    <span className="font-medium">{occ.dateLabel}</span>
+                                    {' — '}
+                                    <span
+                                      className={
+                                        occ.isTransferred || occ.status === 'transferida'
+                                          ? 'text-purple-700 font-medium'
+                                          : occ.status === 'cancelado'
+                                            ? 'text-red-700'
+                                            : occ.status === 'agendado'
+                                              ? 'text-amber-700'
+                                              : 'text-gray-600'
+                                      }
+                                    >
+                                      {occ.statusLabel}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td className="px-4 py-2 text-sm text-right font-medium text-gray-900">
-                      {fmt.format(row.valorTotal)}
-                    </td>
-                    <td className="px-4 py-2 text-sm">
-                      {editingOverrideId === row.lesson.id ? (
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={editingOverrideValue}
-                            onChange={(e) => setEditingOverrideValue(e.target.value)}
-                            className="w-24 px-2 py-1 border border-gray-300 rounded text-sm"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const v = parseFloat(editingOverrideValue.replace(',', '.'));
-                              if (!Number.isNaN(v) && v > 0) handleSetOverride(row.lesson.id, v);
-                            }}
-                            disabled={savingId === row.lesson.id}
-                            className="px-2 py-1 bg-green-600 text-white rounded text-xs hover:bg-green-700 disabled:opacity-50"
-                          >
-                            {savingId === row.lesson.id ? '...' : 'Salvar'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleClearOverride(row.lesson.id)}
-                            disabled={savingId === row.lesson.id}
-                            className="px-2 py-1 bg-gray-500 text-white rounded text-xs hover:bg-gray-600"
-                          >
-                            Remover
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingOverrideId(null);
-                              setEditingOverrideValue('');
-                            }}
-                            className="px-2 py-1 border border-gray-300 rounded text-xs hover:bg-gray-100"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => startEditOverride(row)}
-                          className="text-orange-600 hover:text-orange-800 text-sm font-medium"
-                        >
-                          {row.valorOverride != null
-                            ? `Editar (${fmt.format(row.valorOverride)})`
-                            : 'Usar valor diferenciado'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                    </React.Fragment>
+                  );
+                })
               )}
             </tbody>
           </table>

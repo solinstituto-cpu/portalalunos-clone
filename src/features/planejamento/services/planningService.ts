@@ -23,6 +23,7 @@ import { supabase } from '../../../lib/supabase';
 import { uid } from '../../../lib/storage';
 import { getTeachers, getCourses, getTurmas, getDisciplinas, getRooms, getEvents, upsertEvent, deleteEvent, getHolidays, findHolidayBlockingDate } from '../../../lib/supabaseService';
 import { msToLocalYmd, planningDateFromDb } from '../utils/computeRecurrenceEndDate';
+import { getRecurrenceOccurrences } from '../utils/recurrenceOccurrences';
 
 /** UUID/texto: compara ignorando caixa e hífens (evita auto-conflito URL vs PostgREST). */
 function entityIdsEqual(a: unknown, b: unknown): boolean {
@@ -110,72 +111,6 @@ async function checkProfessorConflicts(
   }
 }
 
-// Gera as datas de cada ocorrência para aula recorrente (mesma lógica do Planejamento)
-function getRecurrenceOccurrences(lesson: PlanningLesson): { start: Date; end: Date }[] {
-  const startDate = new Date(lesson.date);
-  const [startHour, startMin] = (lesson.startTime || '08:00').split(':').map(Number);
-  const [endHour, endMin] = (lesson.endTime || '09:00').split(':').map(Number);
-  const occurrences: { start: Date; end: Date }[] = [];
-
-  const totalReps = lesson.repetitions ?? 1;
-  if (!lesson.hasRecurrence || totalReps <= 1) {
-    const start = new Date(startDate);
-    start.setHours(startHour, startMin, 0, 0);
-    const end = new Date(startDate);
-    end.setHours(endHour, endMin, 0, 0);
-    occurrences.push({ start, end });
-    return occurrences;
-  }
-
-  // Se não tiver dias selecionados, usa o dia da semana da data inicial (ex.: aula só às quartas)
-  const selectedDays = (lesson.weekDays?.length)
-    ? [...lesson.weekDays].sort((a, b) => a - b)
-    : [startDate.getDay()];
-  let currentWeek = new Date(startDate);
-  currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay());
-
-  const total = lesson.repetitions ?? 1;
-  const recurrenceType = lesson.recurrenceType || 'weekly';
-
-  if (recurrenceType === 'weekend' && selectedDays.includes(6) && selectedDays.includes(0)) {
-    let count = 0;
-    for (let rep = 0; rep < total + 160; rep++) {
-      for (const dayOfWeek of [6, 0]) {
-        const eventDate = new Date(currentWeek);
-        eventDate.setDate(currentWeek.getDate() + (dayOfWeek === 6 ? 6 : 7));
-        if (eventDate < new Date(startDate.toDateString())) continue;
-        const start = new Date(eventDate);
-        start.setHours(startHour, startMin, 0, 0);
-        const end = new Date(eventDate);
-        end.setHours(endHour, endMin, 0, 0);
-        occurrences.push({ start, end });
-        count++;
-        if (count >= total) return occurrences;
-      }
-      currentWeek.setDate(currentWeek.getDate() + 7);
-    }
-    return occurrences;
-  }
-
-  let count = 0;
-  for (let rep = 0; rep < total + 160; rep++) {
-    for (const dayOfWeek of selectedDays) {
-      const eventDate = new Date(currentWeek);
-      eventDate.setDate(currentWeek.getDate() + dayOfWeek);
-      if (eventDate < new Date(startDate.toDateString())) continue;
-      const start = new Date(eventDate);
-      start.setHours(startHour, startMin, 0, 0);
-      const end = new Date(eventDate);
-      end.setHours(endHour, endMin, 0, 0);
-      occurrences.push({ start, end });
-      count++;
-      if (count >= total) return occurrences;
-    }
-    currentWeek.setDate(currentWeek.getDate() + 7);
-  }
-  return occurrences;
-}
-
 // Cria um ou vários eventos na agenda (recorrência = várias ocorrências)
 async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerationSummary | null> {
   try {
@@ -194,6 +129,11 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerat
     const occurrences = getRecurrenceOccurrences(lesson);
     const holidays = await getHolidays();
     const agendaEvents = await getEvents();
+    let courseId = lesson.courseId;
+    if (!courseId && lesson.turmaId) {
+      const turmasList = await getTurmas();
+      courseId = turmasList.find((t) => t.id === lesson.turmaId)?.course_id;
+    }
     for (const { start, end } of occurrences) {
       const dateStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
       const blocked = findHolidayBlockingDate(dateStr, holidays);
@@ -229,7 +169,7 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerat
         end_time: end.toISOString(),
         modality,
         teacher_id: lesson.professorSelecionadoId,
-        course_id: lesson.courseId,
+        course_id: courseId,
         turma_id: lesson.turmaId,
         disciplina_id: lesson.disciplinaId,
         room_id: lesson.roomId,

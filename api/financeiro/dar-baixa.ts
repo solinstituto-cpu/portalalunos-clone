@@ -1,10 +1,31 @@
 /**
  * POST /api/financeiro/dar-baixa
- * Body: { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela }
+ * Baixa manual: { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela }
+ * Sincronizar boletos com Santander: { action: "sincronizar-boletos", days?, maxPending? }
  * Requer: Authorization Bearer (JWT) com role de staff (admin, funcionario, coordenador, etc.).
  */
 import { createClient } from '@supabase/supabase-js';
 import { requireStaff } from '../../server/lib/requireAuth.js';
+import { syncBoletoChargesAfterManualBaixa } from '../../server/lib/financeSettlement.js';
+import { loadSantanderConfig } from '../../server/lib/santander/config.js';
+import { syncPendingBoletoPaymentsWithBank } from '../../server/lib/santander/syncBoletoPayments.js';
+
+export const config = { maxDuration: 60 };
+
+function isCronAuthorized(req: Request): boolean {
+  const secret = (
+    process.env.BOLETO_SYNC_CRON_SECRET ||
+    process.env.CRON_SECRET ||
+    process.env.NOTIFICATION_CRON_SECRET ||
+    ''
+  ).trim();
+  if (!secret) return false;
+  const headerSecret = (req.headers.get('x-cron-secret') || '').trim();
+  if (headerSecret && headerSecret === secret) return true;
+  const auth = (req.headers.get('authorization') || '').trim();
+  if (auth === `Bearer ${secret}`) return true;
+  return false;
+}
 
 function addMonths(dateStr: string, months: number): string {
   const d = new Date(dateStr + 'T12:00:00');
@@ -34,7 +55,7 @@ function withCors(req: Request, body: object, status = 200): Response {
     headers: {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': allowedOrigin,
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
       Vary: 'Origin',
     },
@@ -85,6 +106,42 @@ async function hasStaffRoleByUserId(
   return STAFF_ROLES.includes(role);
 }
 
+async function handleSyncBoletos(req: Request, supabaseUrl: string, supabaseKey: string, options: { days?: number; maxPending?: number }): Promise<Response> {
+  const auth = requireStaff(req);
+  if (!auth.ok && !isCronAuthorized(req)) {
+    const fail = auth as { ok: false; status: number; body: { error: string } };
+    return withCors(req, fail.body, fail.status);
+  }
+  const cfg = loadSantanderConfig({ requireChargeFields: true });
+  if (!cfg.ok) {
+    return withCors(req, { error: cfg.error }, 503);
+  }
+  const supabase = createClient(supabaseUrl, supabaseKey);
+  try {
+    const result = await syncPendingBoletoPaymentsWithBank(supabase, cfg.config, options);
+    return withCors(req, { ok: true, ...result });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return withCors(req, { ok: false, error: msg }, 502);
+  }
+}
+
+/** Cron Vercel (GET) e staff (POST action) — reconcilia boletos com Santander. */
+export async function GET(req: Request): Promise<Response> {
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseKey) {
+    return withCors(req, { error: 'Supabase não configurado' }, 500);
+  }
+  const url = new URL(req.url);
+  const days = url.searchParams.get('days');
+  const maxPending = url.searchParams.get('maxPending');
+  return handleSyncBoletos(req, supabaseUrl, supabaseKey, {
+    days: days ? Number(days) : undefined,
+    maxPending: maxPending ? Number(maxPending) : undefined,
+  });
+}
+
 export async function POST(req: Request): Promise<Response> {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
@@ -93,12 +150,15 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   let body: {
+    action?: string;
+    days?: number;
+    maxPending?: number;
     enrollmentId?: string;
-    studentId: string;
-    parcelaNumero: number;
-    valorPago: number;
-    dataPagamento: string;
-    valorParcela: number;
+    studentId?: string;
+    parcelaNumero?: number;
+    valorPago?: number;
+    dataPagamento?: string;
+    valorParcela?: number;
     requesterUserId?: string | null;
   };
   try {
@@ -107,9 +167,11 @@ export async function POST(req: Request): Promise<Response> {
     return withCors(req, { error: 'Body JSON inválido' }, 400);
   }
 
+  const isSyncAction = body.action === 'sincronizar-boletos';
+
   // 1) Tenta autenticação JWT interna atual
   const auth = requireStaff(req);
-  if (!auth.ok) {
+  if (!auth.ok && !(isSyncAction && isCronAuthorized(req))) {
     // 2) Fallback seguro: token de sessão Supabase
     const staffBySupabase = await hasStaffRoleBySupabaseToken(req, supabaseUrl, supabaseKey);
     // 3) Fallback controlado para HostGator: valida requesterUserId no banco como staff
@@ -118,6 +180,13 @@ export async function POST(req: Request): Promise<Response> {
       const fail = auth as { ok: false; status: number; body: { error: string } };
       return withCors(req, fail.body, fail.status);
     }
+  }
+
+  if (isSyncAction) {
+    return handleSyncBoletos(req, supabaseUrl, supabaseKey, {
+      days: body.days,
+      maxPending: body.maxPending,
+    });
   }
 
   const { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela } = body;
@@ -180,6 +249,16 @@ export async function POST(req: Request): Promise<Response> {
   if (error) {
     return withCors(req, { error: error.message || 'Erro ao registrar baixa' }, 500);
   }
+
+  await syncBoletoChargesAfterManualBaixa(
+    supabase,
+    studentId,
+    enrollmentId || null,
+    parcelaNumero,
+    String(dataPagamento).slice(0, 10) + 'T12:00:00.000Z',
+    Number(valorPago)
+  );
+
   return withCors(req, { ok: true, payment: data });
 }
 
@@ -189,7 +268,7 @@ export async function OPTIONS(req: Request): Promise<Response> {
     status: 204,
     headers: {
       'Access-Control-Allow-Origin': allowedOrigin,
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
       'Access-Control-Max-Age': '86400',
       Vary: 'Origin',

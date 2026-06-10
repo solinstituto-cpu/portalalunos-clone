@@ -986,25 +986,27 @@ const EVENT_STATUS_TO_DB: Record<string, string> = {
   cancelado: 'cancelado',
 };
 
-export async function getEvents(): Promise<EventItem[]> {
-  const { data, error } = await supabase
-    .from('events')
-    .select('*')
-    .order('start_time');
-  
-  if (error) {
-    console.error('Erro ao carregar eventos:', error);
-    return [];
-  }
-  const rows = data || [];
-  return rows.map((row: any) => ({
-    ...row,
+function mapEventRow(row: Record<string, unknown>): EventItem {
+  const statusRaw = row.status as string;
+  return {
+    ...(row as EventItem),
     modality: row.type as EventItem['modality'],
-    online_link: row.meet_link,
-    recording_link: row.recording_link ?? undefined,
-    recurrence_series_id: row.recurrence_series_id ?? undefined,
-    status: (EVENT_STATUS_TO_FRONT[row.status] ?? row.status) as EventItem['status']
-  }));
+    online_link: row.meet_link as string | undefined,
+    recording_link: (row.recording_link as string | undefined) ?? undefined,
+    recurrence_series_id: (row.recurrence_series_id as string | null | undefined) ?? undefined,
+    status: (EVENT_STATUS_TO_FRONT[statusRaw] ?? statusRaw) as EventItem['status'],
+  };
+}
+
+/** Todos os eventos da agenda (paginação automática — PostgREST limita ~1000 por requisição). */
+export async function getEvents(): Promise<EventItem[]> {
+  const rows = await fetchAllWithPagination<Record<string, unknown>>(
+    'events',
+    '*',
+    'start_time',
+    true
+  );
+  return rows.map(mapEventRow);
 }
 
 /** Monta o payload para a tabela events: colunas type e meet_link (não modality/online_link); status em inglês. */
@@ -1242,6 +1244,41 @@ export async function clearPlanningLessonFinanceOverride(planningLessonId: strin
     return { ok: false, error: error.message };
   }
   return { ok: true };
+}
+
+/** Chaves de override para itens vindos da Agenda (sem planejamento). */
+export function agendaFinanceStorageKey(eventId: string): string {
+  return `agenda:${eventId}`;
+}
+
+export function agendaSeriesFinanceStorageKey(seriesId: string): string {
+  return `agenda-series:${seriesId}`;
+}
+
+export function transferFinanceStorageKey(lessonId: string, substituteTeacherId: string): string {
+  return `transfer:${lessonId}:${substituteTeacherId}`;
+}
+
+/** Carrega overrides de agenda (chaves agenda:… ou agenda-series:…). */
+export async function getAgendaFinanceOverrides(storageKeys: string[]): Promise<Record<string, number>> {
+  if (storageKeys.length === 0) return {};
+  const raw = await getPlanningLessonFinanceOverrides(storageKeys);
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    out[key] = value;
+  }
+  return out;
+}
+
+export async function setAgendaFinanceOverride(
+  storageKey: string,
+  valorOverride: number
+): Promise<{ ok: boolean; error?: string }> {
+  return setPlanningLessonFinanceOverride(storageKey, valorOverride);
+}
+
+export async function clearAgendaFinanceOverride(storageKey: string): Promise<{ ok: boolean; error?: string }> {
+  return clearPlanningLessonFinanceOverride(storageKey);
 }
 
 // =============================================================================
@@ -1756,34 +1793,64 @@ export interface ExamQuestionRow {
   difficulty?: string;
   image_url?: string | null;
 }
+function mapExamQuestionDbRowOptions(r: { options?: unknown }): ExamQuestionRow {
+  return {
+    ...(r as ExamQuestionRow),
+    options: Array.isArray(r.options) ? r.options : [],
+  };
+}
+
+/** Carrega todas as linhas de exam_questions com paginação (evita teto ~1000 do PostgREST). */
+async function fetchAllExamQuestionDbRows(options?: {
+  disciplinaId?: string;
+  disciplinaIds?: string[];
+  orderAscending?: boolean;
+}): Promise<ExamQuestionDbRow[]> {
+  let from = 0;
+  const all: ExamQuestionDbRow[] = [];
+  const ascending = options?.orderAscending ?? false;
+
+  while (true) {
+    const to = from + SUPABASE_PAGE_SIZE - 1;
+    let query = supabase
+      .from('exam_questions')
+      .select('*')
+      .order('created_at', { ascending });
+    if (options?.disciplinaId) {
+      query = query.eq('disciplina_id', options.disciplinaId);
+    } else if (options?.disciplinaIds?.length) {
+      query = query.in('disciplina_id', options.disciplinaIds);
+    }
+    const { data, error } = await query.range(from, to);
+    if (error) {
+      console.error(`Erro ao carregar exam_questions (offset ${from}):`, error);
+      return all;
+    }
+    const page = (data || []) as ExamQuestionDbRow[];
+    all.push(...page);
+    if (page.length < SUPABASE_PAGE_SIZE) break;
+    from += SUPABASE_PAGE_SIZE;
+  }
+  return all;
+}
+
 export async function getQuestionsByDisciplina(disciplinaId: string): Promise<ExamQuestionRow[]> {
-  const { data, error } = await supabase
-    .from('exam_questions')
-    .select('*')
-    .eq('disciplina_id', disciplinaId);
-  if (error) { console.error('Erro ao carregar questões:', error); return []; }
-  return (data || []).map((r: { options?: unknown }) => ({
-    ...r,
-    options: Array.isArray(r.options) ? r.options : []
-  })) as ExamQuestionRow[];
+  const rows = await fetchAllExamQuestionDbRows({ disciplinaId, orderAscending: true });
+  return rows.map(mapExamQuestionDbRowOptions);
 }
 
 /** Questões do banco para várias disciplinas (pool de prova por turma), sem duplicar por `id`. */
 export async function getExamQuestionsForDisciplinaPool(disciplinaIds: string[]): Promise<ExamQuestionRow[]> {
   const uniq = [...new Set((disciplinaIds || []).filter(Boolean))];
   if (uniq.length === 0) return [];
-  if (uniq.length === 1) return getQuestionsByDisciplina(uniq[0]);
-  const { data, error } = await supabase.from('exam_questions').select('*').in('disciplina_id', uniq);
-  if (error) {
-    console.error('Erro ao carregar questões (pool):', error);
-    return [];
-  }
-  const rows = (data || []).map((r: { options?: unknown }) => ({
-    ...r,
-    options: Array.isArray(r.options) ? r.options : []
-  })) as ExamQuestionRow[];
+  const rows = await fetchAllExamQuestionDbRows({
+    disciplinaId: uniq.length === 1 ? uniq[0] : undefined,
+    disciplinaIds: uniq.length > 1 ? uniq : undefined,
+    orderAscending: true,
+  });
+  const mapped = rows.map(mapExamQuestionDbRowOptions);
   const seen = new Set<string>();
-  return rows.filter((r) => {
+  return mapped.filter((r) => {
     if (seen.has(r.id)) return false;
     seen.add(r.id);
     return true;
@@ -1847,9 +1914,8 @@ function mapExamQuestionRowToItem(r: ExamQuestionDbRow): QuestionItemForExam {
 
 /** Buscar todas as questões do banco (para a aba Banco de Questões na Gestão de Provas) */
 export async function getAllExamQuestions(): Promise<QuestionItemForExam[]> {
-  const { data, error } = await supabase.from('exam_questions').select('*').order('created_at', { ascending: false });
-  if (error) { console.error('Erro ao carregar questões:', error); return []; }
-  return (data || []).map((r: ExamQuestionDbRow) => mapExamQuestionRowToItem(r));
+  const rows = await fetchAllExamQuestionDbRows({ orderAscending: false });
+  return rows.map((r) => mapExamQuestionRowToItem(r));
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -2046,11 +2112,19 @@ export async function saveStudentExamAttempt(row: {
 /** Buscar questões por lista de IDs (mesma ordem pode ser reconstruída no front) */
 export async function getExamQuestionsByIds(ids: string[]): Promise<ExamQuestionRow[]> {
   if (!ids || ids.length === 0) return [];
-  const { data, error } = await supabase.from('exam_questions').select('*').in('id', ids);
-  if (error) { console.error('Erro ao carregar questões por ids:', error); return []; }
-  const rows = (data || []) as ExamQuestionRow[];
-  const orderMap = new Map(ids.map((id, i) => [id, i]));
-  return rows.slice().sort((a, b) => (orderMap.get(a.id) ?? 999) - (orderMap.get(b.id) ?? 999));
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  const all: ExamQuestionRow[] = [];
+  for (let i = 0; i < uniqueIds.length; i += SUPABASE_IN_BATCH_SIZE) {
+    const batch = uniqueIds.slice(i, i + SUPABASE_IN_BATCH_SIZE);
+    const { data, error } = await supabase.from('exam_questions').select('*').in('id', batch);
+    if (error) {
+      console.error('Erro ao carregar questões por ids:', error);
+      continue;
+    }
+    all.push(...((data || []) as ExamQuestionRow[]).map(mapExamQuestionDbRowOptions));
+  }
+  const orderMap = new Map(ids.map((id, idx) => [id, idx]));
+  return all.slice().sort((a, b) => (orderMap.get(a.id) ?? 999) - (orderMap.get(b.id) ?? 999));
 }
 
 export async function upsertExam(exam: Partial<ExamItem>): Promise<ExamItem | null> {
@@ -2421,6 +2495,63 @@ function newAttendanceId(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)).replace('y', () => (Math.floor(Math.random() * 4) + 8).toString(16));
 }
 
+/** Marca evento como "Aula dada" após lançamento de frequência (não altera canceladas). */
+export async function markEventAsLessonGivenOnAttendance(eventId: string): Promise<void> {
+  if (!eventId) return;
+  const { data: event, error } = await supabase
+    .from('events')
+    .select('status')
+    .eq('id', eventId)
+    .maybeSingle();
+  if (error || !event) return;
+  const s = String((event as { status?: string }).status || '').toLowerCase();
+  if (s === 'cancelado' || s === 'cancelled' || s === 'concluido' || s === 'completed') return;
+  const { error: updateError } = await supabase
+    .from('events')
+    .update({ status: 'concluido' })
+    .eq('id', eventId);
+  if (updateError) console.error('Erro ao marcar aula como dada:', updateError);
+}
+
+export async function markEventsAsLessonGivenOnAttendance(eventIds: string[]): Promise<void> {
+  const ids = Array.from(new Set((eventIds || []).filter(Boolean)));
+  await Promise.all(ids.map((id) => markEventAsLessonGivenOnAttendance(id)));
+}
+
+/** Reverte para "Agendada" quando não resta frequência e o status era "Aula dada". */
+export async function revertEventLessonGivenIfNoAttendance(eventId: string): Promise<void> {
+  if (!eventId) return;
+  const { count, error: countError } = await supabase
+    .from('attendance')
+    .select('id', { count: 'exact', head: true })
+    .eq('event_id', eventId);
+  if (countError) {
+    console.error('Erro ao verificar frequência do evento:', countError);
+    return;
+  }
+  if ((count ?? 0) > 0) return;
+
+  const { data: event, error } = await supabase
+    .from('events')
+    .select('status')
+    .eq('id', eventId)
+    .maybeSingle();
+  if (error || !event) return;
+  const s = String((event as { status?: string }).status || '').toLowerCase();
+  if (s !== 'concluido' && s !== 'completed') return;
+
+  const { error: updateError } = await supabase
+    .from('events')
+    .update({ status: 'agendado' })
+    .eq('id', eventId);
+  if (updateError) console.error('Erro ao reverter status da aula:', updateError);
+}
+
+export async function revertEventsLessonGivenIfNoAttendance(eventIds: string[]): Promise<void> {
+  const ids = Array.from(new Set((eventIds || []).filter(Boolean)));
+  await Promise.all(ids.map((id) => revertEventLessonGivenIfNoAttendance(id)));
+}
+
 export async function upsertAttendance(attendance: Partial<AttendanceItem>): Promise<AttendanceItem | null> {
   if (attendance.id) {
     const { data, error } = await supabase
@@ -2430,6 +2561,7 @@ export async function upsertAttendance(attendance: Partial<AttendanceItem>): Pro
       .select()
       .single();
     if (error) { console.error('Erro ao atualizar frequência:', error); return null; }
+    if (attendance.event_id) await markEventAsLessonGivenOnAttendance(attendance.event_id);
     return data;
   } else {
     const row = { ...attendance, id: attendance.id || newAttendanceId() };
@@ -2439,13 +2571,15 @@ export async function upsertAttendance(attendance: Partial<AttendanceItem>): Pro
       .select()
       .single();
     if (error) { console.error('Erro ao registrar frequência:', error); return null; }
+    if (attendance.event_id) await markEventAsLessonGivenOnAttendance(attendance.event_id);
     return data;
   }
 }
 
 export async function upsertAttendanceBatch(attendances: Partial<AttendanceItem>[]): Promise<boolean> {
   let success = true;
-  
+  const savedEventIds = new Set<string>();
+
   for (const attendance of attendances) {
     // Se já tem id, é um update direto
     if (attendance.id) {
@@ -2456,10 +2590,12 @@ export async function upsertAttendanceBatch(attendances: Partial<AttendanceItem>
       if (error) {
         console.error('Erro ao atualizar frequência:', error);
         success = false;
+      } else if (attendance.event_id) {
+        savedEventIds.add(attendance.event_id);
       }
       continue;
     }
-    
+
     // Se não tem id, verificar se já existe registro para event_id + student_id
     if (attendance.event_id && attendance.student_id) {
       const { data: existing } = await supabase
@@ -2478,6 +2614,8 @@ export async function upsertAttendanceBatch(attendances: Partial<AttendanceItem>
         if (error) {
           console.error('Erro ao atualizar frequência existente:', error);
           success = false;
+        } else if (attendance.event_id) {
+          savedEventIds.add(attendance.event_id);
         }
       } else {
         // Insert novo registro
@@ -2487,6 +2625,8 @@ export async function upsertAttendanceBatch(attendances: Partial<AttendanceItem>
         if (error) {
           console.error('Erro ao inserir frequência:', error);
           success = false;
+        } else if (attendance.event_id) {
+          savedEventIds.add(attendance.event_id);
         }
       }
     } else {
@@ -2497,16 +2637,27 @@ export async function upsertAttendanceBatch(attendances: Partial<AttendanceItem>
       if (error) {
         console.error('Erro ao inserir frequência:', error);
         success = false;
+      } else if (attendance.event_id) {
+        savedEventIds.add(attendance.event_id);
       }
     }
   }
-  
+
+  if (savedEventIds.size > 0) {
+    await markEventsAsLessonGivenOnAttendance(Array.from(savedEventIds));
+  }
+
   return success;
 }
 
 export async function deleteAttendance(id: string): Promise<boolean> {
+  const { data: row } = await supabase.from('attendance').select('event_id').eq('id', id).maybeSingle();
+  const eventId = (row as { event_id?: string } | null)?.event_id;
+
   const { error } = await supabase.from('attendance').delete().eq('id', id);
   if (error) { console.error('Erro ao deletar frequência:', error); return false; }
+
+  if (eventId) await revertEventLessonGivenIfNoAttendance(eventId);
   return true;
 }
 
@@ -2518,6 +2669,7 @@ export async function deleteAttendanceByEventId(eventId: string): Promise<boolea
     console.error('Erro ao remover frequências do evento:', error);
     return false;
   }
+  await revertEventLessonGivenIfNoAttendance(eventId);
   return true;
 }
 
@@ -2529,6 +2681,7 @@ export async function deleteAttendanceByEventIds(eventIds: string[]): Promise<bo
     console.error('Erro ao remover frequências dos eventos:', error);
     return false;
   }
+  await revertEventsLessonGivenIfNoAttendance(ids);
   return true;
 }
 
