@@ -7,6 +7,7 @@ import { inferPixDictKeyType } from './pixKeyType.js';
 import { buildPixTxid, type CreateSantanderPixInput, type CreateSantanderPixResult } from './pixCob.js';
 import { buildSantanderBillId, extractPixEmvFromPayload, isPixEmvCopiaECola } from './pixEmv.js';
 import { buildBankSlipIds } from './bankSlipIds.js';
+import { safeSantanderAddressText, SANTANDER_PAYER_ADDRESS_LIMITS } from './addressText.js';
 
 function formatDateYmd(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -16,11 +17,6 @@ function formatZipCodeBR(raw: string | null | undefined): string {
   const digits = (raw || '').replace(/\D/g, '');
   const padded = digits.length >= 8 ? digits.slice(0, 8) : '01001000';
   return `${padded.slice(0, 5)}-${padded.slice(5, 8)}`;
-}
-
-function safeAddressText(value: string | null | undefined, fallback: string, maxLen = 40): string {
-  const v = (value || '').trim();
-  return (v || fallback).slice(0, maxLen);
 }
 
 function normalizeDictKey(pixKey: string, pixType: string): string {
@@ -113,16 +109,17 @@ export async function createSantanderPixCollection(
         'Cadastre o CPF do aluno antes de tentar novamente.'
     );
   }
-  const payerName = (input.studentName || 'Pagador').slice(0, 40);
+  const limits = SANTANDER_PAYER_ADDRESS_LIMITS;
+  const payerName = safeSantanderAddressText(input.studentName, 'Pagador', limits.name);
   const pixType = inferPixDictKeyType(config.pixKey);
   const dictKey = normalizeDictKey(config.pixKey, pixType);
 
-  const street = safeAddressText(input.streetName, 'Rua Sem Nome', 36);
-  const streetNum = safeAddressText(input.streetNumber, 'S/N', 6);
-  const fullAddress = safeAddressText(`${street}, ${streetNum}`, 'Rua Sem Nome, S/N', 40);
-  const neighborhood = safeAddressText(input.neighborhood, 'Centro', 30);
-  const city = safeAddressText(input.city, 'Sao Paulo', 30);
-  const state = safeAddressText(input.state, 'SP', 2).toUpperCase();
+  const streetNum = safeSantanderAddressText(input.streetNumber, 'S/N', 6);
+  const street = safeSantanderAddressText(input.streetName, 'Rua Sem Nome', limits.address - streetNum.length - 2);
+  const fullAddress = safeSantanderAddressText(`${street}, ${streetNum}`, 'Rua Sem Nome, S/N', limits.address);
+  const neighborhood = safeSantanderAddressText(input.neighborhood, 'Centro', limits.neighborhood);
+  const city = safeSantanderAddressText(input.city, 'Sao Paulo', limits.city);
+  const state = safeSantanderAddressText(input.state, 'SP', limits.state).toUpperCase();
   const zipCode = formatZipCodeBR(input.zipCode);
 
   const body: Record<string, unknown> = {

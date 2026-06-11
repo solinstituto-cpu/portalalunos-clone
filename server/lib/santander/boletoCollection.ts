@@ -5,6 +5,7 @@ import { formatSantanderApiError } from './errors.js';
 import { santanderHttpsRequest } from './https.js';
 import { buildSantanderBillId } from './pixEmv.js';
 import { buildBankSlipIds } from './bankSlipIds.js';
+import { safeSantanderAddressText, SANTANDER_PAYER_ADDRESS_LIMITS } from './addressText.js';
 
 function formatDateYmd(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -115,8 +116,16 @@ export async function createSantanderBoleto(
         'Cadastre o CPF do aluno antes de tentar novamente.'
     );
   }
-  const payerName = (input.studentName || 'Pagador').slice(0, 40);
+  const limits = SANTANDER_PAYER_ADDRESS_LIMITS;
+  const payerName = safeSantanderAddressText(input.studentName, 'Pagador', limits.name);
   const zip = (input.zipCode || '').replace(/\D/g, '').padStart(8, '0').slice(0, 8);
+  const streetNum = safeSantanderAddressText(input.streetNumber, 'S/N', 6);
+  const street = safeSantanderAddressText(input.streetName, 'Nao informado', limits.address - streetNum.length - 2);
+  const fullAddress = safeSantanderAddressText(
+    input.streetName ? `${street}, ${streetNum}` : street,
+    'Nao informado',
+    limits.address
+  );
 
   const body: Record<string, unknown> = {
     environment: config.billingEnvironment,
@@ -133,10 +142,10 @@ export async function createSantanderBoleto(
       name: payerName,
       documentType: 'CPF',
       documentNumber: payerDoc,
-      address: input.streetName?.slice(0, 40) || 'Nao informado',
-      neighborhood: input.neighborhood?.slice(0, 30) || 'Centro',
-      city: input.city?.slice(0, 30) || 'Sao Paulo',
-      state: (input.state || 'SP').slice(0, 2),
+      address: fullAddress,
+      neighborhood: safeSantanderAddressText(input.neighborhood, 'Centro', limits.neighborhood),
+      city: safeSantanderAddressText(input.city, 'Sao Paulo', limits.city),
+      state: safeSantanderAddressText(input.state, 'SP', limits.state).toUpperCase(),
       zipCode: `${zip.slice(0, 5)}-${zip.slice(5, 8)}`,
     },
     beneficiary: {
