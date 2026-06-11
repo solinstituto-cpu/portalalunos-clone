@@ -66,6 +66,77 @@ function formatDateNum(ts: number | undefined): string {
 
 type FinanceRowSource = 'planning' | 'agenda' | 'transfer';
 
+function originLabel(source: FinanceRowSource): string {
+  if (source === 'agenda') return 'Agenda';
+  if (source === 'transfer') return 'Aula transferida';
+  return 'Planejamento';
+}
+
+function formatEventTime(ev: EventItem | undefined): string {
+  if (!ev?.start_time) return '—';
+  const start = new Date(ev.start_time);
+  const end = ev.end_time ? new Date(ev.end_time) : null;
+  const fmtTime = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (end && !Number.isNaN(end.getTime())) return `${fmtTime(start)} - ${fmtTime(end)}`;
+  return fmtTime(start);
+}
+
+function findEventForOccurrence(
+  row: FinanceRow,
+  occ: ClassOccurrenceStatus,
+  allEvents: EventItem[]
+): EventItem | undefined {
+  if (!occ.eventId) return undefined;
+  const fromRow = row.agendaEvents?.find((e) => e.id === occ.eventId);
+  if (fromRow) return fromRow;
+  return allEvents.find((e) => e.id === occ.eventId);
+}
+
+interface FinanceExportDetailRow {
+  origin: string;
+  date: string;
+  time: string;
+  title: string;
+  courseName: string;
+  disciplinaName: string;
+  turmaName: string;
+  professorName: string;
+  modality: string;
+  status: string;
+  valorUnit: number;
+  valorCalculado: number;
+  isGiven: boolean;
+}
+
+function buildFinanceExportDetailRows(rows: FinanceRow[], allEvents: EventItem[]): FinanceExportDetailRow[] {
+  const out: FinanceExportDetailRow[] = [];
+  for (const row of rows) {
+    for (const occ of row.occurrences) {
+      const ev = findEventForOccurrence(row, occ, allEvents);
+      out.push({
+        origin: originLabel(row.source),
+        date: occ.dateLabel,
+        time: formatEventTime(ev),
+        title: row.title || '',
+        courseName: row.courseName || '',
+        disciplinaName: row.disciplinaName || '',
+        turmaName: row.turmaName || '',
+        professorName: row.professorName || '',
+        modality: modalityLabel(row.modality),
+        status: occ.statusLabel,
+        valorUnit: row.valorUnitEffective,
+        valorCalculado: occ.isGiven ? row.valorUnitEffective : 0,
+        isGiven: occ.isGiven,
+      });
+    }
+  }
+  return out.sort((a, b) => {
+    const [da, ma, ya] = a.date.split('/').map(Number);
+    const [db, mb, yb] = b.date.split('/').map(Number);
+    return new Date(ya, ma - 1, da).getTime() - new Date(yb, mb - 1, db).getTime();
+  });
+}
+
 interface FinanceRow {
   id: string;
   overrideKey: string;
@@ -503,50 +574,52 @@ export default function PlanejamentoFinanceiroPage() {
 
   const exportCSV = () => {
     const BOM = '\uFEFF';
+    const detailRows = buildFinanceExportDetailRows(filteredRows, events);
     const headers = [
       'Origem',
-      'Data inicial',
-      'Data final',
+      'Data',
+      'Hora',
       'Título',
       'Curso',
       'Disciplina',
       'Turma',
       'Professor',
-      'Modalidade',
-      'Nº aulas previstas',
-      'Aulas dadas',
-      'Aulas não dadas',
-      'Valor unit.',
-      'Total previsto',
-      'Total calculado',
+      'Tipo de aula',
+      'Status (agenda)',
+      'Valor unit. professor',
+      'Valor calculado',
+      'Conta no cálculo',
     ];
-    const originLabel = (source: FinanceRowSource) => {
-      if (source === 'agenda') return 'Agenda';
-      if (source === 'transfer') return 'Aula transferida';
-      return 'Planejamento';
-    };
-    const dataRows = filteredRows.map((r) => [
-      originLabel(r.source),
-      formatDateNum(r.date),
-      formatDateNum(r.endDate),
-      r.title || '',
-      r.courseName || '',
-      r.disciplinaName || '',
-      r.turmaName || '',
-      r.professorName || '',
-      modalityLabel(r.modality),
-      String(r.repetitions),
-      String(r.aulasDadas),
-      String(r.aulasNaoDadas),
-      fmt.format(r.valorUnitEffective),
-      fmt.format(r.valorTotalPrevisto),
-      fmt.format(r.valorTotalCalculado),
+    const dataRows = detailRows.map((r) => [
+      r.origin,
+      r.date,
+      r.time,
+      r.title,
+      r.courseName,
+      r.disciplinaName,
+      r.turmaName,
+      r.professorName,
+      r.modality,
+      r.status,
+      fmt.format(r.valorUnit),
+      r.isGiven ? fmt.format(r.valorCalculado) : '0,00',
+      r.isGiven ? 'Sim' : 'Não',
     ]);
+    const summaryRows = [
+      [],
+      ['Resumo do período filtrado'],
+      ['Total previsto', fmt.format(totalPrevisto)],
+      ['Total calculado (aulas dadas)', fmt.format(totalCalculado)],
+      ['Aulas exportadas', String(detailRows.length)],
+      ['Aulas dadas', String(detailRows.filter((r) => r.isGiven).length)],
+    ];
     const csv =
       BOM +
-      [headers.join(';'), ...dataRows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'))].join(
-        '\r\n'
-      );
+      [
+        headers.join(';'),
+        ...dataRows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')),
+        ...summaryRows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')),
+      ].join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
@@ -556,79 +629,99 @@ export default function PlanejamentoFinanceiroPage() {
   };
 
   const exportPDF = () => {
-    const doc = new jsPDF();
+    const doc = new jsPDF({ orientation: 'landscape' });
     const pageW = doc.internal.pageSize.width;
-    const margin = 14;
-    let y = 20;
+    const pageH = doc.internal.pageSize.height;
+    const margin = 10;
+    let y = 18;
+    const detailRows = buildFinanceExportDetailRows(filteredRows, events);
 
     doc.setFillColor(30, 64, 175);
-    doc.rect(0, 0, pageW, 38, 'F');
+    doc.rect(0, 0, pageW, 32, 'F');
     doc.setFillColor(59, 130, 246);
-    doc.rect(0, 38, pageW, 4, 'F');
+    doc.rect(0, 32, pageW, 3, 'F');
     doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
+    doc.setFontSize(16);
     doc.setFont('helvetica', 'bold');
-    doc.text('Planejamento Financeiro', pageW / 2, 18, { align: 'center' });
-    doc.setFontSize(10);
+    doc.text('Planejamento Financeiro', pageW / 2, 14, { align: 'center' });
+    doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.text(
-      `Relatório · ${filterDataInicial || '—'} a ${filterDataFinal || '—'} · Previsto: R$ ${fmt.format(totalPrevisto)} · Calculado: R$ ${fmt.format(totalCalculado)}`,
+      `Período: ${filterDataInicial || '—'} a ${filterDataFinal || '—'} · Previsto: R$ ${fmt.format(totalPrevisto)} · Calculado: R$ ${fmt.format(totalCalculado)}`,
       pageW / 2,
-      28,
+      22,
       { align: 'center' }
     );
-    doc.setFontSize(8);
-    doc.text(`Gerado em ${new Date().toLocaleString('pt-BR')}`, margin, 35);
+    doc.setFontSize(7);
+    doc.text(`Gerado em ${new Date().toLocaleString('pt-BR')}`, margin, 29);
 
-    y = 52;
+    y = 42;
     doc.setTextColor(0, 0, 0);
-    doc.setFontSize(10);
+    doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.text(`Total previsto: R$ ${fmt.format(totalPrevisto)}`, margin, y);
-    y += 6;
-    doc.text(`Total calculado (aulas dadas): R$ ${fmt.format(totalCalculado)}`, margin, y);
-    y += 10;
+    doc.text(`Total calculado: R$ ${fmt.format(totalCalculado)}`, margin + 95, y);
+    doc.text(`Aulas: ${detailRows.length} (${detailRows.filter((r) => r.isGiven).length} dadas)`, margin + 190, y);
+    y += 8;
 
-    const colWidths = [14, 20, 20, 24, 18, 18, 16, 18, 12, 10, 10, 16, 16];
-    const headers = ['Orig.', 'Data ini.', 'Data fim', 'Título', 'Curso', 'Disciplina', 'Turma', 'Professor', 'Mod.', 'Nº', 'Dadas', 'Prev.', 'Calc.'];
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'bold');
-    doc.setFillColor(248, 250, 252);
-    doc.rect(margin, y - 4, pageW - 2 * margin, 8, 'F');
-    let x = margin;
-    headers.forEach((h, i) => {
-      doc.text(h.slice(0, 10), x + 2, y + 2);
-      x += colWidths[i];
-    });
-    y += 10;
-    doc.setFont('helvetica', 'normal');
+    const colWidths = [16, 18, 22, 34, 22, 22, 20, 26, 16, 28, 18, 18];
+    const headers = [
+      'Origem',
+      'Data',
+      'Hora',
+      'Título',
+      'Curso',
+      'Disciplina',
+      'Turma',
+      'Professor',
+      'Tipo',
+      'Status',
+      'Valor unit.',
+      'Calc.',
+    ];
 
-    filteredRows.forEach((r) => {
-      if (y > 270) {
-        doc.addPage();
-        y = 20;
-      }
-      const cells = [
-        r.source === 'agenda' ? 'Agenda' : r.source === 'transfer' ? 'Transf.' : 'Plan.',
-        formatDateNum(r.date),
-        formatDateNum(r.endDate),
-        (r.title || '').slice(0, 16),
-        (r.courseName || '—').slice(0, 10),
-        (r.disciplinaName || '—').slice(0, 10),
-        (r.turmaName || '—').slice(0, 10),
-        (r.professorName || '—').slice(0, 10),
-        modalityLabel(r.modality).slice(0, 6),
-        String(r.repetitions),
-        String(r.aulasDadas),
-        fmt.format(r.valorTotalPrevisto),
-        fmt.format(r.valorTotalCalculado),
-      ];
-      x = margin;
-      cells.forEach((cell, i) => {
-        doc.text(cell, x + 2, y + 2);
+    const drawTableHeader = () => {
+      doc.setFontSize(6.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setFillColor(248, 250, 252);
+      doc.rect(margin, y - 3, pageW - 2 * margin, 7, 'F');
+      let x = margin;
+      headers.forEach((h, i) => {
+        doc.text(h, x + 1, y + 1);
         x += colWidths[i];
       });
-      y += 7;
+      y += 8;
+      doc.setFont('helvetica', 'normal');
+    };
+
+    drawTableHeader();
+
+    detailRows.forEach((r) => {
+      if (y > pageH - 14) {
+        doc.addPage();
+        y = 14;
+        drawTableHeader();
+      }
+      const cells = [
+        r.origin.slice(0, 12),
+        r.date,
+        r.time.slice(0, 14),
+        r.title.slice(0, 22),
+        r.courseName.slice(0, 14),
+        r.disciplinaName.slice(0, 14),
+        r.turmaName.slice(0, 12),
+        r.professorName.slice(0, 18),
+        r.modality.slice(0, 8),
+        r.status.slice(0, 20),
+        fmt.format(r.valorUnit),
+        r.isGiven ? fmt.format(r.valorCalculado) : '—',
+      ];
+      let x = margin;
+      cells.forEach((cell, i) => {
+        doc.text(cell, x + 1, y + 1);
+        x += colWidths[i];
+      });
+      y += 6;
     });
 
     doc.save(`planejamento_financeiro_${new Date().toISOString().slice(0, 10)}.pdf`);
