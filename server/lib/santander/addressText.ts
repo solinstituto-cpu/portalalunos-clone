@@ -11,13 +11,26 @@ export function stripAccents(value: string): string {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
+function toSantanderAlphanumeric(value: string): string {
+  return value
+    .replace(/[^a-zA-Z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** Texto de endereço aceito pelo Santander: sem acentos e truncado. */
 export function safeSantanderAddressText(
   value: string | null | undefined,
   fallback: string,
-  maxLen: number
+  maxLen: number,
+  options?: { alphanumericOnly?: boolean }
 ): string {
   const raw = stripAccents((value || '').trim() || fallback);
-  const out = raw.slice(0, maxLen).trim();
-  return out || stripAccents(fallback).slice(0, maxLen);
+  const normalized = options?.alphanumericOnly ? toSantanderAlphanumeric(raw) : raw;
+  const out = normalized.slice(0, maxLen).trim();
+  if (out) return out;
+
+  const fbRaw = stripAccents(fallback);
+  const fb = options?.alphanumericOnly ? toSantanderAlphanumeric(fbRaw) : fbRaw;
+  return fb.slice(0, maxLen).trim() || 'Centro';
 }

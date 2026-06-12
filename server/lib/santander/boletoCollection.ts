@@ -143,7 +143,9 @@ export async function createSantanderBoleto(
       documentType: 'CPF',
       documentNumber: payerDoc,
       address: fullAddress,
-      neighborhood: safeSantanderAddressText(input.neighborhood, 'Centro', limits.neighborhood),
+      neighborhood: safeSantanderAddressText(input.neighborhood, 'Centro', limits.neighborhood, {
+        alphanumericOnly: true,
+      }),
       city: safeSantanderAddressText(input.city, 'Sao Paulo', limits.city),
       state: safeSantanderAddressText(input.state, 'SP', limits.state).toUpperCase(),
       zipCode: `${zip.slice(0, 5)}-${zip.slice(5, 8)}`,

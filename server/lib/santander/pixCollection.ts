@@ -117,7 +117,9 @@ export async function createSantanderPixCollection(
   const streetNum = safeSantanderAddressText(input.streetNumber, 'S/N', 6);
   const street = safeSantanderAddressText(input.streetName, 'Rua Sem Nome', limits.address - streetNum.length - 2);
   const fullAddress = safeSantanderAddressText(`${street}, ${streetNum}`, 'Rua Sem Nome, S/N', limits.address);
-  const neighborhood = safeSantanderAddressText(input.neighborhood, 'Centro', limits.neighborhood);
+  const neighborhood = safeSantanderAddressText(input.neighborhood, 'Centro', limits.neighborhood, {
+    alphanumericOnly: true,
+  });
   const city = safeSantanderAddressText(input.city, 'Sao Paulo', limits.city);
   const state = safeSantanderAddressText(input.state, 'SP', limits.state).toUpperCase();
   const zipCode = formatZipCodeBR(input.zipCode);
