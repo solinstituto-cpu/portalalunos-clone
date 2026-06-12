@@ -308,66 +308,31 @@ export function mergeStudentGradeSummaryWithManualProva(
 }
 
 export async function calculateStudentGrade(studentId: string, disciplinaId: string): Promise<StudentGradeSummary | null> {
-  // Tentar usar a função do banco
-  const { data, error } = await supabase.rpc('calculate_student_grade', {
-    p_student_id: studentId,
-    p_disciplina_id: disciplinaId
-  });
+  // Cálculo no app (turma_exams, student_exam_attempts, grades, practical_grades, exercise_bonuses).
+  // A RPC legada referencia exam_submissions/exams, que não existem neste projeto.
+  return calculateStudentGradeFallback(studentId, disciplinaId);
+}
 
-  if (error) {
-    console.error('Erro ao calcular média (RPC):', error);
-    // Fallback: calcular no frontend
-    return calculateStudentGradeFallback(studentId, disciplinaId);
-  }
-
-  const resultArray = data as unknown as any[];
-  if (!resultArray || resultArray.length === 0) return null;
-
-  const result = resultArray[0];
-  // Não confiar no nota_prova da RPC (pode vir 0 em cenários legados);
-  // sempre resolver pela mesma fonte usada no fallback.
-  const notaProvaRaw = await getProvaGradeForStudentDisciplina(studentId, disciplinaId);
-  const notaProvaEfetiva = notaProvaRaw ?? 0;
-  const { data: practicalRow } = await supabase
+/** Nota prática cadastrada; `null` se não houver registro ou tabela indisponível. */
+async function fetchPracticalGradeNumber(studentId: string, disciplinaId: string): Promise<number | null> {
+  const { data, error } = await supabase
     .from('practical_grades')
-    .select('id, grade')
+    .select('grade')
     .eq('student_id', studentId)
     .eq('disciplina_id', disciplinaId)
     .maybeSingle();
-  const notaPraticaEfetiva = Number((practicalRow as { grade?: number } | null)?.grade ?? 0);
-  const bonusEfetivo = result.total_bonus || 0;
-  const composition = result.grade_composition || 'prova_only';
 
-  // Sem prova, sem prática e sem bônus: disciplina ainda não iniciada/sem lançamentos.
-  const hasEvidence = notaProvaRaw != null || practicalRow != null || bonusEfetivo > 0;
-  if (!hasEvidence) return null;
-
-  let mediaBase = notaProvaEfetiva;
-  if (composition === 'pratica_only') mediaBase = notaPraticaEfetiva;
-  if (composition === 'mixed') mediaBase = (notaProvaEfetiva + notaPraticaEfetiva) / 2;
-  const mediaFinalEfetiva = Math.min(mediaBase + bonusEfetivo, 10);
-  
-  // Buscar nomes
-  const [{ data: student }, { data: disciplina }] = await Promise.all([
-    supabase.from('users').select('name').eq('id', studentId).single(),
-    supabase.from('disciplinas').select('name').eq('id', disciplinaId).single()
-  ]);
-
-  return {
-    student_id: studentId,
-    student_name: (student as any)?.name || '',
-    disciplina_id: disciplinaId,
-    disciplina_name: (disciplina as any)?.name || '',
-    nota_prova: notaProvaEfetiva,
-    nota_pratica: notaPraticaEfetiva,
-    total_bonus: bonusEfetivo,
-    media_final: mediaFinalEfetiva,
-    grade_composition: composition,
-    bonus_details: result.bonus_details || []
-  };
+  if (error) {
+    if (error.code !== 'PGRST116' && error.code !== 'PGRST205') {
+      console.error('Erro ao buscar nota prática:', error);
+    }
+    return null;
+  }
+  if (!data) return null;
+  const grade = Number((data as { grade?: number }).grade);
+  return Number.isFinite(grade) ? grade : null;
 }
 
-// Fallback se a função RPC não existir
 async function calculateStudentGradeFallback(studentId: string, disciplinaId: string): Promise<StudentGradeSummary | null> {
   // Buscar disciplina
   const { data: disciplina } = await supabase
@@ -382,15 +347,8 @@ async function calculateStudentGradeFallback(studentId: string, disciplinaId: st
   const notaProvaRaw = await getProvaGradeForStudentDisciplina(studentId, disciplinaId);
   const notaProva = notaProvaRaw ?? 0;
 
-  // Buscar nota prática
-  const { data: practicalGrade } = await supabase
-    .from('practical_grades')
-    .select('grade')
-    .eq('student_id', studentId)
-    .eq('disciplina_id', disciplinaId)
-    .single();
-
-  const notaPratica = (practicalGrade as any)?.grade || 0;
+  const notaPraticaRaw = await fetchPracticalGradeNumber(studentId, disciplinaId);
+  const notaPratica = notaPraticaRaw ?? 0;
 
   // Buscar bônus
   const { data: bonuses } = await supabase
@@ -408,7 +366,7 @@ async function calculateStudentGradeFallback(studentId: string, disciplinaId: st
   }));
 
   // Sem evidência real de avaliação, não retornar resumo com zero (evita "reprovado" indevido).
-  const hasEvidence = notaProvaRaw != null || practicalGrade != null || totalBonus > 0;
+  const hasEvidence = notaProvaRaw != null || notaPraticaRaw != null || totalBonus > 0;
   if (!hasEvidence) return null;
 
   // Calcular média base

@@ -28,12 +28,12 @@ BEGIN
   -- Buscar configuração da disciplina
   SELECT * INTO v_disciplina FROM disciplinas WHERE id = p_disciplina_id;
   
-  -- Buscar nota da prova (do sistema de provas existente - exam_submissions)
-  SELECT COALESCE(MAX(score), 0) INTO v_nota_prova
-  FROM exam_submissions 
-  WHERE student_id = p_student_id 
-    AND exam_id IN (SELECT id FROM exams WHERE disciplina_id = p_disciplina_id)
-    AND status = 'graded';
+  -- Nota da prova: grades manuais + provas por turma (ver supabase-fix-calculate-student-grade-rpc.sql)
+  SELECT COALESCE(MAX(g.score), 0) INTO v_nota_prova
+  FROM grades g
+  WHERE g.disciplina_id = p_disciplina_id
+    AND g.student_id = p_student_id
+    AND (g.exam_id IS NULL OR g.exam_id::text = '');
   
   -- Buscar nota prática
   SELECT COALESCE(grade, 0) INTO v_nota_pratica

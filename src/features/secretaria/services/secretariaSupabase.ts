@@ -117,6 +117,7 @@ export async function listCashMovements(filters?: CashFilters & { sessionId?: st
       if (filters.endDate != null) q = q.lte('date', (filters.endDate ?? 0) + ONE_DAY_MS - 1);
       if (filters.type && filters.type !== 'todos') q = q.eq('type', filters.type);
       if (filters.category) q = q.eq('category', filters.category);
+      if (filters.paymentMethod) q = q.eq('payment_method', filters.paymentMethod);
       q = q.order('date', { ascending: false });
       const { data, error } = await q;
       if (error) return [];
@@ -130,12 +131,14 @@ export async function listCashMovements(filters?: CashFilters & { sessionId?: st
     if (filters.endDate != null) qSession = qSession.lte('date', (filters.endDate ?? 0) + ONE_DAY_MS - 1);
     if (filters.type && filters.type !== 'todos') qSession = qSession.eq('type', filters.type);
     if (filters.category) qSession = qSession.eq('category', filters.category);
+    if (filters.paymentMethod) qSession = qSession.eq('payment_method', filters.paymentMethod);
 
     let qOrphan = supabase.from('secretaria_cash_movements').select('*').is('session_id', null).gte('created_at', sessionOpenedAt);
     if (filters.startDate != null) qOrphan = qOrphan.gte('date', filters.startDate);
     if (filters.endDate != null) qOrphan = qOrphan.lte('date', (filters.endDate ?? 0) + ONE_DAY_MS - 1);
     if (filters.type && filters.type !== 'todos') qOrphan = qOrphan.eq('type', filters.type);
     if (filters.category) qOrphan = qOrphan.eq('category', filters.category);
+    if (filters.paymentMethod) qOrphan = qOrphan.eq('payment_method', filters.paymentMethod);
 
     const [r1, r2] = await Promise.all([qSession, qOrphan]);
     const rows = [...((r1.data ?? []) as Record<string, unknown>[]), ...((r2.data ?? []) as Record<string, unknown>[])];
@@ -153,6 +156,7 @@ export async function listCashMovements(filters?: CashFilters & { sessionId?: st
   if (filters?.endDate != null) q = q.lte('date', filters.endDate + ONE_DAY_MS - 1);
   if (filters?.type && filters.type !== 'todos') q = q.eq('type', filters.type);
   if (filters?.category) q = q.eq('category', filters.category);
+  if (filters?.paymentMethod) q = q.eq('payment_method', filters.paymentMethod);
   q = q.order('date', { ascending: false });
   const { data, error } = await q;
   if (error) return [];

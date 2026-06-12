@@ -2213,6 +2213,8 @@ async function buildRequerimentoCancelamentoCore(
     school_logo: school?.logo_url,
     school_cnpj: school?.cnpj,
     school_address: fullAddress || undefined,
+    director_name: school?.director_name,
+    director_signature_url: school?.director_signature_url,
     issue_location: issueLocation,
     issue_day: now.getDate(),
     issue_month: MESES_EXTENSO[now.getMonth()],

@@ -108,14 +108,48 @@ interface FinanceExportDetailRow {
   isGiven: boolean;
 }
 
-function buildFinanceExportDetailRows(rows: FinanceRow[], allEvents: EventItem[]): FinanceExportDetailRow[] {
+function getOccurrenceAgendaDateLabel(occ: ClassOccurrenceStatus, ev?: EventItem): string {
+  if (ev?.start_time) {
+    return new Date(ev.start_time).toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+  return occ.dateLabel;
+}
+
+function getOccurrenceAgendaDayBounds(occ: ClassOccurrenceStatus, ev?: EventItem): { start: number; end: number } {
+  const base = ev?.start_time ? new Date(ev.start_time) : new Date(occ.date);
+  const start = new Date(base);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(base);
+  end.setHours(23, 59, 59, 999);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
+function buildFinanceExportDetailRows(
+  rows: FinanceRow[],
+  allEvents: EventItem[],
+  options?: { dateFrom?: string; dateTo?: string }
+): FinanceExportDetailRow[] {
+  const filterStart = options?.dateFrom ? new Date(options.dateFrom + 'T00:00:00').getTime() : null;
+  const filterEnd = options?.dateTo ? new Date(options.dateTo + 'T23:59:59.999').getTime() : null;
+
   const out: FinanceExportDetailRow[] = [];
   for (const row of rows) {
     for (const occ of row.occurrences) {
       const ev = findEventForOccurrence(row, occ, allEvents);
+
+      if (filterStart != null || filterEnd != null) {
+        const bounds = getOccurrenceAgendaDayBounds(occ, ev);
+        if (filterStart != null && bounds.end < filterStart) continue;
+        if (filterEnd != null && bounds.start > filterEnd) continue;
+      }
+
       out.push({
         origin: originLabel(row.source),
-        date: occ.dateLabel,
+        date: getOccurrenceAgendaDateLabel(occ, ev),
         time: formatEventTime(ev),
         title: row.title || '',
         courseName: row.courseName || '',
@@ -155,6 +189,39 @@ const STATUS_FILTER_OPTIONS: { value: FinanceStatusFilter; label: string }[] = [
   { value: 'transferida', label: 'Transferida' },
   { value: 'sem_registro', label: 'Sem registro na agenda' },
 ];
+
+function occurrenceStatusClassName(occ: ClassOccurrenceStatus): string {
+  if (occ.isGiven) return 'text-green-700 font-medium';
+  if (occ.isTransferred || occ.status === 'transferida') return 'text-purple-700 font-medium';
+  if (occ.status === 'cancelado') return 'text-red-700';
+  if (occ.status === 'agendado') return 'text-amber-700';
+  return 'text-gray-600';
+}
+
+function FinanceOccurrenceList({
+  occurrences,
+  rowId,
+  emptyLabel,
+}: {
+  occurrences: ClassOccurrenceStatus[];
+  rowId: string;
+  emptyLabel: string;
+}) {
+  if (occurrences.length === 0) {
+    return <p className="mt-2 text-sm text-gray-500 italic">{emptyLabel}</p>;
+  }
+  return (
+    <ul className="mt-2 space-y-1 list-disc list-inside">
+      {occurrences.map((occ) => (
+        <li key={`${rowId}-${occ.date}-${occ.eventId || 'none'}`}>
+          <span className="font-medium">{occ.dateLabel}</span>
+          {' — '}
+          <span className={occurrenceStatusClassName(occ)}>{occ.statusLabel}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function occurrenceMatchesStatusFilter(occ: ClassOccurrenceStatus, filter: FinanceStatusFilter): boolean {
   if (!filter) return true;
@@ -640,9 +707,21 @@ export default function PlanejamentoFinanceiroPage() {
     setEditingOverrideValue(row.valorOverride != null ? String(row.valorOverride) : String(row.valorUnitDefault ?? ''));
   };
 
+  const exportDateOptions = {
+    dateFrom: filterDataInicial || undefined,
+    dateTo: filterDataFinal || undefined,
+  };
+  const hasExportDateFilter = !!(exportDateOptions.dateFrom || exportDateOptions.dateTo);
+
   const exportCSV = () => {
     const BOM = '\uFEFF';
-    const detailRows = buildFinanceExportDetailRows(filteredRows, events);
+    const detailRows = buildFinanceExportDetailRows(filteredRows, events, exportDateOptions);
+    const exportPrevisto = hasExportDateFilter
+      ? detailRows.reduce((s, r) => s + r.valorUnit, 0)
+      : totalPrevisto;
+    const exportCalculado = hasExportDateFilter
+      ? detailRows.filter((r) => r.isGiven).reduce((s, r) => s + r.valorCalculado, 0)
+      : totalCalculado;
     const headers = [
       'Origem',
       'Data',
@@ -676,8 +755,8 @@ export default function PlanejamentoFinanceiroPage() {
     const summaryRows = [
       [],
       ['Resumo do período filtrado'],
-      ['Total previsto', fmt.format(totalPrevisto)],
-      ['Total calculado (aulas dadas)', fmt.format(totalCalculado)],
+      ['Total previsto', fmt.format(exportPrevisto)],
+      ['Total calculado (aulas dadas)', fmt.format(exportCalculado)],
       ['Aulas exportadas', String(detailRows.length)],
       ['Aulas dadas', String(detailRows.filter((r) => r.isGiven).length)],
     ];
@@ -702,7 +781,13 @@ export default function PlanejamentoFinanceiroPage() {
     const pageH = doc.internal.pageSize.height;
     const margin = 10;
     let y = 18;
-    const detailRows = buildFinanceExportDetailRows(filteredRows, events);
+    const detailRows = buildFinanceExportDetailRows(filteredRows, events, exportDateOptions);
+    const exportPrevisto = hasExportDateFilter
+      ? detailRows.reduce((s, r) => s + r.valorUnit, 0)
+      : totalPrevisto;
+    const exportCalculado = hasExportDateFilter
+      ? detailRows.filter((r) => r.isGiven).reduce((s, r) => s + r.valorCalculado, 0)
+      : totalCalculado;
 
     doc.setFillColor(30, 64, 175);
     doc.rect(0, 0, pageW, 32, 'F');
@@ -715,7 +800,7 @@ export default function PlanejamentoFinanceiroPage() {
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.text(
-      `Período: ${filterDataInicial || '—'} a ${filterDataFinal || '—'} · Previsto: R$ ${fmt.format(totalPrevisto)} · Calculado: R$ ${fmt.format(totalCalculado)}`,
+      `Período: ${filterDataInicial || '—'} a ${filterDataFinal || '—'} · Previsto: R$ ${fmt.format(exportPrevisto)} · Calculado: R$ ${fmt.format(exportCalculado)}`,
       pageW / 2,
       22,
       { align: 'center' }
@@ -727,8 +812,8 @@ export default function PlanejamentoFinanceiroPage() {
     doc.setTextColor(0, 0, 0);
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
-    doc.text(`Total previsto: R$ ${fmt.format(totalPrevisto)}`, margin, y);
-    doc.text(`Total calculado: R$ ${fmt.format(totalCalculado)}`, margin + 95, y);
+    doc.text(`Total previsto: R$ ${fmt.format(exportPrevisto)}`, margin, y);
+    doc.text(`Total calculado: R$ ${fmt.format(exportCalculado)}`, margin + 95, y);
     doc.text(`Aulas: ${detailRows.length} (${detailRows.filter((r) => r.isGiven).length} dadas)`, margin + 190, y);
     y += 8;
 
@@ -1111,9 +1196,10 @@ export default function PlanejamentoFinanceiroPage() {
                 </tr>
               ) : (
                 filteredRows.map((row) => {
+                  const givenOccurrences = row.occurrences.filter((o) => o.isGiven);
                   const pendingOccurrences = row.occurrences.filter((o) => !o.isGiven);
                   const transferredOccurrences = row.occurrences.filter((o) => o.isTransferred);
-                  const hasExpandable = pendingOccurrences.length > 0;
+                  const hasExpandable = row.occurrences.length > 0;
                   const isExpanded = expandedRowId === row.id;
                   const rowTint =
                     row.source === 'transfer'
@@ -1245,40 +1331,46 @@ export default function PlanejamentoFinanceiroPage() {
                           )}
                         </td>
                       </tr>
-                      {isExpanded && pendingOccurrences.length > 0 && (
-                        <tr className={row.source === 'transfer' ? 'bg-purple-50/50' : 'bg-red-50/50'}>
+                      {isExpanded && hasExpandable && (
+                        <tr
+                          className={
+                            row.source === 'transfer'
+                              ? 'bg-purple-50/50'
+                              : pendingOccurrences.length > 0
+                                ? 'bg-amber-50/40'
+                                : 'bg-green-50/40'
+                          }
+                        >
                           <td colSpan={16} className="px-6 py-3">
-                            <div className="text-sm text-gray-700">
-                              <strong
-                                className={
-                                  row.source === 'transfer' ? 'text-purple-800' : 'text-red-800'
-                                }
-                              >
-                                {row.source === 'transfer'
-                                  ? `Aulas transferidas pendentes (${pendingOccurrences.length}):`
-                                  : `Aulas não contabilizadas (${pendingOccurrences.length}):`}
-                              </strong>
-                              <ul className="mt-2 space-y-1 list-disc list-inside">
-                                {pendingOccurrences.map((occ) => (
-                                  <li key={`${row.id}-${occ.date}-${occ.eventId || 'none'}`}>
-                                    <span className="font-medium">{occ.dateLabel}</span>
-                                    {' — '}
-                                    <span
-                                      className={
-                                        occ.isTransferred || occ.status === 'transferida'
-                                          ? 'text-purple-700 font-medium'
-                                          : occ.status === 'cancelado'
-                                            ? 'text-red-700'
-                                            : occ.status === 'agendado'
-                                              ? 'text-amber-700'
-                                              : 'text-gray-600'
-                                      }
-                                    >
-                                      {occ.statusLabel}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm text-gray-700">
+                              <div>
+                                <strong
+                                  className={
+                                    row.source === 'transfer' ? 'text-purple-800' : 'text-amber-800'
+                                  }
+                                >
+                                  {row.source === 'transfer'
+                                    ? `Aulas transferidas pendentes (${pendingOccurrences.length})`
+                                    : `Aulas não contabilizadas (${pendingOccurrences.length})`}
+                                </strong>
+                                <FinanceOccurrenceList
+                                  occurrences={pendingOccurrences}
+                                  rowId={row.id}
+                                  emptyLabel="Nenhuma aula pendente."
+                                />
+                              </div>
+                              <div>
+                                <strong className="text-green-800">
+                                  {row.source === 'transfer'
+                                    ? `Aulas transferidas já dadas (${givenOccurrences.length})`
+                                    : `Aulas já dadas (${givenOccurrences.length})`}
+                                </strong>
+                                <FinanceOccurrenceList
+                                  occurrences={givenOccurrences}
+                                  rowId={row.id}
+                                  emptyLabel="Nenhuma aula contabilizada ainda."
+                                />
+                              </div>
                             </div>
                           </td>
                         </tr>

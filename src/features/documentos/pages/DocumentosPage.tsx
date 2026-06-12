@@ -957,15 +957,15 @@ export default function DocumentosPage() {
                         placeholder="Descreva o motivo informado pelo aluno (obrigatório no documento)"
                       />
                       <label className="block text-sm font-medium text-gray-700 mb-1">Taxa de cancelamento</label>
-                      <input
-                        type="text"
+                      <textarea
                         value={requerimentoTaxa}
                         onChange={(e) => setRequerimentoTaxa(e.target.value)}
+                        rows={3}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 text-gray-900"
                         placeholder={
                           requerimentoModalType === 'requerimento_cancelamento_tx_quitada'
-                            ? 'Ex.: Quitada'
-                            : 'Ex.: R$ 150,00'
+                            ? 'Ex.: Quitada — detalhes da negociação, valores e condições'
+                            : 'Ex.: R$ 150,00 — detalhes da taxa, valores negociados e condições'
                         }
                       />
                       <label className="block text-sm font-medium text-gray-700 mb-1">Observações</label>

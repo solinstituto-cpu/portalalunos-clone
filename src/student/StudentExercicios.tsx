@@ -5,7 +5,9 @@ import { getDisciplinas, getStudents, getPortalStudentEnrollments, getTurmas, ty
 import { useTheme } from '../contexts/ThemeContext';
 import {
   getAvailableExercisesForStudent,
+  getExerciseById,
   getExerciseWithQuestions,
+  getExerciseQuestionsForAttempt,
   startExerciseAttempt,
   submitExerciseAttempt,
   checkAndGrantBonus,
@@ -138,7 +140,9 @@ export default function StudentExercicios() {
       ]);
 
       const allowedDiscIds = new Set<string>();
+      const studentTurmaIds = new Set<string>();
       for (const e of enrollments) {
+        if (e.turma_id) studentTurmaIds.add(e.turma_id);
         const discIds = Array.isArray(e.disciplina_ids) ? e.disciplina_ids : [];
         if (discIds.length > 0) {
           discIds.forEach((id) => allowedDiscIds.add(id));
@@ -152,9 +156,12 @@ export default function StudentExercicios() {
           allowedDiscIds.add(turma.disciplina_id);
         }
       }
-      // Fallback legada: sem matrículas, mantém comportamento antigo (todas disciplinas).
       const disciplinaScope = allowedDiscIds.size > 0 ? Array.from(allowedDiscIds) : disciplinasData.map((d) => d.id);
-      const exercisesData = await getAvailableExercisesForStudent(studentId!, disciplinaScope);
+      const exercisesData = await getAvailableExercisesForStudent(
+        studentId!,
+        disciplinaScope,
+        Array.from(studentTurmaIds)
+      );
 
       // Exercícios já vêm com attemptsUsed, bestScore e disciplinaName do service
       setExercises(exercisesData as ExerciseDisplay[]);
@@ -196,14 +203,12 @@ export default function StudentExercicios() {
     }
 
     try {
-      // Buscar exercício com questões
-      const fullExercise = await getExerciseWithQuestions(exercise.id);
-      if (!fullExercise || !fullExercise.questions?.length) {
-        alert('Este exercício não possui questões.');
+      const fullExercise = await getExerciseById(exercise.id);
+      if (!fullExercise) {
+        alert('Exercício não encontrado.');
         return;
       }
 
-      // Criar ou retomar tentativa
       const result = await startExerciseAttempt(exercise.id, studentId);
       if (!result) {
         alert('Erro ao iniciar exercício.');
@@ -212,7 +217,6 @@ export default function StudentExercicios() {
 
       const { submission, isResumed, timeRemaining } = result;
 
-      // Se retomando, mostrar mensagem
       if (isResumed) {
         const timeMsg = timeRemaining !== undefined 
           ? `Tempo restante: ${Math.floor(timeRemaining / 60)}:${String(timeRemaining % 60).padStart(2, '0')}`
@@ -220,34 +224,24 @@ export default function StudentExercicios() {
         console.log(`Retomando tentativa anterior. ${timeMsg}`);
       }
 
-      // Preparar questões
-      let questions = [...fullExercise.questions];
-      
-      // Se retomando, usar as mesmas questões que foram respondidas anteriormente
-      if (isResumed && submission.answers && submission.answers.length > 0) {
-        // Filtrar apenas as questões que estão na submission
-        const answeredQuestionIds = submission.answers.map(a => a.questionId);
-        questions = questions.filter(q => answeredQuestionIds.includes(q.id));
-        
-        // Se não tem questões, buscar todas
-        if (questions.length === 0) {
-          questions = [...fullExercise.questions];
-        }
-      } else {
-        // Nova tentativa - embaralhar se configurado
-        if (exercise.shuffle_questions) {
-          questions = questions.sort(() => Math.random() - 0.5);
-        }
+      const resumedQuestionIds =
+        isResumed && submission.answers?.length
+          ? submission.answers.map((a) => a.questionId)
+          : undefined;
 
-        // Limitar questões por tentativa (sortear N questões)
-        const questionsPerAttempt = fullExercise.questions_per_attempt || 0;
-        if (questionsPerAttempt > 0 && questions.length > questionsPerAttempt) {
-          questions = questions.slice(0, questionsPerAttempt);
-        }
+      let questions = await getExerciseQuestionsForAttempt(fullExercise, {
+        studentId,
+        attemptNumber: submission.attempt_number,
+        isResumed,
+        resumedQuestionIds
+      });
+
+      if (!questions.length) {
+        alert('Este exercício não possui questões.');
+        return;
       }
 
-      // Embaralhar opções de múltipla escolha (apenas para nova tentativa)
-      if (!isResumed && exercise.shuffle_options) {
+      if (!isResumed && fullExercise.shuffle_options) {
         questions = questions.map(q => {
           if (q.question_type === 'multiple_choice' && q.options) {
             return {
@@ -339,7 +333,8 @@ export default function StudentExercicios() {
       const result = await submitExerciseAttempt(
         activeExercise.submission!.id,
         answersArray,
-        activeExercise.exercise.id
+        activeExercise.exercise.id,
+        activeExercise.questions
       );
 
       if (result) {

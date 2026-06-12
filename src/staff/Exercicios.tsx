@@ -14,8 +14,9 @@ import {
   UserGroupIcon,
   EyeIcon
 } from '@heroicons/react/24/outline';
-import { getDisciplinas, getCourses, getTurmas } from '../lib/supabaseService';
-import type { DisciplinaItem, CourseItem, TurmaItem } from '../lib/supabaseService';
+import { getDisciplinas, getCourses, getTurmas, getStudents, getEnrollmentsByTurma } from '../lib/supabaseService';
+import type { DisciplinaItem, CourseItem, TurmaItem, StudentItem, StudentEnrollment } from '../lib/supabaseService';
+import { normalizeDisciplinaNameKey } from '../lib/disciplinaNameNormalize';
 import {
   getExerciseQuestions,
   getExerciseSets,
@@ -31,6 +32,12 @@ import {
   deleteExercise,
   updateExerciseQuestions,
   getExerciseWithQuestions,
+  getExerciseAllowedStudentIds,
+  replaceExerciseAllowedStudents,
+  getExerciseSetAllowedStudentIds,
+  replaceExerciseSetAllowedStudents,
+  normalizeExerciseSetTurmaPayload,
+  resolveExerciseSetTurmaIds,
   getExerciseStatistics,
   getStudentExerciseStatistics,
   type ExerciseQuestion,
@@ -73,6 +80,7 @@ export default function ExerciciosGestao() {
   const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [turmas, setTurmas] = useState<TurmaItem[]>([]);
+  const [students, setStudents] = useState<StudentItem[]>([]);
 
   // Estatísticas
   const [exerciseStats, setExerciseStats] = useState<ExerciseStats[]>([]);
@@ -102,13 +110,14 @@ export default function ExerciciosGestao() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [questionsData, setsData, exercisesData, disciplinasData, coursesData, turmasData] = await Promise.all([
+      const [questionsData, setsData, exercisesData, disciplinasData, coursesData, turmasData, studentsData] = await Promise.all([
         getExerciseQuestions({ is_active: true }),
         getExerciseSets(),
         getExercises(),
         getDisciplinas(),
         getCourses(),
-        getTurmas()
+        getTurmas(),
+        getStudents()
       ]);
       setQuestions(questionsData);
       setSets(setsData);
@@ -116,6 +125,7 @@ export default function ExerciciosGestao() {
       setDisciplinas(disciplinasData);
       setCourses(coursesData);
       setTurmas(turmasData);
+      setStudents(studentsData);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     } finally {
@@ -329,7 +339,7 @@ export default function ExerciciosGestao() {
     description: '',
     disciplina_id: '',
     course_id: '',
-    turma_id: '',
+    turma_ids: [] as string[],
     bonus_value: 0.5,
     bonus_type: 'add_to_lower' as 'add_to_lower' | 'add_to_prova' | 'add_to_pratica',
     requires_all_exercises: true,
@@ -337,6 +347,8 @@ export default function ExerciciosGestao() {
     available_from: '',
     available_until: ''
   });
+  const [setAllowedStudentIds, setSetAllowedStudentIds] = useState<string[]>([]);
+  const [setEnrollments, setSetEnrollments] = useState<StudentEnrollment[]>([]);
 
   // Filtros cascata para SET: Curso -> Disciplina -> Turma
   const setFilteredDisciplinas = useMemo(() => {
@@ -355,13 +367,50 @@ export default function ExerciciosGestao() {
     );
   }, [turmas, setForm.course_id, setForm.disciplina_id]);
 
+  /** Turmas usadas para listar alunos: apenas as marcadas no conjunto. */
+  const setEffectiveTurmaIdsForEnrollments = useMemo(
+    () => (setForm.turma_ids.length > 0 ? [...new Set(setForm.turma_ids)] : []),
+    [setForm.turma_ids]
+  );
+
+  const setTurmaStudents = useMemo(() => {
+    if (setEffectiveTurmaIdsForEnrollments.length === 0) return [] as StudentItem[];
+    const ids = new Set(setEnrollments.map((e) => e.student_id));
+    return students.filter((s) => ids.has(s.id));
+  }, [setEffectiveTurmaIdsForEnrollments, setEnrollments, students]);
+
+  useEffect(() => {
+    if (!showSetForm || setEffectiveTurmaIdsForEnrollments.length === 0) {
+      setSetEnrollments([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all(setEffectiveTurmaIdsForEnrollments.map((tid) => getEnrollmentsByTurma(tid))).then((lists) => {
+      if (cancelled) return;
+      const byStudent = new Map<string, StudentEnrollment>();
+      for (const rows of lists) {
+        for (const row of rows) {
+          if (!byStudent.has(row.student_id)) byStudent.set(row.student_id, row);
+        }
+      }
+      setSetEnrollments([...byStudent.values()]);
+    });
+    return () => { cancelled = true; };
+  }, [showSetForm, setEffectiveTurmaIdsForEnrollments.join(',')]);
+
+  useEffect(() => {
+    if (setEffectiveTurmaIdsForEnrollments.length === 0) return;
+    const validIds = new Set(setEnrollments.map((e) => e.student_id));
+    setSetAllowedStudentIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [setEffectiveTurmaIdsForEnrollments.join(','), setEnrollments]);
+
   const resetSetForm = () => {
     setSetForm({
       title: '',
       description: '',
       disciplina_id: '',
       course_id: '',
-      turma_id: '',
+      turma_ids: [],
       bonus_value: 0.5,
       bonus_type: 'add_to_lower',
       requires_all_exercises: true,
@@ -370,9 +419,11 @@ export default function ExerciciosGestao() {
       available_until: ''
     });
     setEditingSet(null);
+    setSetAllowedStudentIds([]);
+    setSetEnrollments([]);
   };
 
-  const openSetForm = (set?: ExerciseSet) => {
+  const openSetForm = async (set?: ExerciseSet) => {
     if (set) {
       setEditingSet(set);
       setSetForm({
@@ -380,7 +431,7 @@ export default function ExerciciosGestao() {
         description: set.description || '',
         disciplina_id: set.disciplina_id || '',
         course_id: set.course_id || '',
-        turma_id: set.turma_id || '',
+        turma_ids: resolveExerciseSetTurmaIds(set),
         bonus_value: set.bonus_value,
         bonus_type: set.bonus_type,
         requires_all_exercises: set.requires_all_exercises,
@@ -388,6 +439,8 @@ export default function ExerciciosGestao() {
         available_from: set.available_from ? set.available_from.slice(0, 16) : '',
         available_until: set.available_until ? set.available_until.slice(0, 16) : ''
       });
+      const allowedIds = await getExerciseSetAllowedStudentIds(set.id);
+      setSetAllowedStudentIds(allowedIds);
     } else {
       resetSetForm();
     }
@@ -400,29 +453,45 @@ export default function ExerciciosGestao() {
       return;
     }
 
-    const data: Partial<ExerciseSet> = {
+    const turmaPayload = normalizeExerciseSetTurmaPayload(setForm.turma_ids);
+    const payload: Partial<ExerciseSet> & { turma_id?: string | null; turma_ids?: string[] | null } = {
       title: setForm.title,
       description: setForm.description || undefined,
       disciplina_id: setForm.disciplina_id || undefined,
       course_id: setForm.course_id || undefined,
-      turma_id: setForm.turma_id || undefined,
+      turma_ids: turmaPayload.turma_ids,
+      turma_id: turmaPayload.turma_id,
       bonus_value: setForm.bonus_value,
       bonus_type: setForm.bonus_type,
       requires_all_exercises: setForm.requires_all_exercises,
       min_score_percent: setForm.min_score_percent,
       available_from: setForm.available_from ? new Date(setForm.available_from).toISOString() : undefined,
       available_until: setForm.available_until ? new Date(setForm.available_until).toISOString() : undefined,
-      is_active: true
+      is_active: true,
     };
 
     let result;
     if (editingSet) {
-      result = await updateExerciseSet(editingSet.id, data);
+      result = await updateExerciseSet(editingSet.id, payload);
     } else {
-      result = await createExerciseSet(data);
+      result = await createExerciseSet(payload);
     }
 
     if (result) {
+      const enrollmentStudentIds = new Set(setEnrollments.map((e) => e.student_id));
+      const normalizedSetAllowed = [...new Set(setAllowedStudentIds.filter((id) => enrollmentStudentIds.has(id)))];
+      const allowedResult = await replaceExerciseSetAllowedStudents(result.id, normalizedSetAllowed);
+      if (!allowedResult.ok) {
+        if (allowedResult.missingTable) {
+          alert(
+            'O conjunto foi salvo, mas a liberação de alunos não pôde ser gravada: execute no Supabase o arquivo\n' +
+              'supabase-exercise-set-allowed-students.sql\n\n' +
+              'Depois abra o conjunto de novo e salve a lista de alunos.'
+          );
+        } else {
+          alert('Conjunto salvo, mas houve erro ao salvar a liberação individual de alunos.');
+        }
+      }
       logGestaoAuditoria(
         editingSet ? 'Edição' : 'Criação',
         'Exercícios — conjuntos',
@@ -471,6 +540,11 @@ export default function ExerciciosGestao() {
     selected_questions: [] as string[]
   });
 
+  const [exerciseSharePoolByName, setExerciseSharePoolByName] = useState(false);
+  const [exerciseSharePoolCourseIds, setExerciseSharePoolCourseIds] = useState<string[]>([]);
+  const [exerciseAllowedStudentIds, setExerciseAllowedStudentIds] = useState<string[]>([]);
+  const [exerciseEnrollments, setExerciseEnrollments] = useState<StudentEnrollment[]>([]);
+
   // Filtros cascata para EXERCISE: Curso -> Disciplina -> Turma
   const exerciseFilteredDisciplinas = useMemo(() => {
     if (!exerciseForm.course_id) return disciplinas;
@@ -487,6 +561,117 @@ export default function ExerciciosGestao() {
       t.disciplina_id === exerciseForm.disciplina_id
     );
   }, [turmas, exerciseForm.course_id, exerciseForm.disciplina_id]);
+
+  const exerciseEffectiveDisciplinaId = useMemo(() => {
+    if (exerciseForm.exercise_set_id) {
+      const selectedSet = sets.find((s) => s.id === exerciseForm.exercise_set_id);
+      return selectedSet?.disciplina_id || '';
+    }
+    return exerciseForm.disciplina_id;
+  }, [exerciseForm.exercise_set_id, exerciseForm.disciplina_id, sets]);
+
+  const exerciseEffectiveCourseId = useMemo(() => {
+    if (exerciseForm.exercise_set_id) {
+      const selectedSet = sets.find((s) => s.id === exerciseForm.exercise_set_id);
+      return selectedSet?.course_id || '';
+    }
+    return exerciseForm.course_id;
+  }, [exerciseForm.exercise_set_id, exerciseForm.course_id, sets]);
+
+  const exerciseNamesakeOtherCourses = useMemo(() => {
+    const sel = disciplinas.find((d) => d.id === exerciseEffectiveDisciplinaId);
+    const selCourseId = sel?.course_id || exerciseEffectiveCourseId;
+    if (!sel?.id || !selCourseId) return [] as { courseId: string; courseName: string; disciplinaId: string }[];
+    const key = normalizeDisciplinaNameKey(sel.name);
+    const map = new Map<string, { courseId: string; courseName: string; disciplinaId: string }>();
+    for (const d of disciplinas) {
+      if (d.id === sel.id) continue;
+      if (!d.course_id || d.course_id === selCourseId) continue;
+      if (normalizeDisciplinaNameKey(d.name) !== key) continue;
+      if (!map.has(d.course_id)) {
+        map.set(d.course_id, {
+          courseId: d.course_id,
+          courseName: courses.find((c) => c.id === d.course_id)?.name ?? d.course_id,
+          disciplinaId: d.id
+        });
+      }
+    }
+    return [...map.values()];
+  }, [disciplinas, courses, exerciseEffectiveDisciplinaId, exerciseEffectiveCourseId]);
+
+  const exerciseQuestionPoolDisciplinaIds = useMemo(() => {
+    const selId = exerciseEffectiveDisciplinaId;
+    if (!selId) return [] as string[];
+    if (!exerciseSharePoolByName || exerciseSharePoolCourseIds.length === 0) return [selId];
+    const extra = exerciseNamesakeOtherCourses
+      .filter((x) => exerciseSharePoolCourseIds.includes(x.courseId))
+      .map((x) => x.disciplinaId);
+    return [...new Set([selId, ...extra])];
+  }, [
+    exerciseEffectiveDisciplinaId,
+    exerciseSharePoolByName,
+    exerciseSharePoolCourseIds,
+    exerciseNamesakeOtherCourses
+  ]);
+
+  const exercisePoolDisciplinaIdSet = useMemo(
+    () => new Set(exerciseQuestionPoolDisciplinaIds),
+    [exerciseQuestionPoolDisciplinaIds]
+  );
+
+  const exerciseEffectiveTurmaIds = useMemo(() => {
+    if (exerciseForm.turma_id) return [exerciseForm.turma_id];
+    if (exerciseForm.exercise_set_id) {
+      const selectedSet = sets.find((s) => s.id === exerciseForm.exercise_set_id);
+      if (selectedSet) {
+        return resolveExerciseSetTurmaIds(selectedSet);
+      }
+    }
+    if (exerciseForm.disciplina_id || exerciseForm.course_id) {
+      return turmas
+        .filter((t) => {
+          if (exerciseForm.course_id && t.course_id !== exerciseForm.course_id) return false;
+          if (!exerciseForm.disciplina_id) return true;
+          return (
+            t.disciplina_ids?.includes(exerciseForm.disciplina_id) ||
+            t.disciplina_id === exerciseForm.disciplina_id
+          );
+        })
+        .map((t) => t.id);
+    }
+    return [] as string[];
+  }, [exerciseForm.turma_id, exerciseForm.exercise_set_id, exerciseForm.disciplina_id, exerciseForm.course_id, sets, turmas]);
+
+  const exerciseTurmaStudents = useMemo(() => {
+    if (exerciseEffectiveTurmaIds.length === 0) return [] as StudentItem[];
+    const ids = new Set(exerciseEnrollments.map((e) => e.student_id));
+    return students.filter((s) => ids.has(s.id));
+  }, [exerciseEffectiveTurmaIds, exerciseEnrollments, students]);
+
+  useEffect(() => {
+    if (!showExerciseForm || exerciseEffectiveTurmaIds.length === 0) {
+      setExerciseEnrollments([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all(exerciseEffectiveTurmaIds.map((tid) => getEnrollmentsByTurma(tid))).then((lists) => {
+      if (cancelled) return;
+      const byStudent = new Map<string, StudentEnrollment>();
+      for (const rows of lists) {
+        for (const row of rows) {
+          if (!byStudent.has(row.student_id)) byStudent.set(row.student_id, row);
+        }
+      }
+      setExerciseEnrollments([...byStudent.values()]);
+    });
+    return () => { cancelled = true; };
+  }, [showExerciseForm, exerciseEffectiveTurmaIds.join(',')]);
+
+  useEffect(() => {
+    if (exerciseEffectiveTurmaIds.length === 0) return;
+    const validIds = new Set(exerciseEnrollments.map((e) => e.student_id));
+    setExerciseAllowedStudentIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [exerciseEffectiveTurmaIds.join(','), exerciseEnrollments]);
 
   const resetExerciseForm = () => {
     setExerciseForm({
@@ -510,6 +695,10 @@ export default function ExerciciosGestao() {
       available_until: '',
       selected_questions: []
     });
+    setExerciseSharePoolByName(false);
+    setExerciseSharePoolCourseIds([]);
+    setExerciseAllowedStudentIds([]);
+    setExerciseEnrollments([]);
     setEditingExercise(null);
   };
 
@@ -540,6 +729,19 @@ export default function ExerciciosGestao() {
         available_until: ex.available_until ? ex.available_until.slice(0, 16) : '',
         selected_questions: fullExercise?.questions?.map(q => q.id) || []
       });
+      const pool = ex.question_pool_disciplina_ids;
+      const extraIds = pool?.filter((id) => id !== ex.disciplina_id) ?? [];
+      const extraCourseIds = [
+        ...new Set(
+          extraIds
+            .map((id) => disciplinas.find((d) => d.id === id)?.course_id)
+            .filter((cid): cid is string => Boolean(cid))
+        )
+      ];
+      setExerciseSharePoolByName(extraCourseIds.length > 0);
+      setExerciseSharePoolCourseIds(extraCourseIds);
+      const allowedIds = await getExerciseAllowedStudentIds(exercise.id);
+      setExerciseAllowedStudentIds(allowedIds);
     } else {
       resetExerciseForm();
     }
@@ -571,6 +773,8 @@ export default function ExerciciosGestao() {
       show_explanation: exerciseForm.show_explanation,
       available_from: exerciseForm.available_from ? new Date(exerciseForm.available_from).toISOString() : undefined,
       available_until: exerciseForm.available_until ? new Date(exerciseForm.available_until).toISOString() : undefined,
+      question_pool_disciplina_ids:
+        exerciseQuestionPoolDisciplinaIds.length > 1 ? exerciseQuestionPoolDisciplinaIds : null,
       is_active: true
     };
 
@@ -582,12 +786,26 @@ export default function ExerciciosGestao() {
     }
 
     if (result) {
-      // Atualizar questões vinculadas
       await updateExerciseQuestions(result.id, exerciseForm.selected_questions);
+      const turmaEnrollmentStudentIds = new Set(exerciseEnrollments.map((e) => e.student_id));
+      const normalizedAllowed = [...new Set(exerciseAllowedStudentIds.filter((id) => turmaEnrollmentStudentIds.has(id)))];
+      const allowedResult = await replaceExerciseAllowedStudents(result.id, normalizedAllowed);
+      if (!allowedResult.ok) {
+        if (allowedResult.missingTable) {
+          alert(
+            'O exercício foi salvo, mas a liberação individual não pôde ser gravada: a tabela exercise_allowed_students ainda não existe no Supabase.\n\n' +
+              'Correção: no Dashboard do Supabase → SQL → New query, execute o arquivo:\n' +
+              'supabase-exercises-pool-and-allowed-students.sql\n\n' +
+              'Depois disso, abra de novo o exercício e salve a lista de alunos.'
+          );
+        } else {
+          alert('Exercício salvo, mas houve erro ao salvar a liberação individual de alunos.');
+        }
+      }
       logGestaoAuditoria(
         editingExercise ? 'Edição' : 'Criação',
         'Exercícios',
-        `${editingExercise ? 'Alterou' : 'Criou'} exercício "${exerciseForm.title.trim()}" · ${getDisciplinaName(exerciseForm.disciplina_id)} · ${exerciseForm.selected_questions.length} questão(ões)`
+        `${editingExercise ? 'Alterou' : 'Criou'} exercício "${exerciseForm.title.trim()}" · ${getDisciplinaName(exerciseForm.disciplina_id)} · ${exerciseForm.selected_questions.length} questão(ões)${normalizedAllowed.length > 0 ? ` · liberação individual (${normalizedAllowed.length} aluno(s))` : exerciseForm.turma_id ? ' · liberado para turma toda' : ''}`
       );
       await loadData();
       setShowExerciseForm(false);
@@ -639,18 +857,10 @@ export default function ExerciciosGestao() {
     }));
   };
 
-  // Questões filtradas pela disciplina do exercício
   const exerciseAvailableQuestions = useMemo(() => {
-    // Se tem conjunto selecionado, usar disciplina do conjunto
-    let discId = exerciseForm.disciplina_id;
-    if (exerciseForm.exercise_set_id) {
-      const selectedSet = sets.find(s => s.id === exerciseForm.exercise_set_id);
-      discId = selectedSet?.disciplina_id || '';
-    }
-    
-    if (!discId) return questions; // Se não tem disciplina, mostra todas
-    return questions.filter(q => q.disciplina_id === discId);
-  }, [questions, sets, exerciseForm.disciplina_id, exerciseForm.exercise_set_id]);
+    if (!exerciseEffectiveDisciplinaId) return questions;
+    return questions.filter((q) => q.disciplina_id && exercisePoolDisciplinaIdSet.has(q.disciplina_id));
+  }, [questions, exerciseEffectiveDisciplinaId, exercisePoolDisciplinaIdSet]);
 
   // ============= FILTERED DATA =============
   const filteredQuestions = questions.filter(q =>
@@ -837,6 +1047,22 @@ export default function ExerciciosGestao() {
                             {getDisciplinaName(s.disciplina_id)}
                           </span>
                         )}
+                        {(() => {
+                          const tIds = resolveExerciseSetTurmaIds(s);
+                          if (tIds.length === 0) {
+                            return (
+                              <span className="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-900">
+                                Sem turma — não liberado
+                              </span>
+                            );
+                          }
+                          const names = tIds.map((id) => turmas.find((t) => t.id === id)?.name || id);
+                          return (
+                            <span className="px-2 py-0.5 rounded text-xs bg-blue-100 text-blue-800" title={names.join(', ')}>
+                              {tIds.length} turma(s)
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                     <div className="flex gap-2">
@@ -1505,7 +1731,7 @@ export default function ExerciciosGestao() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">Curso</label>
                   <select
                     value={setForm.course_id}
-                    onChange={e => setSetForm({ ...setForm, course_id: e.target.value, disciplina_id: '', turma_id: '' })}
+                    onChange={e => setSetForm({ ...setForm, course_id: e.target.value, disciplina_id: '', turma_ids: [] })}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                   >
                     <option value="">Todos</option>
@@ -1516,25 +1742,141 @@ export default function ExerciciosGestao() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
                   <select
                     value={setForm.disciplina_id}
-                    onChange={e => setSetForm({ ...setForm, disciplina_id: e.target.value, turma_id: '' })}
+                    onChange={e => setSetForm({ ...setForm, disciplina_id: e.target.value, turma_ids: [] })}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                   >
                     <option value="">Selecione...</option>
                     {setFilteredDisciplinas.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Turma (opcional)</label>
-                  <select
-                    value={setForm.turma_id}
-                    onChange={e => setSetForm({ ...setForm, turma_id: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
-                  >
-                    <option value="">Todas</option>
-                    {setFilteredTurmas.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                  </select>
-                </div>
               </div>
+
+              <div className="border border-gray-200 rounded-lg p-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Turmas</label>
+                <p className="text-xs text-gray-600 mb-2">
+                  Marque pelo menos uma turma para liberar o conjunto. Sem turma marcada, nenhum aluno vê os exercícios.
+                </p>
+                {!setForm.disciplina_id && !setForm.course_id ? (
+                  <p className="text-xs text-gray-500">Selecione curso ou disciplina para listar as turmas.</p>
+                ) : setFilteredTurmas.length === 0 ? (
+                  <p className="text-xs text-gray-500">Nenhuma turma encontrada para o filtro atual.</p>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2 mb-2">
+                      <button
+                        type="button"
+                        onClick={() => setSetForm((prev) => ({ ...prev, turma_ids: setFilteredTurmas.map((t) => t.id) }))}
+                        className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                      >
+                        Selecionar todas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSetForm((prev) => ({ ...prev, turma_ids: [], }))}
+                        className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                      >
+                        Limpar turmas
+                      </button>
+                      <span className="text-xs text-gray-600">
+                        {setForm.turma_ids.length === 0
+                          ? 'Nenhuma turma — conjunto não liberado'
+                          : `${setForm.turma_ids.length} turma(s) selecionada(s)`}
+                      </span>
+                    </div>
+                    <div className="max-h-40 overflow-y-auto border border-gray-200 rounded bg-white p-2 space-y-1">
+                      {setFilteredTurmas.map((turma) => {
+                        const checked = setForm.turma_ids.includes(turma.id);
+                        return (
+                          <label key={turma.id} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const next = e.target.checked;
+                                setSetForm((prev) => ({
+                                  ...prev,
+                                  turma_ids: next
+                                    ? [...new Set([...prev.turma_ids, turma.id])]
+                                    : prev.turma_ids.filter((id) => id !== turma.id),
+                                }));
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="rounded border-gray-300 text-orange-600 focus:ring-orange-500 shrink-0"
+                            />
+                            <span>{turma.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {setEffectiveTurmaIdsForEnrollments.length > 0 && (
+                <div className="border border-orange-100 rounded-lg p-3 bg-orange-50/50">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Alunos que farão os exercícios deste conjunto
+                  </label>
+                  <p className="text-xs text-gray-600 mb-2">
+                    Opcional: marque alunos específicos. Se não marcar nenhum, todos os alunos das turmas acima terão acesso.
+                    Também é possível restringir alunos em cada exercício dentro do conjunto.
+                  </p>
+                  {setTurmaStudents.length === 0 ? (
+                    <p className="text-xs text-gray-500">Nenhum aluno matriculado nas turmas selecionadas.</p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
+                        <button
+                          type="button"
+                          onClick={() => setSetAllowedStudentIds(setTurmaStudents.map((s) => s.id))}
+                          className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                        >
+                          Selecionar todos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSetAllowedStudentIds([])}
+                          className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                        >
+                          Liberar turmas inteiras
+                        </button>
+                        <span className="text-xs text-gray-600">
+                          {setAllowedStudentIds.length === 0
+                            ? 'Turmas inteiras'
+                            : `${setAllowedStudentIds.length} aluno(s) selecionado(s)`}
+                        </span>
+                      </div>
+                      <div className="max-h-40 overflow-y-auto border border-gray-200 rounded bg-white p-2 space-y-1">
+                        {setTurmaStudents.map((student) => {
+                          const studentChecked = setAllowedStudentIds.includes(student.id);
+                          return (
+                            <label
+                              key={student.id}
+                              className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={studentChecked}
+                                onChange={(e) => {
+                                  const next = e.target.checked;
+                                  setSetAllowedStudentIds((prev) =>
+                                    next
+                                      ? [...new Set([...prev, student.id])]
+                                      : prev.filter((id) => id !== student.id)
+                                  );
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="rounded border-gray-300 text-orange-600 focus:ring-orange-500 shrink-0"
+                              />
+                              <span className="truncate">{student.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="bg-green-50 border border-green-200 rounded-lg p-4">
                 <h4 className="font-medium text-green-800 flex items-center gap-2 mb-3">
@@ -1725,7 +2067,11 @@ export default function ExerciciosGestao() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina *</label>
                     <select
                       value={exerciseForm.disciplina_id}
-                      onChange={e => setExerciseForm({ ...exerciseForm, disciplina_id: e.target.value, turma_id: '' })}
+                      onChange={e => {
+                        setExerciseForm({ ...exerciseForm, disciplina_id: e.target.value, turma_id: '' });
+                        setExerciseSharePoolByName(false);
+                        setExerciseSharePoolCourseIds([]);
+                      }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                     >
                       <option value="">Selecione...</option>
@@ -1736,13 +2082,126 @@ export default function ExerciciosGestao() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Turma (opcional)</label>
                     <select
                       value={exerciseForm.turma_id}
-                      onChange={e => setExerciseForm({ ...exerciseForm, turma_id: e.target.value })}
+                      onChange={e => {
+                        setExerciseForm({ ...exerciseForm, turma_id: e.target.value });
+                        setExerciseAllowedStudentIds([]);
+                      }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                     >
                       <option value="">Todas</option>
                       {exerciseFilteredTurmas.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                     </select>
                   </div>
+                </div>
+              )}
+
+              {exerciseEffectiveDisciplinaId && exerciseNamesakeOtherCourses.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-sm">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-1 rounded border-gray-300"
+                      checked={exerciseSharePoolByName}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setExerciseSharePoolByName(on);
+                        if (on) {
+                          setExerciseSharePoolCourseIds(exerciseNamesakeOtherCourses.map((x) => x.courseId));
+                        } else {
+                          setExerciseSharePoolCourseIds([]);
+                        }
+                      }}
+                    />
+                    <span>
+                      <span className="font-medium text-gray-800">Ampliar banco de questões</span>
+                      <span className="block text-xs text-gray-600 mt-0.5">
+                        Incluir questões cadastradas na mesma disciplina (mesmo nome) em outros cursos. Marque abaixo quais cursos entram no pool — o exercício continua vinculado à disciplina e turma que você escolheu.
+                      </span>
+                    </span>
+                  </label>
+                  {exerciseSharePoolByName && (
+                    <div className="mt-3 pl-6 space-y-2 border-t border-amber-200/80 pt-2">
+                      <p className="text-xs font-medium text-gray-700">Cursos adicionais no pool:</p>
+                      {exerciseNamesakeOtherCourses.map((row) => {
+                        const checked = exerciseSharePoolCourseIds.includes(row.courseId);
+                        return (
+                          <label key={row.courseId} className="flex items-center gap-2 cursor-pointer text-xs text-gray-800">
+                            <input
+                              type="checkbox"
+                              className="rounded border-gray-300"
+                              checked={checked}
+                              onChange={() => {
+                                setExerciseSharePoolCourseIds((prev) =>
+                                  checked ? prev.filter((id) => id !== row.courseId) : [...prev, row.courseId]
+                                );
+                              }}
+                            />
+                            {row.courseName}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {exerciseEffectiveTurmaIds.length > 0 && (
+                <div className="border border-orange-100 rounded-lg p-3 bg-orange-50/50">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Liberação do exercício
+                  </label>
+                  <p className="text-xs text-gray-600 mb-2">
+                    Se não selecionar nenhum aluno, vale a liberação do conjunto (se houver) ou toda a turma.
+                  </p>
+                  {exerciseTurmaStudents.length === 0 ? (
+                    <p className="text-xs text-gray-500">Nenhum aluno matriculado nesta turma.</p>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2 mb-2">
+                        <button
+                          type="button"
+                          onClick={() => setExerciseAllowedStudentIds(exerciseTurmaStudents.map((s) => s.id))}
+                          className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                        >
+                          Selecionar todos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExerciseAllowedStudentIds([])}
+                          className="px-2 py-1 text-xs rounded bg-white border border-gray-300 hover:bg-gray-50"
+                        >
+                          Liberar turma toda
+                        </button>
+                        <span className="text-xs text-gray-600">
+                          {exerciseAllowedStudentIds.length === 0
+                            ? 'Turma inteira'
+                            : `${exerciseAllowedStudentIds.length} aluno(s) selecionado(s)`}
+                        </span>
+                      </div>
+                      <div className="max-h-32 overflow-y-auto border border-gray-200 rounded bg-white p-2 space-y-1">
+                        {exerciseTurmaStudents.map((student) => {
+                          const checked = exerciseAllowedStudentIds.includes(student.id);
+                          return (
+                            <label key={student.id} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setExerciseAllowedStudentIds((prev) =>
+                                    e.target.checked
+                                      ? [...new Set([...prev, student.id])]
+                                      : prev.filter((id) => id !== student.id)
+                                  );
+                                }}
+                                className="rounded border-gray-300 text-orange-600 focus:ring-orange-500"
+                              />
+                              <span>{student.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1881,9 +2340,14 @@ export default function ExerciciosGestao() {
                     Selecionar Questões ({exerciseForm.selected_questions.length} selecionada(s)
                     {exerciseForm.questions_per_attempt > 0 && ` - ${exerciseForm.questions_per_attempt} por tentativa`})
                   </h4>
-                  {(exerciseForm.disciplina_id || exerciseForm.exercise_set_id) && (
+                  {exerciseEffectiveDisciplinaId && (
                     <span className="text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded">
-                      Mostrando apenas questões da disciplina selecionada
+                      {exerciseAvailableQuestions.length} questão(ões) no banco
+                      {exerciseQuestionPoolDisciplinaIds.length > 1 && (
+                        <span className="block text-amber-800 mt-0.5">
+                          ({exerciseQuestionPoolDisciplinaIds.length} disciplinas no pool)
+                        </span>
+                      )}
                     </span>
                   )}
                 </div>

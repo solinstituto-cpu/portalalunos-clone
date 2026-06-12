@@ -3,6 +3,7 @@
 // =============================================================================
 
 import { supabase } from '../../../lib/supabase';
+import { pickExamQuestionsForStudent } from '../../../lib/examQuestionPicker';
 
 // =============================================================================
 // TYPES
@@ -33,6 +34,8 @@ export interface ExerciseSet {
   disciplina_id?: string;
   course_id?: string;
   turma_id?: string;
+  /** Turmas que podem acessar o conjunto; vazio/null = não liberado. */
+  turma_ids?: string[] | null;
   bonus_value: number;
   bonus_type: 'add_to_lower' | 'add_to_prova' | 'add_to_pratica';
   requires_all_exercises: boolean;
@@ -64,6 +67,8 @@ export interface Exercise {
   time_limit_minutes?: number;
   max_attempts: number;
   questions_per_attempt?: number; // Número de questões por tentativa (sorteia aleatoriamente)
+  /** União de disciplinas.id para o banco de questões (homônimos em outros cursos). */
+  question_pool_disciplina_ids?: string[] | null;
   shuffle_questions: boolean;
   shuffle_options: boolean;
   show_correct_answers: boolean;
@@ -122,8 +127,32 @@ export interface ExerciseBonus {
 // EXERCISE QUESTIONS (Banco de Questões)
 // =============================================================================
 
+/** Questões do banco para várias disciplinas (pool), sem duplicar por id. */
+export async function getExerciseQuestionsForDisciplinaPool(disciplinaIds: string[]): Promise<ExerciseQuestion[]> {
+  const uniq = [...new Set((disciplinaIds || []).filter(Boolean))];
+  if (uniq.length === 0) return [];
+  let query = supabase.from('exercise_questions').select('*').eq('is_active', true);
+  if (uniq.length === 1) {
+    query = query.eq('disciplina_id', uniq[0]);
+  } else {
+    query = query.in('disciplina_id', uniq);
+  }
+  const { data, error } = await query.order('created_at', { ascending: false });
+  if (error) {
+    console.error('Erro ao carregar questões de exercícios (pool):', error);
+    return [];
+  }
+  const seen = new Set<string>();
+  return ((data || []) as unknown as ExerciseQuestion[]).filter((q) => {
+    if (seen.has(q.id)) return false;
+    seen.add(q.id);
+    return true;
+  });
+}
+
 export async function getExerciseQuestions(filters?: {
   disciplina_id?: string;
+  disciplina_ids?: string[];
   course_id?: string;
   difficulty?: string;
   question_type?: string;
@@ -131,7 +160,12 @@ export async function getExerciseQuestions(filters?: {
 }): Promise<ExerciseQuestion[]> {
   let query = supabase.from('exercise_questions').select('*').order('created_at', { ascending: false });
 
-  if (filters?.disciplina_id) query = query.eq('disciplina_id', filters.disciplina_id);
+  if (filters?.disciplina_ids?.length) {
+    const uniq = [...new Set(filters.disciplina_ids.filter(Boolean))];
+    query = uniq.length === 1 ? query.eq('disciplina_id', uniq[0]) : query.in('disciplina_id', uniq);
+  } else if (filters?.disciplina_id) {
+    query = query.eq('disciplina_id', filters.disciplina_id);
+  }
   if (filters?.course_id) query = query.eq('course_id', filters.course_id);
   if (filters?.difficulty) query = query.eq('difficulty', filters.difficulty);
   if (filters?.question_type) query = query.eq('question_type', filters.question_type);
@@ -189,6 +223,27 @@ export async function deleteExerciseQuestion(id: string): Promise<boolean> {
 // =============================================================================
 // EXERCISE SETS (Conjuntos de Exercícios)
 // =============================================================================
+
+/** Turmas vinculadas ao conjunto (turma_ids ou turma_id legado). Vazio = nenhuma (não liberado). */
+export function resolveExerciseSetTurmaIds(set: {
+  turma_id?: string | null;
+  turma_ids?: string[] | null;
+}): string[] {
+  if (set.turma_ids?.length) return [...new Set(set.turma_ids.filter(Boolean))];
+  if (set.turma_id) return [set.turma_id];
+  return [];
+}
+
+/** Conjunto visível para o aluno: exige ao menos uma turma marcada e matrícula em uma delas. */
+export function exerciseSetMatchesStudentTurmas(
+  set: { turma_id?: string | null; turma_ids?: string[] | null },
+  studentTurmaIds: Set<string>
+): boolean {
+  const allowed = resolveExerciseSetTurmaIds(set);
+  if (allowed.length === 0) return false;
+  if (studentTurmaIds.size === 0) return false;
+  return allowed.some((id) => studentTurmaIds.has(id));
+}
 
 export async function getExerciseSets(filters?: {
   disciplina_id?: string;
@@ -342,32 +397,84 @@ export async function getExerciseById(id: string): Promise<Exercise | null> {
   return data as unknown as Exercise;
 }
 
-export async function getExerciseWithQuestions(id: string): Promise<Exercise | null> {
-  // Buscar exercício
-  const exercise = await getExerciseById(id);
-  if (!exercise) return null;
-
-  // Buscar questões vinculadas
+async function getLinkedExerciseQuestions(exerciseId: string): Promise<ExerciseQuestion[]> {
   const { data: links, error } = await supabase
     .from('exercise_exercise_questions')
     .select(`
       *,
       exercise_questions:question_id (*)
     `)
-    .eq('exercise_id', id)
+    .eq('exercise_id', exerciseId)
     .order('order_index');
 
   if (error) {
-    console.error('Erro ao buscar questões do exercício:', error);
-    return exercise;
+    console.error('Erro ao buscar questões vinculadas do exercício:', error);
+    return [];
   }
 
-  exercise.questions = (links || []).map((link: any) => ({
-    ...link.exercise_questions,
-    points: link.points_override || link.exercise_questions?.points,
-    order_index: link.order_index
-  })) as ExerciseQuestion[];
+  return (links || [])
+    .map((link: { exercise_questions?: ExerciseQuestion; points_override?: number; order_index?: number }) => ({
+      ...link.exercise_questions,
+      points: link.points_override || link.exercise_questions?.points,
+      order_index: link.order_index
+    }))
+    .filter((q): q is ExerciseQuestion => Boolean(q?.id)) as ExerciseQuestion[];
+}
 
+function resolveExercisePoolDisciplinaIds(exercise: Exercise): string[] {
+  const pool = exercise.question_pool_disciplina_ids;
+  if (pool?.length) return [...new Set(pool.filter(Boolean))];
+  if (exercise.disciplina_id) return [exercise.disciplina_id];
+  return [];
+}
+
+/** Banco de questões do exercício: vinculadas manualmente ou, se vazio, pool de disciplinas. */
+export async function getExerciseQuestionBank(exercise: Exercise): Promise<ExerciseQuestion[]> {
+  const linked = await getLinkedExerciseQuestions(exercise.id);
+  if (linked.length > 0) return linked;
+  const poolIds = resolveExercisePoolDisciplinaIds(exercise);
+  if (!poolIds.length) return [];
+  return getExerciseQuestionsForDisciplinaPool(poolIds);
+}
+
+/**
+ * Questões para uma tentativa do aluno (embaralha e limita conforme configuração).
+ */
+export async function getExerciseQuestionsForAttempt(
+  exercise: Exercise,
+  options?: { studentId?: string; attemptNumber?: number; isResumed?: boolean; resumedQuestionIds?: string[] }
+): Promise<ExerciseQuestion[]> {
+  const bank = await getExerciseQuestionBank(exercise);
+  if (!bank.length) return [];
+
+  if (options?.isResumed && options.resumedQuestionIds?.length) {
+    const idSet = new Set(options.resumedQuestionIds);
+    const resumed = bank.filter((q) => idSet.has(q.id));
+    return resumed.length > 0 ? resumed : bank;
+  }
+
+  let questions = [...bank];
+  if (exercise.shuffle_questions) {
+    questions = questions.sort(() => Math.random() - 0.5);
+  }
+
+  const perAttempt = exercise.questions_per_attempt || 0;
+  if (perAttempt > 0 && questions.length > perAttempt) {
+    if (options?.studentId) {
+      const seed = `${exercise.id}:${options.studentId}:${options.attemptNumber ?? 1}`;
+      questions = pickExamQuestionsForStudent(questions, perAttempt, seed);
+    } else {
+      questions = questions.slice(0, perAttempt);
+    }
+  }
+
+  return questions;
+}
+
+export async function getExerciseWithQuestions(id: string): Promise<Exercise | null> {
+  const exercise = await getExerciseById(id);
+  if (!exercise) return null;
+  exercise.questions = await getExerciseQuestionBank(exercise);
   return exercise;
 }
 
@@ -401,6 +508,172 @@ export async function deleteExercise(id: string): Promise<boolean> {
     return false;
   }
   return true;
+}
+
+// =============================================================================
+// EXERCISE ALLOWED STUDENTS (Liberação individual)
+// =============================================================================
+
+export type ExerciseAllowedStudentRow = {
+  exercise_id: string;
+  student_id: string;
+};
+
+export type ReplaceExerciseAllowedStudentsResult = {
+  ok: boolean;
+  missingTable?: boolean;
+  errorMessage?: string;
+};
+
+function isMissingExerciseAllowedTable(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  if (err.code === 'PGRST205') return true;
+  const m = (err.message || '').toLowerCase();
+  return m.includes('exercise_allowed_students') && m.includes('could not find');
+}
+
+export async function getExerciseAllowedStudentIds(exerciseId: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('exercise_allowed_students')
+    .select('student_id')
+    .eq('exercise_id', exerciseId);
+  if (error) {
+    console.error('Erro ao carregar liberações individuais do exercício:', error);
+    return [];
+  }
+  return (data || []).map((r: { student_id: string }) => r.student_id);
+}
+
+export async function replaceExerciseAllowedStudents(
+  exerciseId: string,
+  studentIds: string[]
+): Promise<ReplaceExerciseAllowedStudentsResult> {
+  const unique = [...new Set(studentIds.filter(Boolean))];
+  const del = await supabase.from('exercise_allowed_students').delete().eq('exercise_id', exerciseId);
+  if (del.error) {
+    console.error('Erro ao limpar liberações individuais do exercício:', del.error);
+    return {
+      ok: false,
+      missingTable: isMissingExerciseAllowedTable(del.error),
+      errorMessage: del.error.message,
+    };
+  }
+  if (unique.length === 0) return { ok: true };
+  const payload = unique.map((student_id) => ({ exercise_id: exerciseId, student_id }));
+  const ins = await supabase.from('exercise_allowed_students').insert(payload);
+  if (ins.error) {
+    console.error('Erro ao salvar liberações individuais do exercício:', ins.error);
+    return {
+      ok: false,
+      missingTable: isMissingExerciseAllowedTable(ins.error),
+      errorMessage: ins.error.message,
+    };
+  }
+  return { ok: true };
+}
+
+export async function getExerciseAllowedStudentsForExercises(exerciseIds: string[]): Promise<ExerciseAllowedStudentRow[]> {
+  if (!exerciseIds.length) return [];
+  const { data, error } = await supabase
+    .from('exercise_allowed_students')
+    .select('exercise_id, student_id')
+    .in('exercise_id', exerciseIds);
+  if (error) {
+    console.error('Erro ao carregar liberações individuais por exercício:', error);
+    return [];
+  }
+  return (data || []) as ExerciseAllowedStudentRow[];
+}
+
+// =============================================================================
+// EXERCISE SET ALLOWED STUDENTS (Liberação por conjunto)
+// =============================================================================
+
+export type ExerciseSetAllowedStudentRow = {
+  exercise_set_id: string;
+  student_id: string;
+};
+
+export type ReplaceExerciseSetAllowedStudentsResult = {
+  ok: boolean;
+  missingTable?: boolean;
+  errorMessage?: string;
+};
+
+function isMissingExerciseSetAllowedTable(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  if (err.code === 'PGRST205') return true;
+  const m = (err.message || '').toLowerCase();
+  return m.includes('exercise_set_allowed_students') && m.includes('could not find');
+}
+
+export async function getExerciseSetAllowedStudentIds(exerciseSetId: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('exercise_set_allowed_students')
+    .select('student_id')
+    .eq('exercise_set_id', exerciseSetId);
+  if (error) {
+    console.error('Erro ao carregar liberações do conjunto:', error);
+    return [];
+  }
+  return (data || []).map((r: { student_id: string }) => r.student_id);
+}
+
+export async function replaceExerciseSetAllowedStudents(
+  exerciseSetId: string,
+  studentIds: string[]
+): Promise<ReplaceExerciseSetAllowedStudentsResult> {
+  const unique = [...new Set(studentIds.filter(Boolean))];
+  const del = await supabase
+    .from('exercise_set_allowed_students')
+    .delete()
+    .eq('exercise_set_id', exerciseSetId);
+  if (del.error) {
+    console.error('Erro ao limpar liberações do conjunto:', del.error);
+    return {
+      ok: false,
+      missingTable: isMissingExerciseSetAllowedTable(del.error),
+      errorMessage: del.error.message,
+    };
+  }
+  if (unique.length === 0) return { ok: true };
+  const payload = unique.map((student_id) => ({ exercise_set_id: exerciseSetId, student_id }));
+  const ins = await supabase.from('exercise_set_allowed_students').insert(payload);
+  if (ins.error) {
+    console.error('Erro ao salvar liberações do conjunto:', ins.error);
+    return {
+      ok: false,
+      missingTable: isMissingExerciseSetAllowedTable(ins.error),
+      errorMessage: ins.error.message,
+    };
+  }
+  return { ok: true };
+}
+
+export async function getExerciseSetAllowedStudentsForSets(
+  exerciseSetIds: string[]
+): Promise<ExerciseSetAllowedStudentRow[]> {
+  if (!exerciseSetIds.length) return [];
+  const { data, error } = await supabase
+    .from('exercise_set_allowed_students')
+    .select('exercise_set_id, student_id')
+    .in('exercise_set_id', exerciseSetIds);
+  if (error) {
+    console.error('Erro ao carregar liberações por conjunto:', error);
+    return [];
+  }
+  return (data || []) as ExerciseSetAllowedStudentRow[];
+}
+
+/** Payload de turmas do conjunto: limpa turma_id legado quando nenhuma ou várias turmas. */
+export function normalizeExerciseSetTurmaPayload(turmaIds: string[]): {
+  turma_ids: string[] | null;
+  turma_id: string | null;
+} {
+  const ids = [...new Set(turmaIds.filter(Boolean))];
+  if (ids.length === 0) return { turma_ids: null, turma_id: null };
+  if (ids.length === 1) return { turma_ids: ids, turma_id: ids[0] };
+  return { turma_ids: ids, turma_id: null };
 }
 
 // Adicionar/remover questões do exercício
@@ -653,11 +926,17 @@ export async function startExerciseAttempt(exerciseId: string, studentId: string
 export async function submitExerciseAttempt(
   submissionId: string,
   answers: ExerciseSubmission['answers'],
-  exerciseId: string
+  exerciseId: string,
+  attemptQuestions?: ExerciseQuestion[]
 ): Promise<ExerciseSubmission | null> {
-  // Buscar exercício com questões para calcular pontuação
-  const exercise = await getExerciseWithQuestions(exerciseId);
-  if (!exercise || !exercise.questions) return null;
+  const exercise = await getExerciseById(exerciseId);
+  if (!exercise) return null;
+  const questions =
+    attemptQuestions?.length
+      ? attemptQuestions
+      : await getExerciseQuestionBank(exercise);
+  if (!questions.length) return null;
+  exercise.questions = questions;
 
   // Calcular pontuação
   let totalPoints = 0;
@@ -826,7 +1105,12 @@ export interface ExerciseWithAttempts extends Exercise {
   disciplinaName?: string;
 }
 
-export async function getAvailableExercisesForStudent(studentId: string, disciplinaIds: string[]): Promise<ExerciseWithAttempts[]> {
+export async function getAvailableExercisesForStudent(
+  studentId: string,
+  disciplinaIds: string[],
+  studentTurmaIds?: string[]
+): Promise<ExerciseWithAttempts[]> {
+  const studentTurmaSet = new Set((studentTurmaIds || []).filter(Boolean));
   const now = new Date().toISOString();
 
   // 1. Buscar exercícios avulsos ativos das disciplinas do aluno
@@ -850,7 +1134,7 @@ export async function getAvailableExercisesForStudent(studentId: string, discipl
   // 2. Buscar exercícios de conjuntos ativos das disciplinas do aluno
   const { data: setsData, error: setsError } = await supabase
     .from('exercise_sets')
-    .select('id, disciplina_id')
+    .select('id, disciplina_id, turma_id, turma_ids')
     .in('disciplina_id', disciplinaIds)
     .eq('is_active', true)
     .or(`available_from.is.null,available_from.lte.${now}`)
@@ -860,9 +1144,27 @@ export async function getAvailableExercisesForStudent(studentId: string, discipl
     console.error('Erro ao buscar conjuntos:', setsError);
   }
 
+  const setsVisibleByTurma = (setsData || []).filter((s) =>
+    exerciseSetMatchesStudentTurmas(s as { turma_id?: string; turma_ids?: string[] | null }, studentTurmaSet)
+  );
+
+  const setIdsForAllow = setsVisibleByTurma.map((s) => (s as { id: string }).id);
+  const setAllowedRows = await getExerciseSetAllowedStudentsForSets(setIdsForAllow);
+  const allowedBySet = new Map<string, Set<string>>();
+  for (const row of setAllowedRows) {
+    const cur = allowedBySet.get(row.exercise_set_id) || new Set<string>();
+    cur.add(row.student_id);
+    allowedBySet.set(row.exercise_set_id, cur);
+  }
+  const setsVisible = setsVisibleByTurma.filter((s) => {
+    const allowedSet = allowedBySet.get((s as { id: string }).id);
+    if (!allowedSet || allowedSet.size === 0) return true;
+    return allowedSet.has(studentId);
+  });
+
   let setExercises: unknown[] = [];
-  if (setsData && setsData.length > 0) {
-    const setIds = setsData.map(s => s.id);
+  if (setsVisible.length > 0) {
+    const setIds = setsVisible.map((s) => (s as { id: string }).id);
     const { data: setExData, error: setExError } = await supabase
       .from('exercises')
       .select(`
@@ -922,8 +1224,24 @@ export async function getAvailableExercisesForStudent(studentId: string, discipl
   const discMap: Record<string, string> = {};
   ((disciplinasData || []) as Array<{ id: string; name: string }>).forEach(d => discMap[d.id] = d.name);
 
+  // 6b. Filtrar por liberação individual (vazio = turma toda ou sem turma)
+  const exerciseIdsForAllow = uniqueExercises.map((ex) => (ex as { id: string }).id);
+  const allowedRows = await getExerciseAllowedStudentsForExercises(exerciseIdsForAllow);
+  const allowedByExercise = new Map<string, Set<string>>();
+  for (const row of allowedRows) {
+    const cur = allowedByExercise.get(row.exercise_id) || new Set<string>();
+    cur.add(row.student_id);
+    allowedByExercise.set(row.exercise_id, cur);
+  }
+  const visibleExercises = uniqueExercises.filter((ex: unknown) => {
+    const exercise = ex as Exercise;
+    const allowedSet = allowedByExercise.get(exercise.id);
+    if (!allowedSet || allowedSet.size === 0) return true;
+    return allowedSet.has(studentId);
+  });
+
   // 7. Construir resultado final
-  return uniqueExercises.map((ex: unknown) => {
+  return visibleExercises.map((ex: unknown) => {
     const exercise = ex as Exercise & { disciplinas?: { name: string }; exercise_sets?: { disciplina_id: string } };
     const attempts = attemptsMap[exercise.id] || { count: 0, bestScore: 0 };
     

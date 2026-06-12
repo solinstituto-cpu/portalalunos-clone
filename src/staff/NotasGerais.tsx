@@ -151,6 +151,7 @@ export default function NotasGerais() {
   const [enrollments, setEnrollments] = useState<StudentEnrollment[]>([]);
   const [grades, setGrades] = useState<GradeItem[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [attendanceAll, setAttendanceAll] = useState<AttendanceItem[]>([]);
   const [practicalAll, setPracticalAll] = useState<PracticalGrade[]>([]);
   const [bonusesAll, setBonusesAll] = useState<ExerciseBonus[]>([]);
   const [minAvgPct, setMinAvgPct] = useState(70);
@@ -197,7 +198,7 @@ export default function NotasGerais() {
       setMinAvgPct(minA);
       setMinFreq(minF);
 
-      const [c, t, d, st, en, gr, ev, pr] = await Promise.all([
+      const [c, t, d, st, en, gr, ev, pr, att] = await Promise.all([
         getCourses(),
         getTurmas(),
         getDisciplinas(),
@@ -206,6 +207,7 @@ export default function NotasGerais() {
         getGrades(),
         getEvents(),
         getPracticalGrades(),
+        getAttendance(),
       ]);
 
       const { data: bonusData } = await supabase.from('exercise_bonuses').select('*');

@@ -93,15 +93,20 @@ function openMeetLink(e: React.MouseEvent, url: string) {
 const portalChipButtonClass =
   'pointer-events-auto inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold shadow-[0_2px_8px_rgba(0,0,0,0.35)] ring-2 ring-white border cursor-pointer shrink-0';
 
+const portalChipCompactClass =
+  'pointer-events-auto inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shadow-sm ring-1 ring-white/90 border cursor-pointer shrink-0 max-w-full';
+
 /** Botão de link da aula — no portal usa fundo branco/sky para contraste no card colorido */
 function MeetLinkButton({
   meetLink,
   portalMode,
   variant = 'card',
+  compact = false,
 }: {
   meetLink?: string;
   portalMode: boolean;
   variant?: 'card' | 'inline' | 'chip';
+  compact?: boolean;
 }) {
   const url = meetLink?.trim();
   if (!url) return null;
@@ -124,15 +129,16 @@ function MeetLinkButton({
   }
 
   if (variant === 'chip') {
+    const cls = compact ? portalChipCompactClass : portalChipButtonClass;
     return (
       <button
         type="button"
-        className={`${portalChipButtonClass} bg-white text-sky-800 hover:bg-sky-50 hover:text-sky-900 border-sky-200/80`}
+        className={`${cls} bg-white text-sky-800 hover:bg-sky-50 hover:text-sky-900 border-sky-200/80`}
         title="Abrir link da aula"
         onClick={(e) => openMeetLink(e, url)}
       >
         <span aria-hidden>🔗</span>
-        <span>Link</span>
+        <span className="truncate">Link</span>
       </button>
     );
   }
@@ -160,16 +166,23 @@ function MeetLinkButton({
   );
 }
 
-function PortalStudentsButton({ onClick }: { onClick: (e: React.MouseEvent) => void }) {
+function PortalStudentsButton({
+  onClick,
+  compact = false,
+}: {
+  onClick: (e: React.MouseEvent) => void;
+  compact?: boolean;
+}) {
+  const cls = compact ? portalChipCompactClass : portalChipButtonClass;
   return (
     <button
       type="button"
-      className={`${portalChipButtonClass} bg-white text-violet-900 hover:bg-violet-50 border-violet-200/80`}
+      className={`${cls} bg-white text-violet-900 hover:bg-violet-50 border-violet-200/80`}
       title="Ver lista completa de alunos"
       onClick={onClick}
     >
       <span aria-hidden>👥</span>
-      <span>Alunos</span>
+      <span className="truncate">Alunos</span>
     </button>
   );
 }
@@ -185,10 +198,12 @@ function RecordingLinkButton({
   recordingLink,
   portalMode,
   variant = 'card',
+  compact = false,
 }: {
   recordingLink?: string;
   portalMode: boolean;
   variant?: 'card' | 'inline' | 'chip';
+  compact?: boolean;
 }) {
   const url = recordingLink?.trim();
   if (!url) return null;
@@ -211,15 +226,16 @@ function RecordingLinkButton({
   }
 
   if (variant === 'chip') {
+    const cls = compact ? portalChipCompactClass : portalChipButtonClass;
     return (
       <button
         type="button"
-        className={`${portalChipButtonClass} bg-white text-emerald-800 hover:bg-emerald-50 hover:text-emerald-900 border-emerald-200/80`}
+        className={`${cls} bg-white text-emerald-800 hover:bg-emerald-50 hover:text-emerald-900 border-emerald-200/80`}
         title="Assistir a gravação desta aula"
         onClick={(e) => openRecordingLink(e, url)}
       >
         <span aria-hidden>🎬</span>
-        <span>Gravação</span>
+        <span className="truncate">Gravação</span>
       </button>
     );
   }
@@ -253,20 +269,30 @@ function PortalCardActionBar({
   hasRecording,
   getEventStudentNames,
   onStudentsClick,
+  layout = 'inline',
+  compact = false,
 }: {
   event: CalendarEvent;
   hasLink: boolean;
   hasRecording: boolean;
   getEventStudentNames?: (event: CalendarEvent) => string[];
   onStudentsClick?: (e: React.MouseEvent, event: CalendarEvent) => void;
+  layout?: 'inline' | 'overlay';
+  compact?: boolean;
 }) {
   const showStudents = Boolean(getEventStudentNames && onStudentsClick);
   if (!hasLink && !hasRecording && !showStudents) return null;
 
+  const barClass =
+    layout === 'overlay'
+      ? 'absolute bottom-1.5 left-1.5 right-1.5 z-10 flex justify-end items-center gap-1 flex-wrap pointer-events-none'
+      : 'mt-auto pt-1 flex justify-end items-center gap-1 flex-wrap shrink-0 border-t border-white/25';
+
   return (
-    <div className="absolute bottom-1.5 left-1.5 right-1.5 z-10 flex justify-end items-center gap-1 flex-wrap pointer-events-none">
+    <div className={barClass}>
       {showStudents && (
         <PortalStudentsButton
+          compact={compact}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -274,8 +300,12 @@ function PortalCardActionBar({
           }}
         />
       )}
-      {hasLink && <MeetLinkButton meetLink={event.meetLink} portalMode variant="chip" />}
-      {hasRecording && <RecordingLinkButton recordingLink={event.recordingLink} portalMode variant="chip" />}
+      {hasLink && (
+        <MeetLinkButton meetLink={event.meetLink} portalMode compact={compact} variant="chip" />
+      )}
+      {hasRecording && (
+        <RecordingLinkButton recordingLink={event.recordingLink} portalMode compact={compact} variant="chip" />
+      )}
     </div>
   );
 }
@@ -332,10 +362,16 @@ function CalendarEventCard({
     ? statusColors[statusKey]
     : '#ffffff';
 
-  const titleClass = isMonth ? 'text-[11px] leading-snug' : 'text-[13px] leading-snug';
+  const isPortalWeek = portalMode && !isMonth;
+  const isPortalMonth = portalMode && isMonth;
+  const titleClass = isPortalWeek
+    ? 'text-[11px] leading-tight'
+    : isMonth
+      ? 'text-[11px] leading-snug'
+      : 'text-[13px] leading-snug';
   const metaClass = isMonth ? 'text-[10px] leading-snug' : 'text-[12px] leading-snug';
   const subMetaClass = isMonth ? 'text-[10px] leading-snug' : 'text-[11px] leading-snug';
-  const timeRowClass = isMonth ? 'text-[10px] mt-0.5' : 'text-[11px] mt-0.5';
+  const timeRowClass = isPortalWeek ? 'text-[10px] leading-tight' : isMonth ? 'text-[10px] mt-0.5' : 'text-[11px] mt-0.5';
   const statusBadgeClass = isMonth
     ? 'inline-flex items-center rounded-full px-1 py-0.5 text-[9px] font-semibold leading-none'
     : 'inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none';
@@ -351,8 +387,12 @@ function CalendarEventCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       className={`min-w-0 overflow-hidden rounded text-white cursor-pointer group relative hover:opacity-90 ${
-        isMonth ? 'p-1.5 min-h-[58px]' : 'p-2 min-h-[52px]'
-      } ${portalMode ? 'pb-9' : isMonth ? 'pb-8' : ''} ${draggable ? 'cursor-grab active:cursor-grabbing' : ''} ${cardStyle.className}`}
+        portalMode
+          ? `flex flex-col ${isMonth ? 'p-1.5 min-h-[64px]' : 'p-1.5 min-h-[4.75rem]'}`
+          : isMonth
+            ? 'p-1.5 min-h-[58px]'
+            : 'p-2 min-h-[52px]'
+      } ${!portalMode && isMonth ? 'pb-8' : ''} ${draggable ? 'cursor-grab active:cursor-grabbing' : ''} ${cardStyle.className}`}
       style={cardStyle.style}
       onClick={() => onCardClick(event)}
       onKeyDown={(e) => {
@@ -363,33 +403,46 @@ function CalendarEventCard({
       }}
       title={titleFull}
     >
-      <div className={`font-medium truncate pr-1 ${titleClass}`}>{event.title}</div>
-      {event.teacherName && <div className={`opacity-95 truncate ${metaClass}`}>{event.teacherName}</div>}
-      {event.disciplinaName && (
-        <div className={`opacity-90 truncate ${subMetaClass}`}>
-          {event.disciplinaName}
-          {event.courseName ? ` • ${event.courseName}` : ''}
-        </div>
-      )}
-      <div className={`opacity-90 flex items-center gap-1 flex-wrap ${timeRowClass}`}>
-        <span>{formatTime(start)}</span>
-        <span className="opacity-90">•</span>
-        <span>{typeLabels[event.type] || event.type || 'Presencial'}</span>
-        {!portalMode && (
-          <>
-            <span className="opacity-90">•</span>
-            <span
-              className={statusBadgeClass}
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.9)',
-                color: statusColor,
-                border: `1px solid ${statusColor}66`,
-              }}
-            >
-              {statusLabel}
-            </span>
-          </>
+      <div className={portalMode ? 'min-w-0 flex-1 flex flex-col gap-0.5 overflow-hidden' : undefined}>
+        <div className={`font-medium truncate ${titleClass}`}>{event.title}</div>
+        {!isPortalWeek && event.teacherName && (
+          <div className={`opacity-95 truncate ${metaClass}`}>{event.teacherName}</div>
         )}
+        {!isPortalWeek && event.disciplinaName && (
+          <div className={`opacity-90 truncate ${subMetaClass}`}>
+            {event.disciplinaName}
+            {event.courseName ? ` • ${event.courseName}` : ''}
+          </div>
+        )}
+        {isPortalMonth && event.disciplinaName && (
+          <div className={`opacity-90 truncate text-[10px] leading-tight`}>{event.disciplinaName}</div>
+        )}
+        <div className={`opacity-90 flex items-center gap-1 min-w-0 ${timeRowClass}`}>
+          <span className="shrink-0">{formatTime(start)}</span>
+          {!isPortalWeek && !isMonth && (
+            <>
+              <span className="opacity-90 shrink-0">–</span>
+              <span className="shrink-0 truncate">{formatTime(end)}</span>
+            </>
+          )}
+          <span className="opacity-90 shrink-0">•</span>
+          <span className="truncate">{typeLabels[event.type] || event.type || 'Presencial'}</span>
+          {!portalMode && (
+            <>
+              <span className="opacity-90 shrink-0">•</span>
+              <span
+                className={statusBadgeClass}
+                style={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.9)',
+                  color: statusColor,
+                  border: `1px solid ${statusColor}66`,
+                }}
+              >
+                {statusLabel}
+              </span>
+            </>
+          )}
+        </div>
       </div>
       {portalMode ? (
         <PortalCardActionBar
@@ -398,6 +451,8 @@ function CalendarEventCard({
           hasRecording={hasRecording}
           getEventStudentNames={getEventStudentNames}
           onStudentsClick={onPortalStudentsClick}
+          layout="inline"
+          compact={isPortalWeek}
         />
       ) : (
         hasLink && <MeetLinkButton meetLink={event.meetLink} portalMode={false} variant="card" />
@@ -948,7 +1003,7 @@ export default function WeekCalendar({
                 return (
                   <div 
                     key={`${d.toDateString()}-${h}`} 
-                    className={`min-h-[72px] min-w-0 overflow-hidden flex flex-col gap-1 p-1 border-r last:border-r-0 ${isToday(d) ? 'bg-orange-50/30' : 'hover:bg-gray-50'}`}
+                    className={`${portalMode ? 'min-h-[88px]' : 'min-h-[72px]'} min-w-0 overflow-hidden flex flex-col gap-1 p-1 border-r last:border-r-0 ${isToday(d) ? 'bg-orange-50/30' : 'hover:bg-gray-50'}`}
                     onDragOver={onEventDrop ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } : undefined}
                     onDrop={onEventDrop ? (e) => {
                       e.preventDefault();

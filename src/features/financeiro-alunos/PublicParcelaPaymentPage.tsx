@@ -29,6 +29,7 @@ export default function PublicParcelaPaymentPage() {
   const [method, setMethod] = useState<'pix' | 'boleto'>('pix');
   const [payLoading, setPayLoading] = useState(false);
   const [pix, setPix] = useState<{ qrCode?: string; qrCodeText?: string; expiresAt?: string | null } | null>(null);
+  const [pixCopied, setPixCopied] = useState(false);
   const [boleto, setBoleto] = useState<{ digitableLine?: string; pdfUrl?: string | null } | null>(null);
 
   useEffect(() => {
@@ -52,6 +53,7 @@ export default function PublicParcelaPaymentPage() {
   const gerar = async () => {
     setPayLoading(true);
     setPix(null);
+    setPixCopied(false);
     setBoleto(null);
     const res = await gerarCobrancaViaLink(token, method);
     setPayLoading(false);
@@ -70,6 +72,32 @@ export default function PublicParcelaPaymentPage() {
         digitableLine: res.data?.digitableLine || '',
         pdfUrl: res.data?.pdfUrl || null,
       });
+    }
+  };
+
+  const copyPixCode = async () => {
+    const text = pix?.qrCodeText?.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setPixCopied(true);
+      window.setTimeout(() => setPixCopied(false), 2500);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        setPixCopied(true);
+        window.setTimeout(() => setPixCopied(false), 2500);
+      } catch {
+        setError('Não foi possível copiar o código PIX. Selecione o texto manualmente.');
+      }
     }
   };
 
@@ -123,8 +151,37 @@ export default function PublicParcelaPaymentPage() {
         {pix?.qrCodeText ? (
           <div className="p-4 border-t bg-slate-50">
             <h3 className="font-semibold mb-2">PIX gerado</h3>
-            {pix.qrCode ? <img src={`data:image/png;base64,${pix.qrCode}`} alt="QR Code PIX" className="w-52 h-52 mx-auto mb-3" /> : null}
-            <textarea readOnly value={pix.qrCodeText} className="w-full h-28 border rounded p-2 text-xs" />
+            {pix.qrCode ? (
+              <img
+                src={`data:image/png;base64,${pix.qrCode}`}
+                alt="QR Code PIX"
+                className="w-52 h-52 mx-auto mb-3 block"
+              />
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void copyPixCode()}
+              className="w-full flex items-center justify-center gap-2 border border-sky-400 text-sky-600 hover:bg-sky-50 rounded-lg py-2.5 px-4 text-sm font-medium mb-3 transition-colors"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={1.5}
+                stroke="currentColor"
+                className="w-5 h-5 shrink-0"
+                aria-hidden
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15.666 3.888A2.25 2.25 0 0 0 13.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 0 1-.75.75H9.75a.75.75 0 0 1-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 0 1-2.25 2.25H6.75A2.25 2.25 0 0 1 4.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 1.927-.184"
+                />
+              </svg>
+              {pixCopied ? 'Copiado!' : 'Copiar PIX Copia e Cola'}
+            </button>
+            <label className="block text-xs text-slate-600 mb-1">Código PIX (copia e cola)</label>
+            <textarea readOnly value={pix.qrCodeText} className="w-full h-28 border rounded p-2 text-xs bg-white" />
           </div>
         ) : null}
 

@@ -1,9 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import type { CashMovement, CashFilters, CashSession } from '../types';
 import { cashService, cashSessionService, cashCofreService, cashTransferService } from '../services/secretariaService';
 import { getCashCategories, getPaymentMethods } from '../services/secretariaSupabase';
 import { currentUserHasPermission, getCurrentUser, logAccess } from '../../../lib/storage';
 import jsPDF from 'jspdf';
+
+function slugPaymentMethod(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, '_');
+}
+
+function formatPaymentMethodLabel(value: string): string {
+  return value.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export default function CashboxPage() {
   const [openSession, setOpenSession] = useState<CashSession | null>(null);
@@ -366,6 +374,7 @@ export default function CashboxPage() {
       if (filters.startDate) filterParts.push(`De: ${new Date(filters.startDate).toLocaleDateString('pt-BR')}`);
       if (filters.endDate) filterParts.push(`Até: ${new Date(filters.endDate).toLocaleDateString('pt-BR')}`);
       if (filters.category) filterParts.push(`Categoria: ${filters.category}`);
+      if (filters.paymentMethod) filterParts.push(`Forma pgto: ${formatPaymentMethodLabel(filters.paymentMethod)}`);
       doc.setTextColor(100, 116, 139);
       doc.text(filterParts.join('  |  '), margin + 26, y + 11);
       y += 24;
@@ -544,6 +553,24 @@ export default function CashboxPage() {
 
   const canDeleteMovements = currentUserHasPermission('delete_movements');
 
+  const paymentMethodFilterOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const opts: { value: string; label: string }[] = [];
+    const add = (value: string, label?: string) => {
+      const v = slugPaymentMethod(value);
+      if (!v || seen.has(v)) return;
+      seen.add(v);
+      opts.push({ value: v, label: label || formatPaymentMethodLabel(v) });
+    };
+    for (const p of paymentMethods) {
+      add(p.name, p.label || p.name);
+    }
+    for (const m of movements) {
+      add(m.paymentMethod);
+    }
+    return opts.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+  }, [paymentMethods, movements]);
+
   const stats = movements.reduce(
     (acc, movement) => {
       if (movement.type === 'entrada') {
@@ -641,9 +668,9 @@ export default function CashboxPage() {
       </div>
 
       {/* Resumo (respeita filtros: período, tipo, categoria) */}
-      {(filters.type && filters.type !== 'todos') || filters.startDate || filters.endDate || filters.category ? (
+      {(filters.type && filters.type !== 'todos') || filters.startDate || filters.endDate || filters.category || filters.paymentMethod ? (
         <p className="text-sm text-gray-600">
-          Resumo conforme filtros aplicados (período, tipo e categoria). Para ver todos os registros, limpe os filtros.
+          Resumo conforme filtros aplicados (período, tipo, categoria e forma de pagamento). Para ver todos os registros, limpe os filtros.
         </p>
       ) : null}
 
@@ -697,7 +724,7 @@ export default function CashboxPage() {
       {/* Filtros */}
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 sm:p-6">
         <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-4">Filtros</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Tipo
@@ -761,15 +788,42 @@ export default function CashboxPage() {
             </select>
           </div>
 
-          <div className="flex items-end">
-            <button
-              type="button"
-              onClick={() => setFilters({ type: 'todos', startDate: undefined, endDate: undefined, category: undefined })}
-              className="px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 text-gray-700 transition-colors"
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Forma Pgto
+            </label>
+            <select
+              value={filters.paymentMethod || ''}
+              onChange={(e) =>
+                setFilters({ ...filters, paymentMethod: e.target.value || undefined })
+              }
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-orange-500 focus:border-orange-500 text-sm"
             >
-              Limpar filtros
-            </button>
+              <option value="">Todas</option>
+              {paymentMethodFilterOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
+        </div>
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={() =>
+              setFilters({
+                type: 'todos',
+                startDate: undefined,
+                endDate: undefined,
+                category: undefined,
+                paymentMethod: undefined,
+              })
+            }
+            className="px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 text-gray-700 transition-colors"
+          >
+            Limpar filtros
+          </button>
         </div>
       </div>
 

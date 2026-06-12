@@ -548,6 +548,8 @@ export interface RequerimentoCancelamentoData {
   school_logo?: string;
   school_cnpj?: string;
   school_address?: string;
+  director_name?: string;
+  director_signature_url?: string;
   issue_location: string;
   issue_day: number;
   issue_month: string;

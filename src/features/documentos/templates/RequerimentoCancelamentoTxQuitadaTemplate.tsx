@@ -64,16 +64,39 @@ export default function RequerimentoCancelamentoTxQuitadaTemplate({ data }: Prop
         será devolvido, tendo este requerimento o cancelamento automático e sua dívida reativada.
       </p>
 
-      <p className="mb-2">
-        <strong>Taxa de Cancelamento:</strong> {data.taxa_cancelamento || '_______________'}
+      <p className="mb-1">
+        <strong>Taxa de Cancelamento:</strong>
+      </p>
+      <p className="mb-8 whitespace-pre-wrap text-justify">
+        {data.taxa_cancelamento || '_______________'}
       </p>
       <p className="mb-16">
         <strong>Obs.:</strong> {data.observacoes}
       </p>
 
-      <p className="text-center">
+      <p className="text-center mb-12">
         {data.issue_location}, {data.issue_day} de {data.issue_month} de {data.issue_year}.
       </p>
+
+      <div className="mt-8 text-center">
+        <div className="inline-block">
+          {data.director_signature_url ? (
+            <div className="h-14 flex items-end justify-center mb-2">
+              <img
+                src={data.director_signature_url}
+                alt="Assinatura do Diretor"
+                className="max-h-12 w-auto object-contain"
+              />
+            </div>
+          ) : null}
+          <div className="border-t border-gray-400 pt-2 px-16">
+            <p className="font-semibold">{data.director_name || data.school_name}</p>
+            <p className="text-sm text-gray-600">
+              {data.director_name ? `Diretor(a) - ${data.school_name}` : `CNPJ: ${data.school_cnpj || '-'}`}
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
