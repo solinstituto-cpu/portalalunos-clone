@@ -137,6 +137,71 @@ function buildFinanceExportDetailRows(rows: FinanceRow[], allEvents: EventItem[]
   });
 }
 
+type FinanceStatusFilter =
+  | ''
+  | 'dada'
+  | 'agendada'
+  | 'cancelada'
+  | 'pendente'
+  | 'transferida'
+  | 'sem_registro';
+
+const STATUS_FILTER_OPTIONS: { value: FinanceStatusFilter; label: string }[] = [
+  { value: '', label: 'Todos' },
+  { value: 'dada', label: 'Aula dada' },
+  { value: 'agendada', label: 'Agendada' },
+  { value: 'cancelada', label: 'Cancelada' },
+  { value: 'pendente', label: 'Não definido' },
+  { value: 'transferida', label: 'Transferida' },
+  { value: 'sem_registro', label: 'Sem registro na agenda' },
+];
+
+function occurrenceMatchesStatusFilter(occ: ClassOccurrenceStatus, filter: FinanceStatusFilter): boolean {
+  if (!filter) return true;
+  const s = String(occ.status || '').toLowerCase();
+  switch (filter) {
+    case 'dada':
+      return occ.isGiven;
+    case 'agendada':
+      return !occ.isGiven && (s === 'agendado' || s === 'scheduled');
+    case 'cancelada':
+      return s === 'cancelado' || s === 'cancelled';
+    case 'pendente':
+      return !occ.isGiven && (s === 'pendente' || s === 'pending');
+    case 'sem_registro':
+      return s === 'sem_registro';
+    case 'transferida':
+      return !!(occ.isTransferred || s === 'transferida' || s === 'transferida_recebida');
+    default:
+      return true;
+  }
+}
+
+function applyStatusFilterToRows(rows: FinanceRow[], filterStatus: FinanceStatusFilter): FinanceRow[] {
+  if (!filterStatus) return rows;
+  const out: FinanceRow[] = [];
+  for (const row of rows) {
+    const occurrences = row.occurrences.filter((o) => occurrenceMatchesStatusFilter(o, filterStatus));
+    if (occurrences.length === 0) continue;
+    const aulasDadas = occurrences.filter((o) => o.isGiven).length;
+    const rep = occurrences.length;
+    const valorUnit = row.valorUnitEffective;
+    const dates = occurrences.map((o) => o.date);
+    out.push({
+      ...row,
+      occurrences,
+      repetitions: rep,
+      aulasDadas,
+      aulasNaoDadas: rep - aulasDadas,
+      valorTotalPrevisto: valorUnit * rep,
+      valorTotalCalculado: valorUnit * aulasDadas,
+      date: Math.min(...dates),
+      endDate: Math.max(...dates),
+    });
+  }
+  return out;
+}
+
 interface FinanceRow {
   id: string;
   overrideKey: string;
@@ -192,6 +257,7 @@ export default function PlanejamentoFinanceiroPage() {
   const [filterProfessor, setFilterProfessor] = useState('');
   const [filterTurma, setFilterTurma] = useState('');
   const [filterModalidade, setFilterModalidade] = useState('');
+  const [filterStatus, setFilterStatus] = useState<FinanceStatusFilter>('');
   const [filterOrigem, setFilterOrigem] = useState<'all' | 'planning' | 'agenda' | 'transfer'>('all');
   const [cardFilter, setCardFilter] = useState<'this_month' | 'next_month' | 'year' | 'custom' | null>(null);
   const [customMonth, setCustomMonth] = useState('');
@@ -415,7 +481,7 @@ export default function PlanejamentoFinanceiroPage() {
     eventIdsWithAttendance,
   ]);
 
-  const filteredRows = rows.filter((r) => {
+  const baseFilteredRows = rows.filter((r) => {
     if (filterDataInicial) {
       const filterStart = new Date(filterDataInicial + 'T00:00:00').getTime();
       const rowEnd = r.endDate || r.date;
@@ -440,6 +506,8 @@ export default function PlanejamentoFinanceiroPage() {
     }
     return true;
   });
+
+  const filteredRows = applyStatusFilterToRows(baseFilteredRows, filterStatus);
 
   const totalPrevisto = filteredRows
     .filter((r) => r.source !== 'transfer')
@@ -735,6 +803,7 @@ export default function PlanejamentoFinanceiroPage() {
     setFilterProfessor('');
     setFilterTurma('');
     setFilterModalidade('');
+    setFilterStatus('');
     setFilterOrigem('all');
     setCardFilter(null);
     setCustomMonth('');
@@ -762,6 +831,7 @@ export default function PlanejamentoFinanceiroPage() {
     filterProfessor ||
     filterTurma ||
     filterModalidade ||
+    filterStatus ||
     filterOrigem !== 'all';
 
   if (loading) {
@@ -937,6 +1007,20 @@ export default function PlanejamentoFinanceiroPage() {
               <option value="presencial">Presencial</option>
               <option value="online">Online</option>
               <option value="hibrido">Híbrido</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Status da aula</label>
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value as FinanceStatusFilter)}
+              className="px-2 py-1.5 border border-gray-300 rounded text-sm min-w-[140px]"
+            >
+              {STATUS_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value || 'all'} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
           {hasActiveFilters && (
