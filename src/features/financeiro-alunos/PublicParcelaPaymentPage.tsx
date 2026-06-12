@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   gerarCobrancaViaLink,
@@ -31,6 +31,12 @@ export default function PublicParcelaPaymentPage() {
   const [pix, setPix] = useState<{ qrCode?: string; qrCodeText?: string; expiresAt?: string | null } | null>(null);
   const [pixCopied, setPixCopied] = useState(false);
   const [boleto, setBoleto] = useState<{ digitableLine?: string; pdfUrl?: string | null } | null>(null);
+  const pixSectionRef = useRef<HTMLDivElement>(null);
+  const boletoSectionRef = useRef<HTMLDivElement>(null);
+
+  // Container fixo com overflow próprio: rolagem confiável no iOS/Android após gerar PIX/boleto.
+  const pageShellClass =
+    'public-page-scroll-safe fixed inset-0 z-0 overflow-y-auto overscroll-y-contain w-full bg-slate-100 p-4 pb-10 sm:pb-8';
 
   useEffect(() => {
     void (async () => {
@@ -46,6 +52,22 @@ export default function PublicParcelaPaymentPage() {
       setLoading(false);
     })();
   }, [token]);
+
+  useEffect(() => {
+    if (pix?.qrCodeText) {
+      window.requestAnimationFrame(() => {
+        pixSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [pix?.qrCodeText]);
+
+  useEffect(() => {
+    if (boleto?.digitableLine) {
+      window.requestAnimationFrame(() => {
+        boletoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [boleto?.digitableLine]);
 
   const valorTotal = useMemo(() => Number(data?.valorTotal || 0), [data?.valorTotal]);
   const desconto = useMemo(() => Number(data?.desconto || 0), [data?.desconto]);
@@ -101,14 +123,22 @@ export default function PublicParcelaPaymentPage() {
     }
   };
 
-  if (loading) return <div className="p-8 text-center">Carregando link de pagamento…</div>;
-  if (error) return <div className="p-8 text-center text-red-600">{error}</div>;
-  if (!data) return <div className="p-8 text-center text-red-600">Link inválido.</div>;
-  if (data.alreadyPaid) return <div className="p-8 text-center text-green-700">Esta parcela já foi paga ✅</div>;
+  if (loading) {
+    return <div className={`${pageShellClass} flex items-center justify-center text-center`}>Carregando link de pagamento…</div>;
+  }
+  if (error) {
+    return <div className={`${pageShellClass} flex items-center justify-center text-center text-red-600`}>{error}</div>;
+  }
+  if (!data) {
+    return <div className={`${pageShellClass} flex items-center justify-center text-center text-red-600`}>Link inválido.</div>;
+  }
+  if (data.alreadyPaid) {
+    return <div className={`${pageShellClass} flex items-center justify-center text-center text-green-700`}>Esta parcela já foi paga ✅</div>;
+  }
 
   return (
-    <div className="min-h-screen bg-slate-100 p-4">
-      <div className="max-w-xl mx-auto bg-white rounded-xl shadow border border-slate-200 overflow-hidden">
+    <div className={pageShellClass}>
+      <div className="max-w-xl mx-auto bg-white rounded-xl shadow border border-slate-200 overflow-x-hidden">
         <div className="bg-blue-500 text-white p-4">
           {data.schoolLogo ? <img src={data.schoolLogo} alt="" className="h-10 object-contain mb-2" /> : null}
           <h1 className="font-bold text-lg">Efetue o Pagamento</h1>
@@ -149,7 +179,7 @@ export default function PublicParcelaPaymentPage() {
         </div>
 
         {pix?.qrCodeText ? (
-          <div className="p-4 border-t bg-slate-50">
+          <div ref={pixSectionRef} className="p-4 border-t bg-slate-50 scroll-mt-4">
             <h3 className="font-semibold mb-2">PIX gerado</h3>
             {pix.qrCode ? (
               <img
@@ -186,7 +216,7 @@ export default function PublicParcelaPaymentPage() {
         ) : null}
 
         {boleto?.digitableLine ? (
-          <div className="p-4 border-t bg-slate-50">
+          <div ref={boletoSectionRef} className="p-4 border-t bg-slate-50 scroll-mt-4">
             <h3 className="font-semibold mb-2">Boleto gerado</h3>
             <textarea readOnly value={boleto.digitableLine} className="w-full h-20 border rounded p-2 text-xs" />
             {boleto.pdfUrl ? (

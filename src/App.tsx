@@ -180,7 +180,7 @@ function LayoutInner({ children }: { children: ReactNode }) {
     <StudentPreviewProvider>
       <div className={`fixed inset-0 w-full h-full min-h-screen min-w-screen flex flex-col transition-colors duration-300 ${isDark ? 'bg-gray-900' : 'bg-gradient-to-br from-blue-100 via-white to-pink-100'}`}>
         <StudentPreviewBanner />
-        <div className="flex-1 flex flex-col w-full h-full">{children}</div>
+        <div className="flex-1 flex flex-col w-full h-full min-h-0 overflow-y-auto overflow-x-hidden">{children}</div>
       </div>
     </StudentPreviewProvider>
   );
@@ -228,6 +228,7 @@ function App() {
       <Routes>
         <Route path="/sistemadrm" element={<SistemaVendasPage />} />
         <Route path="/portfolio" element={<PortfolioDeni />} />
+        <Route path="/pagar/:token" element={<PublicParcelaPaymentPage />} />
         <Route path="*" element={
       <Layout>
         <Routes>
@@ -241,7 +242,6 @@ function App() {
           />
           <Route path="/login" element={<Login onLogin={handleLogin} role={role} />} />
           <Route path="/dashboard" element={role ? <ErrorBoundary><Dashboard role={role} /></ErrorBoundary> : <Navigate to="/login" replace />} />
-          <Route path="/pagar/:token" element={<PublicParcelaPaymentPage />} />
           {/* Portal Pagamentos: aluno vê Minhas Parcelas; staff vê layout com menu lateral */}
           <Route path="/financeiro" element={<PrivateRoute allowed={['admin','aluno','funcionario','coordenador','secretaria']}><ModuleRoute moduleKey="financeiro"><ErrorBoundary><FinancePortalWrapper /></ErrorBoundary></ModuleRoute></PrivateRoute>}>
             <Route index element={<DashboardFinanceiroPage />} />
