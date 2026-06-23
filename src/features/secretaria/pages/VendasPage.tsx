@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { productService, salesService, cashService, getPaymentMethods, getDocumentSettings } from '../services/secretariaService';
+import { formatProductSaleMovementDescription } from '../utils/cashMovementDescription';
 import type { Product, Sale, SaleItem } from '../types';
 import jsPDF from 'jspdf';
 
@@ -291,7 +292,7 @@ export default function VendasPage() {
       const cashPaymentMethod = paymentMethodMapped === 'pix' ? 'pix' : paymentMethodMapped === 'cartao' ? 'cartao_debito' : 'dinheiro';
       await cashService.addMovement({
         date: Date.now(),
-        description: `Venda produtos #${newSale.id}`,
+        description: formatProductSaleMovementDescription(saleItems, customerName.trim() || undefined),
         type: 'entrada',
         category: 'Venda de produtos',
         amount: calculateFinalTotal(),

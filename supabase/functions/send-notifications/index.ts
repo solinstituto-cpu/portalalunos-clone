@@ -4,6 +4,7 @@
 // Opcional: NOTIFICATION_CRON_SECRET (para chamadas via cron externo)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolveMatriculaEmailVars } from "../_shared/matriculaEmailVars.ts";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 
@@ -268,28 +269,25 @@ async function handleEnviarMatricula(req: Request, body: Record<string, unknown>
   }
 
   const cfg = (tpl.config || {}) as { body_is_html?: boolean };
-  const dataMatricula =
-    String(body.data_matricula || "").trim() ||
-    new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
 
   const { data: school } = await supabase
     .from("school_settings")
     .select("name, email, phone, coordinator_name")
     .maybeSingle();
 
-  const emailContato = (school?.email || "").trim();
-  const varsRaw: Record<string, string> = {
-    nome_aluno: nomeAluno,
-    nome_curso: String(body.nome_curso || "—").trim() || "—",
-    nome_turma: String(body.nome_turma || "—").trim() || "—",
-    data_matricula: dataMatricula,
-    nome_escola: (school?.name || "").trim() || "—",
-    email_contato: emailContato || "—",
-    link_email_contato: emailContato ? `mailto:${emailContato}` : "#",
-    telefone_contato: (school?.phone || "").trim() || "—",
-    nome_remetente: (school?.coordinator_name || "").trim() || "Secretaria Acadêmica",
-    link_portal: resolvePortalAlunoUrl(req),
-  };
+  const varsRaw = await resolveMatriculaEmailVars(
+    supabase,
+    {
+      nome_aluno: nomeAluno,
+      nome_curso: body.nome_curso,
+      nome_turma: body.nome_turma,
+      data_matricula: body.data_matricula,
+      data_inicio: body.data_inicio,
+      enrollment_id: body.enrollment_id,
+    },
+    school,
+    resolvePortalAlunoUrl(req)
+  );
 
   let rawBody = String(tpl.body_template || "").trim();
   const usedDefaultHtml = !rawBody;

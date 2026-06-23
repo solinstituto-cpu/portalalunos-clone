@@ -10,8 +10,8 @@ CREATE TABLE IF NOT EXISTS student_enrollments (
   disciplina_ids TEXT[] DEFAULT '{}', -- Disciplinas que o aluno cursa nesta turma (subconjunto das disciplinas da turma)
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  UNIQUE(user_id, turma_id), -- Um aluno só pode ter uma matrícula por turma
-  UNIQUE(student_id, turma_id) -- Se usar student_id separado
+  UNIQUE(user_id, turma_id, disciplina_ids), -- Permite mesma turma com disciplinas diferentes
+  UNIQUE(student_id, turma_id, disciplina_ids)
 );
 
 -- Índices para consultas rápidas

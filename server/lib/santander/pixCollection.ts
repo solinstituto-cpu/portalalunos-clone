@@ -8,6 +8,7 @@ import { buildPixTxid, type CreateSantanderPixInput, type CreateSantanderPixResu
 import { buildSantanderBillId, extractPixEmvFromPayload, isPixEmvCopiaECola } from './pixEmv.js';
 import { buildBankSlipIds } from './bankSlipIds.js';
 import { safeSantanderAddressText, SANTANDER_PAYER_ADDRESS_LIMITS } from './addressText.js';
+import { clampDueDateToIssueDate } from '../parcelaChargeAdjust.js';
 
 function formatDateYmd(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -96,10 +97,12 @@ export async function createSantanderPixCollection(
   const ids = buildBankSlipIds(input.studentId, input.parcelaNumero);
 
   const today = new Date();
-  const due =
+  const issueDate = formatDateYmd(today);
+  const dueRaw =
     input.dataVencimento && /^\d{4}-\d{2}-\d{2}/.test(input.dataVencimento)
       ? input.dataVencimento.slice(0, 10)
       : formatDateYmd(new Date(today.getTime() + 7 * 86400000));
+  const due = clampDueDateToIssueDate(dueRaw, issueDate);
 
   const cpf = (input.cpf || '').replace(/\D/g, '');
   const payerDoc = cpf.length >= 11 ? cpf.slice(0, 11) : '';
@@ -132,7 +135,7 @@ export async function createSantanderPixCollection(
     bankNumber: ids.bankNumber,
     clientNumber: ids.clientNumber,
     dueDate: due,
-    issueDate: formatDateYmd(today),
+    issueDate,
     participantCode: ids.participantCode,
     nominalValue: input.valor.toFixed(2),
     payer: {

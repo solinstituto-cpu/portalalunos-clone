@@ -387,6 +387,8 @@ function CalendarEventCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       className={`min-w-0 overflow-hidden rounded text-white cursor-pointer group relative hover:opacity-90 ${
+        isLessonCancelled(event) ? 'opacity-75 ring-2 ring-red-300/80' : ''
+      } ${
         portalMode
           ? `flex flex-col ${isMonth ? 'p-1.5 min-h-[64px]' : 'p-1.5 min-h-[4.75rem]'}`
           : isMonth

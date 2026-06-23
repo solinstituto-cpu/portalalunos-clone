@@ -16,8 +16,7 @@ import {
   type AttendanceItem,
   getTurmas,
   getAllEnrollments,
-  getTurmaExamsFromSupabase,
-  getStudentAttemptsForExam,
+  getProvaGradeForStudentDisciplina,
   eventMatchesStudentEnrollments,
   type CourseItem,
   type DisciplinaItem,
@@ -30,10 +29,7 @@ import {
 import { getSchoolSettings } from '../features/documentos/services/documentService';
 import {
   calculateStudentGrade,
-  filterManualProvaGradesForDisciplina,
   getPracticalGrades,
-  mergeStudentGradeSummaryWithManualProva,
-  pickManualProvaScoreFromLoadedGrades,
   type ExerciseBonus,
   type PracticalGrade,
   type StudentGradeSummary,
@@ -142,6 +138,36 @@ function turmaPertenceAoCurso(
   return t.course_id === cursoId;
 }
 
+/** Nota de prova (0–10): tentativas no portal + notas manuais; fallback na tabela `grades`. */
+async function resolveProva10ForStudent(
+  student: StudentItem,
+  disc: DisciplinaItem,
+  grades: GradeItem[]
+): Promise<number | null> {
+  const fromService = await getProvaGradeForStudentDisciplina(student.id, disc.id);
+  if (fromService != null) return fromService;
+
+  const studentIds = [student.id, student.user_id].filter(Boolean) as string[];
+  const rawForDisc = grades.filter(
+    (g) =>
+      g.disciplina_id === disc.id &&
+      g.status === 'corrigida' &&
+      g.student_id &&
+      studentIds.includes(g.student_id)
+  );
+  let best: number | null = null;
+  for (const g of rawForDisc) {
+    let pct: number | null = null;
+    if (typeof g.percentage === 'number' && Number.isFinite(g.percentage)) pct = g.percentage;
+    else if (typeof g.score === 'number' && typeof g.max_score === 'number' && g.max_score > 0) {
+      pct = (g.score / g.max_score) * 100;
+    } else if (typeof g.score === 'number' && !g.exam_id) pct = g.score * 10;
+    const v = pct != null ? pct / 10 : null;
+    if (v != null && (best == null || v > best)) best = v;
+  }
+  return best;
+}
+
 export default function NotasGerais() {
   const [loading, setLoading] = useState(true);
   const [courses, setCourses] = useState<CourseItem[]>([]);
@@ -188,6 +214,19 @@ export default function NotasGerais() {
     }[]
   >([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [resumoPorAluno, setResumoPorAluno] = useState<
+    {
+      student: StudentItem;
+      turmaLabel: string;
+      total: number;
+      aprov: number;
+      reprov: number;
+      andam: number;
+      mediaProva: number | null;
+      mediaPratica: number | null;
+    }[]
+  >([]);
+  const [resumoComputing, setResumoComputing] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -301,7 +340,6 @@ export default function NotasGerais() {
     const run = async () => {
       setComputing(true);
       const out: typeof rowsDisciplina = [];
-      const manualPool = filterManualProvaGradesForDisciplina(grades, disc.id);
 
       for (const student of studentsFiltered) {
         if (cancelled) break;
@@ -328,79 +366,12 @@ export default function NotasGerais() {
           [student.turma_id, ...(student.turma_ids || [])].includes(selectedTurma);
         if (!enrolledInDisc && !onTurmaMeta) continue;
 
-        const rawForDisc = grades.filter(
-          (g) =>
-            g.disciplina_id === disc.id &&
-            g.status === 'corrigida' &&
-            [student.id, student.user_id].filter(Boolean).includes(g.student_id as string)
-        );
-        const withExam = rawForDisc.filter((g) => g.exam_id);
-        const manualOnly = rawForDisc.filter((g) => !g.exam_id);
-        const oneManual =
-          manualOnly.length > 0
-            ? [
-                manualOnly.sort(
-                  (a, b) =>
-                    new Date((b as { updated_at?: string }).updated_at || b.created_at || 0).getTime() -
-                    new Date((a as { updated_at?: string }).updated_at || a.created_at || 0).getTime()
-                )[0],
-              ]
-            : [];
-        const combined = oneManual.length > 0 ? oneManual : withExam;
-        let provaPct: number | null = null;
-        if (combined.length > 0) {
-          const g = combined[0];
-          if (typeof g.percentage === 'number' && Number.isFinite(g.percentage)) provaPct = g.percentage;
-          else if (typeof g.score === 'number' && typeof g.max_score === 'number' && g.max_score > 0) {
-            provaPct = (g.score / g.max_score) * 100;
-          } else if (typeof g.score === 'number' && !g.exam_id) {
-            provaPct = g.score * 10;
-          }
-        }
-
-        let turmaGradesSynthetic: GradeItem[] = [];
-        if (selectedTurma) {
-          try {
-            const turmaExams = await getTurmaExamsFromSupabase([selectedTurma]);
-            for (const exam of turmaExams) {
-              if (exam.disciplina_id !== disc.id) continue;
-              const attempts = await getStudentAttemptsForExam(student.id, exam.id);
-              if (attempts.length > 0) {
-                const latest = attempts[0];
-                const total = exam.total_questions || 10;
-                const pct = total > 0 ? Math.round((latest.score / total) * 100) : 0;
-                turmaGradesSynthetic.push({
-                  id: `syn_${latest.id}`,
-                  student_id: student.id,
-                  exam_id: exam.id,
-                  disciplina_id: exam.disciplina_id!,
-                  percentage: pct,
-                  score: latest.score,
-                  max_score: total,
-                  status: 'corrigida',
-                });
-              }
-            }
-          } catch {
-            /* ignore */
-          }
-        }
-        const provaFromSynthetic =
-          turmaGradesSynthetic.length > 0 && turmaGradesSynthetic[0].percentage != null
-            ? turmaGradesSynthetic[0].percentage!
-            : null;
-        const provaFinalPct = provaPct ?? provaFromSynthetic;
-        const prova10 = provaFinalPct != null ? provaFinalPct / 10 : null;
+        const prova10 = await resolveProva10ForStudent(student, disc, grades);
+        const provaFinalPct = prova10 != null ? prova10 * 10 : null;
 
         let gradeSummary: StudentGradeSummary | null = null;
         if (disc.has_practical_grade) {
-          const calculated = await calculateStudentGrade(student.id, disc.id);
-          const manualProva = pickManualProvaScoreFromLoadedGrades(manualPool, student, {
-            turmaCourseId: selectedCurso,
-          });
-          gradeSummary = calculated
-            ? mergeStudentGradeSummaryWithManualProva(calculated, manualProva)
-            : null;
+          gradeSummary = await calculateStudentGrade(student.id, disc.id);
         }
 
         const practicalRow = practicalAll.find(
@@ -471,8 +442,7 @@ export default function NotasGerais() {
         const hasEvidence =
           provaFinalPct != null ||
           gradeSummary != null ||
-          (practicalRow?.grade != null && !Number.isNaN(practicalRow.grade)) ||
-          turmaGradesSynthetic.length > 0;
+          (practicalRow?.grade != null && !Number.isNaN(practicalRow.grade));
 
         const situation = situationFromAvgAndFreq(
           averagePct,
@@ -524,156 +494,144 @@ export default function NotasGerais() {
     enrollmentsForStudent,
   ]);
 
-  const resumoPorAluno = useMemo(() => {
-    if (!selectedCurso || selectedDisciplina) return [];
-    return studentsFiltered.map((student) => {
-      const mine = enrollmentsForStudent(student);
-      const enrolledCourseIds =
-        mine.length > 0
-          ? [...new Set(mine.map((e) => e.course_id).filter(Boolean))]
-          : [selectedCurso].filter(Boolean);
-      const enrolledTurmaIds =
-        mine.length > 0
-          ? new Set(mine.map((e) => e.turma_id).filter(Boolean))
-          : new Set([student.turma_id, ...(student.turma_ids || [])].filter(Boolean) as string[]);
+  useEffect(() => {
+    if (!selectedCurso || selectedDisciplina) {
+      setResumoPorAluno([]);
+      return;
+    }
+    let cancelled = false;
+    const run = async () => {
+      setResumoComputing(true);
+      const out: typeof resumoPorAluno = [];
+      for (const student of studentsFiltered) {
+        if (cancelled) break;
+        const mine = enrollmentsForStudent(student);
+        const enrolledCourseIds =
+          mine.length > 0
+            ? [...new Set(mine.map((e) => e.course_id).filter(Boolean))]
+            : [selectedCurso].filter(Boolean);
+        const enrolledTurmaIds =
+          mine.length > 0
+            ? new Set(mine.map((e) => e.turma_id).filter(Boolean))
+            : new Set([student.turma_id, ...(student.turma_ids || [])].filter(Boolean) as string[]);
 
-      let aprov = 0;
-      let reprov = 0;
-      let andam = 0;
-      let sumProva = 0;
-      let nProva = 0;
-      let sumPratica = 0;
-      let nPratica = 0;
-      for (const disc of disciplinasDoCurso) {
-        const enrolledInDisc = mine.some(
-          (e) =>
-            (!selectedTurma || e.turma_id === selectedTurma) &&
-            e.course_id === selectedCurso &&
-            enrollmentCoversDiscipline(e, disc.id)
-        );
-        const onTurma =
-          !selectedTurma ||
-          [student.turma_id, ...(student.turma_ids || [])].includes(selectedTurma);
-        if (!enrolledInDisc && !onTurma) continue;
+        let aprov = 0;
+        let reprov = 0;
+        let andam = 0;
+        let sumProva = 0;
+        let nProva = 0;
+        let sumPratica = 0;
+        let nPratica = 0;
+        for (const disc of disciplinasDoCurso) {
+          const enrolledInDisc = mine.some(
+            (e) =>
+              (!selectedTurma || e.turma_id === selectedTurma) &&
+              e.course_id === selectedCurso &&
+              enrollmentCoversDiscipline(e, disc.id)
+          );
+          const onTurma =
+            !selectedTurma ||
+            [student.turma_id, ...(student.turma_ids || [])].includes(selectedTurma);
+          if (!enrolledInDisc && !onTurma) continue;
 
-        const rawForDisc = grades.filter(
-          (g) =>
-            g.disciplina_id === disc.id &&
-            g.status === 'corrigida' &&
-            [student.id, student.user_id].filter(Boolean).includes(g.student_id as string)
-        );
-        const withExam = rawForDisc.filter((g) => g.exam_id);
-        const manualOnly = rawForDisc.filter((g) => !g.exam_id);
-        const oneManual =
-          manualOnly.length > 0
-            ? [
-                manualOnly.sort(
-                  (a, b) =>
-                    new Date((b as { updated_at?: string }).updated_at || b.created_at || 0).getTime() -
-                    new Date((a as { updated_at?: string }).updated_at || a.created_at || 0).getTime()
-                )[0],
-              ]
-            : [];
-        const combined = oneManual.length > 0 ? oneManual : withExam;
-        let provaPct: number | null = null;
-        if (combined.length > 0) {
-          const g = combined[0];
-          if (typeof g.percentage === 'number' && Number.isFinite(g.percentage)) provaPct = g.percentage;
-          else if (typeof g.score === 'number' && typeof g.max_score === 'number' && g.max_score > 0) {
-            provaPct = (g.score / g.max_score) * 100;
-          } else if (typeof g.score === 'number' && !g.exam_id) provaPct = g.score * 10;
-        }
-        const prova10 = provaPct != null ? provaPct / 10 : null;
-        const practicalRow = practicalAll.find(
-          (p) =>
-            p.disciplina_id === disc.id &&
-            (p.student_id === student.id ||
-              (student.user_id && p.student_id === student.user_id))
-        );
-        const bonusSum = bonusesAll
-          .filter(
-            (b) =>
-              b.disciplina_id === disc.id &&
-              (b.student_id === student.id ||
-                (student.user_id && b.student_id === student.user_id))
-          )
-          .reduce((s, b) => s + (b.bonus_value || 0), 0);
-        const notaPratica = practicalRow?.grade ?? null;
-        let notaBase = prova10 ?? 0;
-        if (disc.has_practical_grade) {
-          switch (disc.grade_composition) {
-            case 'prova_only':
-              notaBase = prova10 ?? 0;
-              break;
-            case 'pratica_only':
-              notaBase = notaPratica ?? 0;
-              break;
-            case 'mixed':
-              notaBase = ((prova10 ?? 0) + (notaPratica ?? 0)) / 2;
-              break;
-            default:
-              notaBase = prova10 ?? 0;
+          const prova10 = await resolveProva10ForStudent(student, disc, grades);
+          const practicalRow = practicalAll.find(
+            (p) =>
+              p.disciplina_id === disc.id &&
+              (p.student_id === student.id ||
+                (student.user_id && p.student_id === student.user_id))
+          );
+          const bonusSum = bonusesAll
+            .filter(
+              (b) =>
+                b.disciplina_id === disc.id &&
+                (b.student_id === student.id ||
+                  (student.user_id && b.student_id === student.user_id))
+            )
+            .reduce((s, b) => s + (b.bonus_value || 0), 0);
+          const notaPratica = practicalRow?.grade ?? null;
+          let notaBase = prova10 ?? 0;
+          if (disc.has_practical_grade) {
+            switch (disc.grade_composition) {
+              case 'prova_only':
+                notaBase = prova10 ?? 0;
+                break;
+              case 'pratica_only':
+                notaBase = notaPratica ?? 0;
+                break;
+              case 'mixed':
+                notaBase = ((prova10 ?? 0) + (notaPratica ?? 0)) / 2;
+                break;
+              default:
+                notaBase = prova10 ?? 0;
+            }
+          }
+          const final10 = Math.min(10, notaBase + bonusSum);
+          const hasEvidence =
+            prova10 != null ||
+            (practicalRow?.grade != null && !Number.isNaN(practicalRow.grade!));
+          const freqPct = freqPctForDiscipline(
+            student,
+            disc,
+            events,
+            attendanceAll,
+            mine,
+            enrolledTurmaIds,
+            enrolledCourseIds
+          );
+          const hasConcludedClass = hasConcludedEventsForDiscipline(
+            disc,
+            events,
+            mine,
+            enrolledTurmaIds,
+            enrolledCourseIds
+          );
+          const sit = situationFromAvgAndFreq(
+            final10 * 10,
+            freqPct,
+            hasEvidence,
+            hasConcludedClass,
+            minAvgPct,
+            minFreq
+          );
+          if (sit === 'aprovado') aprov++;
+          else if (sit === 'reprovado') reprov++;
+          else andam++;
+
+          if (prova10 != null) {
+            sumProva += prova10;
+            nProva++;
+          }
+          if (
+            disc.has_practical_grade &&
+            practicalRow?.grade != null &&
+            Number.isFinite(Number(practicalRow.grade))
+          ) {
+            sumPratica += Number(practicalRow.grade);
+            nPratica++;
           }
         }
-        const final10 = Math.min(10, notaBase + bonusSum);
-        const hasEvidence =
-          provaPct != null ||
-          (practicalRow?.grade != null && !Number.isNaN(practicalRow.grade!));
-        const freqPct = freqPctForDiscipline(
+        out.push({
           student,
-          disc,
-          events,
-          attendanceAll,
-          mine,
-          enrolledTurmaIds,
-          enrolledCourseIds
-        );
-        const hasConcludedClass = hasConcludedEventsForDiscipline(
-          disc,
-          events,
-          mine,
-          enrolledTurmaIds,
-          enrolledCourseIds
-        );
-        const sit = situationFromAvgAndFreq(
-          final10 * 10,
-          freqPct,
-          hasEvidence,
-          hasConcludedClass,
-          minAvgPct,
-          minFreq
-        );
-        if (sit === 'aprovado') aprov++;
-        else if (sit === 'reprovado') reprov++;
-        else andam++;
-
-        if (prova10 != null) {
-          sumProva += prova10;
-          nProva++;
-        }
-        if (
-          disc.has_practical_grade &&
-          practicalRow?.grade != null &&
-          Number.isFinite(Number(practicalRow.grade))
-        ) {
-          sumPratica += Number(practicalRow.grade);
-          nPratica++;
-        }
+          turmaLabel:
+            (selectedTurma && getTurmaName(selectedTurma)) ||
+            getTurmaName(student.turma_id) ||
+            (student.turma_ids?.[0] ? getTurmaName(student.turma_ids[0]) : '—'),
+          total: aprov + reprov + andam,
+          aprov,
+          reprov,
+          andam,
+          mediaProva: nProva > 0 ? sumProva / nProva : null,
+          mediaPratica: nPratica > 0 ? sumPratica / nPratica : null,
+        });
       }
-      return {
-        student,
-        turmaLabel:
-          (selectedTurma && getTurmaName(selectedTurma)) ||
-          getTurmaName(student.turma_id) ||
-          (student.turma_ids?.[0] ? getTurmaName(student.turma_ids[0]) : '—'),
-        total: aprov + reprov + andam,
-        aprov,
-        reprov,
-        andam,
-        mediaProva: nProva > 0 ? sumProva / nProva : null,
-        mediaPratica: nPratica > 0 ? sumPratica / nPratica : null,
-      };
-    });
+      if (!cancelled) setResumoPorAluno(out);
+      if (!cancelled) setResumoComputing(false);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
   }, [
     selectedCurso,
     selectedTurma,
@@ -718,46 +676,13 @@ export default function NotasGerais() {
         [student.turma_id, ...(student.turma_ids || [])].includes(selectedTurma);
       if (!enrolledInDisc && !onTurma) continue;
 
-      const manualPool = filterManualProvaGradesForDisciplina(grades, disc.id);
       let gradeSummary: StudentGradeSummary | null = null;
       if (disc.has_practical_grade) {
-        const calculated = await calculateStudentGrade(student.id, disc.id);
-        const manualProva = pickManualProvaScoreFromLoadedGrades(manualPool, student, {
-          turmaCourseId: selectedCurso,
-        });
-        gradeSummary = calculated
-          ? mergeStudentGradeSummaryWithManualProva(calculated, manualProva)
-          : null;
+        gradeSummary = await calculateStudentGrade(student.id, disc.id);
       }
 
-      const rawForDisc = grades.filter(
-        (g) =>
-          g.disciplina_id === disc.id &&
-          g.status === 'corrigida' &&
-          [student.id, student.user_id].filter(Boolean).includes(g.student_id as string)
-      );
-      const withExam = rawForDisc.filter((g) => g.exam_id);
-      const manualOnly = rawForDisc.filter((g) => !g.exam_id);
-      const oneManual =
-        manualOnly.length > 0
-          ? [
-              manualOnly.sort(
-                (a, b) =>
-                  new Date((b as { updated_at?: string }).updated_at || b.created_at || 0).getTime() -
-                  new Date((a as { updated_at?: string }).updated_at || a.created_at || 0).getTime()
-              )[0],
-            ]
-          : [];
-      const combined = oneManual.length > 0 ? oneManual : withExam;
-      let provaPct: number | null = null;
-      if (combined.length > 0) {
-        const g = combined[0];
-        if (typeof g.percentage === 'number' && Number.isFinite(g.percentage)) provaPct = g.percentage;
-        else if (typeof g.score === 'number' && typeof g.max_score === 'number' && g.max_score > 0) {
-          provaPct = (g.score / g.max_score) * 100;
-        } else if (typeof g.score === 'number' && !g.exam_id) provaPct = g.score * 10;
-      }
-      const prova10 = provaPct != null ? provaPct / 10 : null;
+      const prova10 = await resolveProva10ForStudent(student, disc, grades);
+      const provaPct = prova10 != null ? prova10 * 10 : null;
       const practicalRow = practicalAll.find(
         (p) =>
           p.disciplina_id === disc.id &&
@@ -826,7 +751,10 @@ export default function NotasGerais() {
         minAvgPct,
         minFreq
       );
-      const notaProvaCell = gradeSummary != null ? gradeSummary.nota_prova : prova10;
+      const notaProvaCell =
+        prova10 != null && (gradeSummary == null || (gradeSummary.nota_prova ?? 0) <= 0)
+          ? prova10
+          : gradeSummary?.nota_prova ?? prova10;
       const notaPraticaCell = disc.has_practical_grade
         ? gradeSummary != null
           ? gradeSummary.nota_pratica

@@ -2,6 +2,12 @@ import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { supabase } from '../../lib/supabase';
 import { getStudents, getCourses, getAllEnrollments, type StudentItem, type CourseItem } from '../../lib/supabaseService';
+import {
+  enrollmentProgramDisplayForId,
+  getSchoolSettings,
+  resolveEnrollmentProgramTypes,
+} from '../documentos/services/documentService';
+import type { EnrollmentProgramTypeConfig } from '../documentos/types';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -16,6 +22,9 @@ interface Recebimento {
   studentId: string;
   studentName: string;
   courseName: string;
+  programTypeId: string;
+  programTypeLabel: string;
+  programTypeColor: string;
   parcela: number;
   valorParcela: number;
   valorPago: number;
@@ -28,6 +37,7 @@ export default function RecebimentosPage() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<Recebimento[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [programTypes, setProgramTypes] = useState<EnrollmentProgramTypeConfig[]>([]);
   const [dateStart, setDateStart] = useState(() => {
     const d = new Date();
     d.setDate(1);
@@ -35,6 +45,7 @@ export default function RecebimentosPage() {
   });
   const [dateEnd, setDateEnd] = useState(() => new Date().toISOString().slice(0, 10));
   const [filterCourse, setFilterCourse] = useState('');
+  const [filterProgramType, setFilterProgramType] = useState('');
   const [filterForma, setFilterForma] = useState('');
 
   useEffect(() => { loadData(); }, []);
@@ -42,11 +53,33 @@ export default function RecebimentosPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [students, coursesData, enrollments] = await Promise.all([getStudents(), getCourses(), getAllEnrollments()]);
+      const [students, coursesData, enrollments, schoolSettings] = await Promise.all([
+        getStudents(),
+        getCourses(),
+        getAllEnrollments(),
+        getSchoolSettings(),
+      ]);
+      const types = resolveEnrollmentProgramTypes(schoolSettings);
+      setProgramTypes(types);
       setCourses(coursesData);
       const studentMap = new Map(students.map(s => [s.id, s]));
       const courseMap = new Map(coursesData.map(c => [c.id, c.name]));
       const enrollmentToCourse = new Map(enrollments.map(e => [e.id, e.course_id || '']));
+      const enrollmentToProgram = new Map(
+        enrollments.map((e) => [e.id, e.enrollment_program_type || 'curso_livre'])
+      );
+
+      const resolveProgramType = (payment: { enrollment_id?: string | null; student_id: string }, courseId?: string) => {
+        if (payment.enrollment_id) {
+          return enrollmentToProgram.get(payment.enrollment_id) || 'curso_livre';
+        }
+        const match = enrollments.find(
+          (e) =>
+            (e.student_id === payment.student_id || e.user_id === payment.student_id) &&
+            (!courseId || e.course_id === courseId)
+        );
+        return match?.enrollment_program_type || 'curso_livre';
+      };
 
       const { data: payments } = await supabase
         .from('student_finance_payments')
@@ -63,13 +96,18 @@ export default function RecebimentosPage() {
         const student = studentMap.get(p.student_id);
         const key = `${p.student_id}-${p.parcela_numero}`;
         const forma = pixMap.get(key) || boletoMap.get(key) || 'Manual';
-        const courseId = p.enrollment_id ? enrollmentToCourse.get(p.enrollment_id) : (student as any)?.course_id;
+        const courseId = p.enrollment_id ? enrollmentToCourse.get(p.enrollment_id) : (student as StudentItem | undefined)?.course_id;
         const courseName = courseId ? (courseMap.get(courseId) || '-') : '-';
+        const programTypeId = resolveProgramType(p, courseId || undefined);
+        const programDisplay = enrollmentProgramDisplayForId(programTypeId, types);
         return {
           id: p.id,
           studentId: p.student_id,
           studentName: student?.name || 'Aluno',
           courseName,
+          programTypeId,
+          programTypeLabel: programDisplay.label,
+          programTypeColor: programDisplay.color,
           parcela: p.parcela_numero,
           valorParcela: Number(p.valor_parcela),
           valorPago: Number(p.valor_pago),
@@ -90,18 +128,19 @@ export default function RecebimentosPage() {
     return data.filter(r => {
       if (r.dataPagamento < dateStart || r.dataPagamento > dateEnd) return false;
       if (filterCourse && r.courseName !== filterCourse) return false;
+      if (filterProgramType && r.programTypeId !== filterProgramType) return false;
       if (filterForma && r.forma !== filterForma) return false;
       return true;
     });
-  }, [data, dateStart, dateEnd, filterCourse, filterForma]);
+  }, [data, dateStart, dateEnd, filterCourse, filterProgramType, filterForma]);
 
   const totalRecebido = filtered.reduce((s, r) => s + r.valorPago, 0);
 
   const exportCSV = () => {
     const BOM = '\uFEFF';
-    const headers = ['Data pagamento', 'Aluno', 'Curso', 'Parcela', 'Valor parcela', 'Valor pago', 'Forma'];
+    const headers = ['Data pagamento', 'Aluno', 'Curso', 'Tipo de curso', 'Parcela', 'Valor parcela', 'Valor pago', 'Forma'];
     const rows = filtered.map(r => [
-      formatDate(r.dataPagamento), r.studentName, r.courseName,
+      formatDate(r.dataPagamento), r.studentName, r.courseName, r.programTypeLabel,
       `#${r.parcela}`, r.valorParcela.toFixed(2).replace('.', ','),
       r.valorPago.toFixed(2).replace('.', ','), r.forma,
     ]);
@@ -135,7 +174,7 @@ export default function RecebimentosPage() {
       </div>
 
       <div className={`rounded-xl p-4 border ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <div>
             <label className={`block text-xs font-medium mb-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Data início</label>
             <input type="date" value={dateStart} onChange={e => setDateStart(e.target.value)}
@@ -150,6 +189,13 @@ export default function RecebimentosPage() {
             className={`px-3 py-2 border rounded-lg text-sm self-end ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}>
             <option value="">Todos os cursos</option>
             {courses.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+          </select>
+          <select value={filterProgramType} onChange={e => setFilterProgramType(e.target.value)}
+            className={`px-3 py-2 border rounded-lg text-sm self-end ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}>
+            <option value="">Todos os tipos</option>
+            {programTypes.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
           </select>
           <select value={filterForma} onChange={e => setFilterForma(e.target.value)}
             className={`px-3 py-2 border rounded-lg text-sm self-end ${isDark ? 'bg-gray-700 border-gray-600 text-gray-200' : 'border-gray-300'}`}>
@@ -172,6 +218,7 @@ export default function RecebimentosPage() {
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Data</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Aluno</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Tipo de curso</th>
                   <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Parcela</th>
                   <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Forma</th>
                   <th className={`px-4 py-3 text-right text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Valor pago</th>
@@ -183,6 +230,18 @@ export default function RecebimentosPage() {
                     <td className={`px-4 py-3 text-sm ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{formatDate(r.dataPagamento)}</td>
                     <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>{r.studentName}</td>
                     <td className={`px-4 py-3 text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{r.courseName}</td>
+                    <td className="px-4 py-3 text-sm">
+                      <span
+                        className="inline-flex px-2 py-1 text-xs font-medium rounded-full"
+                        style={{
+                          backgroundColor: `${r.programTypeColor}22`,
+                          color: r.programTypeColor,
+                          border: `1px solid ${r.programTypeColor}55`,
+                        }}
+                      >
+                        {r.programTypeLabel}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 text-center text-sm">#{r.parcela}</td>
                     <td className="px-4 py-3 text-center">
                       <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
@@ -197,7 +256,7 @@ export default function RecebimentosPage() {
               </tbody>
               <tfoot>
                 <tr className={isDark ? 'bg-gray-700/30' : 'bg-gray-50'}>
-                  <td colSpan={5} className={`px-4 py-3 text-right text-sm font-semibold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Total:</td>
+                  <td colSpan={6} className={`px-4 py-3 text-right text-sm font-semibold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Total:</td>
                   <td className="px-4 py-3 text-right text-sm font-bold text-green-600">{formatCurrency(totalRecebido)}</td>
                 </tr>
               </tfoot>

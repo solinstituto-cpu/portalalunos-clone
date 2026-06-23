@@ -266,9 +266,13 @@ const LessonDetailsPage: React.FC = () => {
         if (summary) {
           const blockedPreview = summary.skippedBlockedDates.slice(0, 5).join('\n- ');
           const blockedInfo = summary.skippedBlockedDates.length > 0
-            ? `\n\nDatas bloqueadas puladas (feriados/férias):\n- ${blockedPreview}${summary.skippedBlockedDates.length > 5 ? '\n- ...' : ''}`
+            ? `\n\nDatas em feriado/férias remarcadas para os próximos dias úteis:\n- ${blockedPreview}${summary.skippedBlockedDates.length > 5 ? '\n- ...' : ''}`
             : '';
-          alert(`Aula enviada para a Agenda com sucesso!\n\n${summary.createdCount} de ${summary.targetCount} ocorrência(s) foram agendadas.${blockedInfo}`);
+          if (summary.createdCount >= summary.targetCount) {
+            alert(`Aula enviada para a Agenda com sucesso!\n\n${summary.createdCount} ocorrência(s) agendadas.${blockedInfo}`);
+          } else {
+            alert(`Aula enviada parcialmente para a Agenda.\n\n${summary.createdCount} de ${summary.targetCount} ocorrência(s) foram agendadas.${blockedInfo}`);
+          }
         } else {
           alert('Aula enviada para a Agenda com sucesso!');
         }

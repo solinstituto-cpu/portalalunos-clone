@@ -8,8 +8,35 @@ export type MatriculaEmailParams = {
   nomeAluno: string;
   nomeCurso?: string;
   nomeTurma?: string;
+  /** ID da matrícula em student_enrollments (permite buscar data_inicio_prevista no servidor). */
+  enrollmentId?: string;
+  /** Data da matrícula (dd/mm/aaaa ou ISO). Se omitida, o servidor usa a data corrente. */
   dataMatricula?: string;
+  /** Data de início prevista do curso (campo da matrícula; ISO YYYY-MM-DD ou dd/mm/aaaa). */
+  dataInicio?: string;
 };
+
+function formatIsoDatePtBr(iso?: string): string | undefined {
+  const raw = (iso || '').trim();
+  if (!raw) return undefined;
+  const s = raw.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return raw;
+  const [y, m, d] = s.split('-').map(Number);
+  if (!y || !m || !d) return raw;
+  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+}
+
+function buildMatriculaApiPayload(params: MatriculaEmailParams) {
+  return {
+    toEmail: params.toEmail.trim(),
+    nome_aluno: params.nomeAluno.trim(),
+    nome_curso: params.nomeCurso,
+    nome_turma: params.nomeTurma,
+    data_matricula: params.dataMatricula,
+    data_inicio: formatIsoDatePtBr(params.dataInicio),
+    enrollment_id: params.enrollmentId,
+  };
+}
 
 type MatriculaApiResponse = {
   ok?: boolean;
@@ -46,12 +73,8 @@ async function sendViaTestEnvioApi(
     '/notifications/test-envio',
     {
       notificationTypeId,
-      toEmail: params.toEmail.trim(),
       producao: true,
-      nome_aluno: params.nomeAluno.trim(),
-      nome_curso: params.nomeCurso,
-      nome_turma: params.nomeTurma,
-      data_matricula: params.dataMatricula,
+      ...buildMatriculaApiPayload(params),
     },
     { Authorization: `Bearer ${token}` }
   );
@@ -72,13 +95,7 @@ async function sendViaEnviarMatriculaApi(
 ): Promise<{ ok: boolean; skipped?: boolean; error?: string; attempts?: { url: string; status: number; error?: string }[] }> {
   const result = await postApiJson<MatriculaApiResponse>(
     '/notifications/enviar-matricula',
-    {
-      toEmail: params.toEmail.trim(),
-      nome_aluno: params.nomeAluno.trim(),
-      nome_curso: params.nomeCurso,
-      nome_turma: params.nomeTurma,
-      data_matricula: params.dataMatricula,
-    },
+    buildMatriculaApiPayload(params),
     { Authorization: `Bearer ${token}` }
   );
 
@@ -116,11 +133,7 @@ async function sendViaEdgeFunctionDirect(
       },
       body: JSON.stringify({
         action: 'enviar_matricula',
-        toEmail: params.toEmail.trim(),
-        nome_aluno: params.nomeAluno.trim(),
-        nome_curso: params.nomeCurso,
-        nome_turma: params.nomeTurma,
-        data_matricula: params.dataMatricula,
+        ...buildMatriculaApiPayload(params),
       }),
     });
   } catch (e) {

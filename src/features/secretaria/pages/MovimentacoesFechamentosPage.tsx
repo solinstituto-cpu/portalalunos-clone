@@ -1,6 +1,11 @@
 import { useState, useEffect } from 'react';
 import type { CashSession, CashTransfer, CashTransferType, CashMovement } from '../types';
-import { cashSessionService, cashTransferService, cashService } from '../services/secretariaService';
+import { cashSessionService, cashTransferService, cashService, salesService } from '../services/secretariaService';
+import {
+  buildProductSalesLookup,
+  resolveCashMovementDescription,
+} from '../utils/cashMovementDescription';
+import type { Sale } from '../types';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getCurrentUser, logAccess } from '../../../lib/storage';
 import jsPDF from 'jspdf';
@@ -23,6 +28,7 @@ export default function MovimentacoesFechamentosPage() {
   const [selectedSession, setSelectedSession] = useState<CashSession | null>(null);
   const [detailMovements, setDetailMovements] = useState<CashMovement[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [productSalesLookup, setProductSalesLookup] = useState<Map<string, Sale>>(new Map());
 
   const loadData = async () => {
     setLoading(true);
@@ -56,7 +62,11 @@ export default function MovimentacoesFechamentosPage() {
     setSelectedSession(s);
     setLoadingDetail(true);
     try {
-      const movs = await cashService.listMovements({ sessionId: s.id });
+      const [movs, sales] = await Promise.all([
+        cashService.listMovements({ sessionId: s.id }),
+        salesService.listProductSales(),
+      ]);
+      setProductSalesLookup(buildProductSalesLookup(sales));
       setDetailMovements(movs);
     } catch (e) {
       console.error('[Detalhe fechamento]', e);
@@ -71,6 +81,9 @@ export default function MovimentacoesFechamentosPage() {
         (t) => t.sourceSessionId === selectedSession.id || t.targetSessionId === selectedSession.id
       )
     : [];
+
+  const movementDescription = (movement: CashMovement) =>
+    resolveCashMovementDescription(movement, productSalesLookup);
 
   const exportCSV = () => {
     const rows: string[][] = [
@@ -315,7 +328,7 @@ export default function MovimentacoesFechamentosPage() {
                               .map((m) => (
                                 <tr key={m.id} className={`border-t ${isDark ? 'border-gray-700' : 'border-gray-100'}`}>
                                   <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{new Date(m.date).toLocaleString('pt-BR')}</td>
-                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{m.description}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{movementDescription(m)}</td>
                                   <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.category}</td>
                                   <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.paymentMethod}</td>
                                   <td className={`px-3 py-2 text-right font-medium ${isDark ? 'text-green-400' : 'text-green-600'}`}>R$ {m.amount.toFixed(2)}</td>
@@ -356,7 +369,7 @@ export default function MovimentacoesFechamentosPage() {
                               .map((m) => (
                                 <tr key={m.id} className={`border-t ${isDark ? 'border-gray-700' : 'border-gray-100'}`}>
                                   <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{new Date(m.date).toLocaleString('pt-BR')}</td>
-                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{m.description}</td>
+                                  <td className={`px-3 py-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{movementDescription(m)}</td>
                                   <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.category}</td>
                                   <td className={`px-3 py-2 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{m.paymentMethod}</td>
                                   <td className={`px-3 py-2 text-right font-medium ${isDark ? 'text-red-400' : 'text-red-600'}`}>R$ {m.amount.toFixed(2)}</td>

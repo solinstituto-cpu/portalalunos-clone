@@ -1155,9 +1155,13 @@ export async function createAppointment(a: Omit<Appointment, 'id' | 'createdAt'>
     if (valor > 0) {
       const dateStr = new Date(a.date).toLocaleDateString('pt-BR');
       const category = (a as any).cashCategory || 'Consultas';
+      const description =
+        a.type === 'package' && a.packageName
+          ? `Pacote — ${a.packageName} — ${a.patientName} (${dateStr})`
+          : `Consulta — ${a.patientName} (${dateStr})`;
       const result = await addCashMovement({
         date: Date.now(),
-        description: `Consulta - ${a.patientName} (${dateStr})`,
+        description,
         amount: valor,
         type: 'entrada',
         category,
@@ -1237,9 +1241,13 @@ export async function updateAppointmentPaymentStatus(id: string, status: Appoint
     if (valor > 0) {
       const dateStr = new Date(appointment.date).toLocaleDateString('pt-BR');
       const category = savedCategory || 'Consultas';
+      const description =
+        appointment.type === 'package' && appointment.packageName
+          ? `Pacote — ${appointment.packageName} — ${appointment.patientName} (${dateStr})`
+          : `Consulta — ${appointment.patientName} (${dateStr})`;
       await addCashMovement({
         date: Date.now(),
-        description: `Consulta - ${appointment.patientName} (${dateStr})`,
+        description,
         amount: valor,
         type: 'entrada',
         category,

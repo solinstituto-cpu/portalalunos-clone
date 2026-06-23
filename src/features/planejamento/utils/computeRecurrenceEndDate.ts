@@ -44,18 +44,54 @@ export type RecurrenceEndInput = {
   holidays: HolidayItem[];
 };
 
+export type RecurrenceBuildResult = {
+  /** Datas locais (meia-noite) de cada aula, já deslocadas para fora de feriados/férias. */
+  dates: Date[];
+  /** Datas originais que caíram em feriado/férias e foram puladas. */
+  skippedBlockedDates: string[];
+};
+
+function formatBlockedLabel(ymd: string, blocked: HolidayItem): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  const reason = `${blocked.type === 'feriado' ? 'Feriado' : 'Período de Férias'}: ${blocked.name}`;
+  return `${date.toLocaleDateString('pt-BR')} (${reason})`;
+}
+
+function pushSkipped(skipped: string[], label: string): void {
+  if (!skipped.includes(label)) skipped.push(label);
+}
+
 /**
- * Data (meia-noite local) da última aula da série, alinhada à Agenda:
- * mesma ordem de dias, pulando feriados/férias.
- * `repetitions` = número total de aulas (não multiplica pelos dias da semana).
+ * Gera a lista de datas de cada aula da série, pulando feriados/férias e
+ * continuando nas próximas datas válidas até atingir `repetitions` aulas.
  */
-export function computeRecurrenceEndDateMs(input: RecurrenceEndInput): number {
+export function buildRecurrenceOccurrenceLocalDates(input: RecurrenceEndInput): RecurrenceBuildResult {
   const { startDateIso, hasRecurrence, repetitions, weekDays, recurrenceType, holidays } = input;
   const startDate = parseLocalDate(startDateIso);
   const startAnchor = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  const skippedBlockedDates: string[] = [];
+  const dates: Date[] = [];
+
+  const resolveSingleDate = (anchor: Date): Date | null => {
+    const cursor = new Date(anchor);
+    for (let i = 0; i < 366; i++) {
+      const ymd = toLocalYmd(cursor);
+      const blocked = holidays.length > 0 ? findHolidayBlockingDate(ymd, holidays) : null;
+      if (blocked) {
+        pushSkipped(skippedBlockedDates, formatBlockedLabel(ymd, blocked));
+        cursor.setDate(cursor.getDate() + 1);
+        continue;
+      }
+      return new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
+    }
+    return null;
+  };
 
   if (!hasRecurrence || repetitions < 2) {
-    return startAnchor.getTime();
+    const resolved = resolveSingleDate(startAnchor);
+    if (resolved) dates.push(resolved);
+    return { dates, skippedBlockedDates };
   }
 
   const selectedDays =
@@ -69,25 +105,42 @@ export function computeRecurrenceEndDateMs(input: RecurrenceEndInput): number {
   let currentWeek = new Date(startAnchor);
   currentWeek.setDate(currentWeek.getDate() - currentWeek.getDay());
 
-  let last: Date | null = null;
-  let count = 0;
-  const maxWeeks = 200;
+  const maxWeeks = Math.max(
+    200,
+    Math.ceil(targetCount / Math.max(1, candidateDays.length)) * 24
+  );
 
-  for (let week = 0; week < maxWeeks && count < targetCount; week++) {
+  for (let week = 0; week < maxWeeks && dates.length < targetCount; week++) {
     for (const dayOfWeek of candidateDays) {
-      if (count >= targetCount) break;
+      if (dates.length >= targetCount) break;
       const eventDate = new Date(currentWeek);
       eventDate.setDate(
         currentWeek.getDate() + (isWeekend && dayOfWeek === 0 ? 7 : dayOfWeek)
       );
       if (eventDate < startAnchor) continue;
       const ymd = toLocalYmd(eventDate);
-      if (holidays.length > 0 && findHolidayBlockingDate(ymd, holidays)) continue;
-      last = new Date(eventDate.getFullYear(), eventDate.getMonth(), eventDate.getDate());
-      count++;
+      const blocked = holidays.length > 0 ? findHolidayBlockingDate(ymd, holidays) : null;
+      if (blocked) {
+        pushSkipped(skippedBlockedDates, formatBlockedLabel(ymd, blocked));
+        continue;
+      }
+      dates.push(new Date(eventDate.getFullYear(), eventDate.getMonth(), eventDate.getDate()));
     }
     currentWeek.setDate(currentWeek.getDate() + 7);
   }
 
-  return (last ?? startAnchor).getTime();
+  return { dates, skippedBlockedDates };
+}
+
+/**
+ * Data (meia-noite local) da última aula da série, alinhada à Agenda:
+ * mesma ordem de dias, pulando feriados/férias.
+ * `repetitions` = número total de aulas (não multiplica pelos dias da semana).
+ */
+export function computeRecurrenceEndDateMs(input: RecurrenceEndInput): number {
+  const { dates } = buildRecurrenceOccurrenceLocalDates(input);
+  if (dates.length === 0) {
+    return parseLocalDate(input.startDateIso).getTime();
+  }
+  return dates[dates.length - 1].getTime();
 }

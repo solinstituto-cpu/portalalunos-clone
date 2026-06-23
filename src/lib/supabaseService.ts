@@ -1,5 +1,9 @@
 // 🔧 SERVIÇO UNIFICADO SUPABASE - Todas as entidades
 import { supabase } from './supabase';
+import {
+  disciplinaIdsMatch,
+  normalizeDisciplinaIds,
+} from './enrollmentDisciplinaUtils';
 
 /** Tamanho da página para evitar limite padrão de 1000 do PostgREST/Supabase */
 const SUPABASE_PAGE_SIZE = 1000;
@@ -894,6 +898,19 @@ export async function deleteFinancePayment(studentId: string, parcelaNumero: num
     .eq('parcela_numero', parcelaNumero);
   if (error) {
     console.error('Erro ao deletar pagamento:', error);
+    return false;
+  }
+  return true;
+}
+
+/** Remove todas as baixas financeiras vinculadas a uma matrícula. */
+export async function deleteFinancePaymentsByEnrollment(enrollmentId: string): Promise<boolean> {
+  const { error } = await supabase
+    .from('student_finance_payments')
+    .delete()
+    .eq('enrollment_id', enrollmentId);
+  if (error) {
+    console.error('Erro ao excluir pagamentos da matrícula:', error);
     return false;
   }
   return true;
@@ -1999,10 +2016,13 @@ export interface StudentAttemptRow {
   question_ids?: string[] | null;
 }
 export async function getStudentAttemptsForExam(studentId: string, examId: string): Promise<StudentAttemptRow[]> {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const validStudentIds = (await resolveStudentGradeIds(studentId)).filter((id) => uuidRegex.test(id));
+  if (validStudentIds.length === 0) return [];
   const { data, error } = await supabase
     .from('student_exam_attempts')
     .select('*')
-    .eq('student_id', studentId)
+    .in('student_id', validStudentIds)
     .eq('exam_id', examId)
     .order('completed_at', { ascending: false });
   if (error) { console.error('Erro ao carregar tentativas:', error); return []; }
@@ -2334,17 +2354,17 @@ export async function getManualProvaGradeScore(studentId: string, disciplinaId: 
   return getLatestManualGradeScore(validStudentIds, disciplinaId);
 }
 
-/** Nota de prova (0–10) do aluno na disciplina, a partir das tentativas em provas por turma. Retorna null se não houver tentativa. */
-export async function getProvaGradeForStudentDisciplina(studentId: string, disciplinaId: string): Promise<number | null> {
-  const manual = await getManualProvaGradeScore(studentId, disciplinaId);
-  if (manual != null) return manual;
+async function getBestProvaScoreFromExamAttempts(studentId: string, disciplinaId: string): Promise<number | null> {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const validStudentIds = (await resolveStudentGradeIds(studentId)).filter((id) => uuidRegex.test(id));
+  if (validStudentIds.length === 0 || !disciplinaId) return null;
 
   const { data: examsData, error: examsError } = await supabase
     .from('turma_exams')
     .select('id, total_questions')
-    .eq('disciplina_id', disciplinaId)
-    .eq('is_active', true);
+    .eq('disciplina_id', disciplinaId);
   if (examsError || !examsData?.length) return null;
+
   let best = 0;
   for (const exam of examsData) {
     const totalQ = Math.max(1, (exam as { total_questions?: number }).total_questions ?? 10);
@@ -2352,7 +2372,7 @@ export async function getProvaGradeForStudentDisciplina(studentId: string, disci
       .from('student_exam_attempts')
       .select('score')
       .eq('exam_id', exam.id)
-      .eq('student_id', studentId);
+      .in('student_id', validStudentIds);
     for (const a of attempts || []) {
       const score = (a as { score?: number }).score ?? 0;
       const grade = (score / totalQ) * 10;
@@ -2360,6 +2380,17 @@ export async function getProvaGradeForStudentDisciplina(studentId: string, disci
     }
   }
   return best > 0 ? Math.round(best * 100) / 100 : null;
+}
+
+/** Nota de prova (0–10) do aluno na disciplina, a partir das tentativas em provas por turma. Retorna null se não houver tentativa. */
+export async function getProvaGradeForStudentDisciplina(studentId: string, disciplinaId: string): Promise<number | null> {
+  const fromAttempts = await getBestProvaScoreFromExamAttempts(studentId, disciplinaId);
+  if (fromAttempts != null && fromAttempts > 0) return fromAttempts;
+
+  const manual = await getManualProvaGradeScore(studentId, disciplinaId);
+  if (manual != null) return manual;
+
+  return null;
 }
 
 // =============================================================================
@@ -2849,6 +2880,42 @@ export async function getPortalStudentEnrollments(userOrStudentId: string): Prom
   return getStudentEnrollments(userOrStudentId);
 }
 
+async function findStudentEnrollmentRowId(
+  turmaId: string,
+  disciplinaIds: string[],
+  studentId?: string | null,
+  userId?: string | null
+): Promise<string | null> {
+  if (!turmaId || (!studentId && !userId)) return null;
+  let query = supabase
+    .from('student_enrollments')
+    .select('id, disciplina_ids')
+    .eq('turma_id', turmaId);
+  if (studentId) query = query.eq('student_id', studentId);
+  else query = query.eq('user_id', userId!);
+  const { data, error } = await query;
+  if (error) {
+    console.error('Erro ao buscar matrícula existente:', error);
+    return null;
+  }
+  const target = normalizeDisciplinaIds(disciplinaIds);
+  for (const row of data || []) {
+    if (disciplinaIdsMatch(row.disciplina_ids as string[] | null, target)) {
+      return row.id as string;
+    }
+  }
+  return null;
+}
+
+function studentEnrollmentCoversDisciplina(
+  disciplinaIds: string[] | null | undefined,
+  disciplinaId: string
+): boolean {
+  const ids = normalizeDisciplinaIds(disciplinaIds);
+  if (ids.length === 0) return true;
+  return ids.includes(disciplinaId);
+}
+
 export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollment>): Promise<StudentEnrollment | null> {
   const row: Record<string, unknown> = {
     course_id: enrollment.course_id,
@@ -2902,6 +2969,15 @@ export async function upsertStudentEnrollment(enrollment: Partial<StudentEnrollm
         }
       : null;
   } else {
+    const existingId = await findStudentEnrollmentRowId(
+      enrollment.turma_id || '',
+      enrollment.disciplina_ids || [],
+      enrollment.student_id,
+      enrollment.user_id
+    );
+    if (existingId) {
+      return upsertStudentEnrollment({ ...enrollment, id: existingId });
+    }
     const { data, error } = await supabase
       .from('student_enrollments')
       .insert(row)
@@ -2952,55 +3028,80 @@ export async function ensureStudentEnrolledInTurma(
   if (!student) return false;
 
   const legacy = student as { course_id?: string; turma_id?: string };
-  const cids = Array.isArray(student.course_ids) ? student.course_ids : (legacy.course_id ? [legacy.course_id] : []);
-  const tids = Array.isArray(student.turma_ids) ? student.turma_ids : (legacy.turma_id ? [legacy.turma_id] : []);
-  const extra = Array.isArray(student.enrollments_extra) ? student.enrollments_extra : [];
-  const idx = tids.indexOf(turmaId);
+  const cids = Array.isArray(student.course_ids) ? [...student.course_ids] : (legacy.course_id ? [legacy.course_id] : []);
+  const tids = Array.isArray(student.turma_ids) ? [...student.turma_ids] : (legacy.turma_id ? [legacy.turma_id] : []);
+  const extra = Array.isArray(student.enrollments_extra)
+    ? student.enrollments_extra.map((e) => ({
+        ...(typeof e === 'object' && e ? (e as Record<string, unknown>) : {}),
+        disciplina_ids: [...(e?.disciplina_ids || [])],
+      }))
+    : [];
+
+  const { data: turmaEnrollments } = await supabase
+    .from('student_enrollments')
+    .select('id, disciplina_ids')
+    .eq('student_id', studentId)
+    .eq('turma_id', turmaId);
+
+  const alreadyCovered = (turmaEnrollments || []).some((row) =>
+    studentEnrollmentCoversDisciplina(row.disciplina_ids as string[] | null, disciplinaId)
+  );
 
   let newCids = cids;
   let newTids = tids;
   let newExtra = extra;
 
-  if (idx >= 0) {
-    const discIds = Array.isArray(extra[idx]?.disciplina_ids) ? extra[idx].disciplina_ids : [];
-    if (appendDisciplina && !discIds.includes(disciplinaId)) {
-      newExtra = [...extra];
-      newExtra[idx] = { ...(typeof extra[idx] === 'object' && extra[idx] ? extra[idx] : {}), disciplina_ids: [...discIds, disciplinaId] };
-    }
-  } else {
+  if (!alreadyCovered && appendDisciplina) {
+    const newDiscIds = [disciplinaId];
+    const templateIdx = tids.indexOf(turmaId);
+    const templateExtra =
+      templateIdx >= 0 && extra[templateIdx]
+        ? extra[templateIdx]
+        : { enrollment_program_type: 'curso_livre', enrollment_attendance_type: 'presencial' };
+
     newCids = [...cids, courseId];
     newTids = [...tids, turmaId];
-    newExtra = [...extra, { disciplina_ids: appendDisciplina ? [disciplinaId] : [] }];
-  }
+    newExtra = [
+      ...extra,
+      {
+        ...templateExtra,
+        disciplina_ids: newDiscIds,
+        enrollment_type: 'by_disciplina' as const,
+      },
+    ];
 
-  const { data: existingEnrollment } = await supabase
-    .from('student_enrollments')
-    .select('id, disciplina_ids')
-    .eq('student_id', studentId)
-    .eq('turma_id', turmaId)
-    .maybeSingle();
-
-  if (existingEnrollment) {
-    const discIds = Array.isArray(existingEnrollment.disciplina_ids) ? existingEnrollment.disciplina_ids : [];
-    if (appendDisciplina && !discIds.includes(disciplinaId)) {
-      await supabase
-        .from('student_enrollments')
-        .update({ disciplina_ids: [...discIds, disciplinaId] })
-        .eq('id', existingEnrollment.id);
+    const { error: insErr } = await supabase.from('student_enrollments').insert({
+      student_id: studentId,
+      user_id: userId || student.user_id,
+      course_id: courseId,
+      turma_id: turmaId,
+      disciplina_ids: newDiscIds,
+      enrollment_program_type: parseEnrollmentProgramType(
+        (templateExtra as { enrollment_program_type?: unknown }).enrollment_program_type
+      ),
+      enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
+        (templateExtra as { enrollment_attendance_type?: unknown }).enrollment_attendance_type
+      ),
+    });
+    if (insErr) {
+      console.error('Erro ao criar matrícula:', insErr);
+      return false;
     }
-  } else {
+  } else if (tids.indexOf(turmaId) < 0) {
+    newCids = [...cids, courseId];
+    newTids = [...tids, turmaId];
+    newExtra = [
+      ...extra,
+      { disciplina_ids: appendDisciplina ? [disciplinaId] : [], enrollment_type: 'by_disciplina' as const },
+    ];
     const { error: insErr } = await supabase.from('student_enrollments').insert({
       student_id: studentId,
       user_id: userId || student.user_id,
       course_id: courseId,
       turma_id: turmaId,
       disciplina_ids: appendDisciplina ? [disciplinaId] : [],
-      enrollment_program_type: parseEnrollmentProgramType(
-        idx >= 0 ? (extra[idx] as { enrollment_program_type?: unknown } | undefined)?.enrollment_program_type : undefined
-      ),
-      enrollment_attendance_type: normalizeEnrollmentAttendanceTypeId(
-        idx >= 0 ? (extra[idx] as { enrollment_attendance_type?: unknown } | undefined)?.enrollment_attendance_type : undefined
-      ),
+      enrollment_program_type: 'curso_livre',
+      enrollment_attendance_type: 'presencial',
     });
     if (insErr) {
       console.error('Erro ao criar matrícula:', insErr);
@@ -3578,7 +3679,7 @@ export interface EnrollmentStatus {
 
 export interface EnrollmentStatusHistory {
   id: string;
-  enrollment_id: string;
+  enrollment_id?: string | null;
   student_id: string;
   turma_id: string;
   old_status_id?: string | null;
@@ -3587,12 +3688,14 @@ export interface EnrollmentStatusHistory {
   transferred_to_turma_id?: string | null;
   changed_by_name?: string | null;
   changed_at: string;
+  course_id?: string | null;
+  course_name?: string | null;
+  turma_name?: string | null;
   // Dados expandidos para exibição
   old_status_name?: string;
   new_status_name?: string;
   old_status_color?: string;
   new_status_color?: string;
-  turma_name?: string;
   transferred_to_turma_name?: string;
 }
 
@@ -4014,10 +4117,52 @@ export async function getEnrollmentStatusHistoryByStudent(studentId?: string, us
       new_status_name: newStatus?.name,
       old_status_color: oldStatus?.color,
       new_status_color: newStatus?.color,
-      turma_name: turma?.name,
+      turma_name: h.turma_name || turma?.name,
+      course_name: h.course_name || undefined,
       transferred_to_turma_name: transferredTurma?.name,
     } as EnrollmentStatusHistory;
   });
+}
+
+/** Registra no histórico a remoção definitiva da matrícula (antes de excluir o registro). */
+export async function insertEnrollmentRemovalHistory(params: {
+  enrollmentId: string;
+  studentId: string;
+  turmaId: string;
+  courseId?: string | null;
+  courseName?: string | null;
+  turmaName?: string | null;
+  oldStatusId?: string | null;
+  removedByName?: string | null;
+  reason?: string | null;
+}): Promise<boolean> {
+  const statuses = await getEnrollmentStatuses();
+  const removedStatus = statuses.find((s) => s.name.trim().toLowerCase() === 'removida');
+  if (!removedStatus) {
+    console.error('Status "Removida" não encontrado. Execute supabase-enrollment-removal-history.sql');
+    return false;
+  }
+
+  const { error } = await supabase.from('enrollment_status_history').insert({
+    enrollment_id: params.enrollmentId,
+    student_id: params.studentId,
+    turma_id: params.turmaId,
+    course_id: params.courseId ?? null,
+    course_name: params.courseName ?? null,
+    turma_name: params.turmaName ?? null,
+    old_status_id: params.oldStatusId ?? null,
+    new_status_id: removedStatus.id,
+    reason:
+      params.reason?.trim() ||
+      'Matrícula removida do cadastro do aluno (sem parcelas pagas). Parcelas pendentes canceladas.',
+    changed_by_name: params.removedByName ?? null,
+  });
+
+  if (error) {
+    console.error('Erro ao registrar remoção no histórico:', error);
+    return false;
+  }
+  return true;
 }
 
 /** Buscar histórico de status de uma matrícula específica */

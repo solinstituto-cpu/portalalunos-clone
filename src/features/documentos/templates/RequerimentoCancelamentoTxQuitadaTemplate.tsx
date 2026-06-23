@@ -1,5 +1,5 @@
 // =============================================
-// TEMPLATE: REQUERIMENTO DE CANCELAMENTO - TX QUITADA
+// TEMPLATE: REQUERIMENTO DE CANCELAMENTO (variante taxa quitada)
 // =============================================
 
 import type { RequerimentoCancelamentoData } from '../types';
@@ -21,7 +21,7 @@ export default function RequerimentoCancelamentoTxQuitadaTemplate({ data }: Prop
       <RequerimentoCancelamentoHeader data={data} />
 
       <h1 className="text-center text-[13pt] font-bold tracking-wide mb-10 uppercase">
-        Requerimento de Cancelamento - TX Quitada
+        Requerimento de Cancelamento
       </h1>
 
       <div className="mb-8 text-[11pt]">
@@ -56,12 +56,6 @@ export default function RequerimentoCancelamentoTxQuitadaTemplate({ data }: Prop
         ) : null}
         , vem por meio deste solicitar o cancelamento de sua matrícula pelo seguinte motivo:{' '}
         <strong>{data.motivo_cancelamento || '_______________'}</strong>
-      </p>
-
-      <p className="text-justify italic mb-8">
-        O(a) aluno(a) está ciente que em caso de não quitação da taxa e valores negociados por
-        inadimplência, integralmente suas parcelas e cobranças serão reativadas e o valor pago não
-        será devolvido, tendo este requerimento o cancelamento automático e sua dívida reativada.
       </p>
 
       <p className="mb-1">

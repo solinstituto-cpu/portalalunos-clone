@@ -130,7 +130,7 @@ export function buildPlanningOccurrenceStatuses(
   teacherNameById?: Record<string, string>,
   eventIdsWithAttendance?: Set<string>
 ): ClassOccurrenceStatus[] {
-  const occurrences = getRecurrenceOccurrences(lesson);
+  const { occurrences } = getRecurrenceOccurrences(lesson);
   const plannedCount = lesson.repetitions ?? 1;
   const slice = occurrences.slice(0, plannedCount);
 
@@ -190,7 +190,7 @@ export function findPlanningLessonSlotForEvent(
   const eventDay = occurrenceDayKey(new Date(event.start_time));
   for (const lesson of lessons) {
     if (!lesson.professorSelecionadoId) continue;
-    const occurrences = getRecurrenceOccurrences(lesson);
+    const { occurrences } = getRecurrenceOccurrences(lesson);
     const plannedCount = lesson.repetitions ?? 1;
     const plannedDays = new Set(
       occurrences.slice(0, plannedCount).map(({ start }) => occurrenceDayKey(start))
@@ -209,7 +209,7 @@ export function findPlanningLessonForEvent(
   const eventDay = occurrenceDayKey(new Date(event.start_time));
   for (const lesson of lessons) {
     if (!lesson.professorSelecionadoId) continue;
-    const occurrences = getRecurrenceOccurrences(lesson);
+    const { occurrences } = getRecurrenceOccurrences(lesson);
     const plannedCount = lesson.repetitions ?? 1;
     const plannedDays = new Set(
       occurrences.slice(0, plannedCount).map(({ start }) => occurrenceDayKey(start))
@@ -228,7 +228,7 @@ export function collectTransferredEventGroups(
 
   for (const lesson of lessons) {
     if (!lesson.professorSelecionadoId) continue;
-    const occurrences = getRecurrenceOccurrences(lesson);
+    const { occurrences } = getRecurrenceOccurrences(lesson);
     const plannedCount = lesson.repetitions ?? 1;
 
     for (const { start } of occurrences.slice(0, plannedCount)) {

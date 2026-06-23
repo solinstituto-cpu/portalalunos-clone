@@ -44,7 +44,7 @@ const PLACEHOLDERS: Record<string, string> = {
   nome_aluno: 'Nome do aluno',
   quantidade_faltas: 'Número de faltas',
   nome_evento: 'Nome do feriado/férias',
-  data_inicio: 'Data de início',
+  data_inicio: 'Data de início prevista do curso (campo da matrícula; em feriados/férias: início do período)',
   data_fim: 'Data de término',
   descricao: 'Descrição do período',
   parcelas_em_atraso: 'Quantidade de parcelas em atraso',

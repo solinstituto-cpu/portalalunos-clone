@@ -1407,7 +1407,18 @@ export default function FinanceiroAlunosPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-sm text-gray-600">
                     <span>Venc.: {formatDate(p.data_vencimento)}</span>
-                    {summary.tem_desconto ? (
+                    {p.valor_parcela_cheio != null && p.valor_parcela_cheio > p.valor_parcela ? (
+                      <span>
+                        Valor:{' '}
+                        <span className="line-through text-gray-400">
+                          {formatCurrency(p.valor_parcela_cheio)}
+                        </span>{' '}
+                        <span className="text-green-600 font-medium">{formatCurrency(p.valor_parcela)}</span>
+                      </span>
+                    ) : summary.tem_desconto &&
+                      selectedEnrollment &&
+                      p.numero >= 1 &&
+                      p.numero <= (selectedEnrollment.num_parcelas ?? 0) ? (
                       <span>
                         Valor: <span className="line-through text-gray-400">{formatCurrency(summary.valor_parcela_cheio)}</span>{' '}
                         <span className="text-green-600 font-medium">{formatCurrency(p.valor_parcela)}</span>

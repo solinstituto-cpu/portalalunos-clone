@@ -43,6 +43,14 @@ function resolveStudentRecordId(es: EnrollableStudent, students: StudentItem[]):
   return null;
 }
 
+function canonicalStudentKey(id: string, students: StudentItem[]): string {
+  const byUser = students.find((s) => s.user_id === id);
+  if (byUser) return byUser.id;
+  const byId = students.find((s) => s.id === id);
+  if (byId) return byId.id;
+  return id;
+}
+
 type TurmaEnrollmentScope = {
   mode: 'complete' | 'by_disciplina';
   disciplinaIds: string[];
@@ -490,53 +498,85 @@ export default function Turmas() {
     }
   };
 
-  // Alunos matriculados = students com turma_id ou turma_ids contendo esta turma + turma.student_ids (definido antes de filteredByText/filteredTurmas)
+  // Alunos matriculados: matrículas formais + legado (turma_id / turma_ids / student_ids), sem duplicar o mesmo aluno.
   const getEnrolledStudents = (turma: TurmaItem): EnrollableStudent[] => {
-    const merged: EnrollableStudent[] = [];
-    const seen = new Set<string>();
+    const byStudent = new Map<string, EnrollableStudent>();
     const enrollments = enrollmentsByTurma[turma.id] || [];
 
-    const add = (id: string, name: string, source: 'user' | 'student', enrollmentId?: string, statusId?: string | null) => {
-      if (seen.has(id)) return;
-      seen.add(id);
-      merged.push({ id, name, source, enrollmentId, statusId });
+    const upsert = (
+      id: string,
+      name: string,
+      source: 'user' | 'student',
+      enrollmentId?: string,
+      statusId?: string | null
+    ) => {
+      const key = canonicalStudentKey(id, studentsFromTable);
+      const existing = byStudent.get(key);
+      if (!existing) {
+        byStudent.set(key, { id, name, source, enrollmentId, statusId });
+        return;
+      }
+      const preferNew =
+        (enrollmentId && !existing.enrollmentId) ||
+        (enrollmentId && statusId != null && statusId !== '' && !existing.statusId);
+      if (preferNew) {
+        byStudent.set(key, {
+          id: existing.id,
+          name: existing.name || name,
+          source: existing.source,
+          enrollmentId: enrollmentId || existing.enrollmentId,
+          statusId: statusId ?? existing.statusId,
+        });
+      }
     };
 
-    // Primeiro, processar enrollments (têm status)
     enrollments.forEach((e) => {
-      if (e.user_id) {
-        const u = studentUsers.find((x) => x.id === e.user_id);
-        if (u) add(u.id, u.name, 'user', e.id, e.status_id);
-      }
-      if (e.student_id) {
-        const s = studentsFromTable.find((x) => x.id === e.student_id);
-        if (s) add(s.id, s.name, 'student', e.id, e.status_id);
-      }
+      const u = e.user_id ? studentUsers.find((x) => x.id === e.user_id) : undefined;
+      const s = e.student_id ? studentsFromTable.find((x) => x.id === e.student_id) : undefined;
+      const id = u?.id || s?.id || e.user_id || e.student_id;
+      const name = u?.name || s?.name;
+      if (!id || !name) return;
+      upsert(id, name, u ? 'user' : 'student', e.id, e.status_id);
     });
 
-    // Depois, alunos vinculados diretamente (sem enrollment formal)
-    studentUsers.filter((u) => u.turma_id === turma.id).forEach((u) => add(u.id, u.name, 'user'));
+    // Legado: só inclui quem ainda não tem matrícula formal nesta turma
+    studentUsers
+      .filter((u) => u.turma_id === turma.id)
+      .forEach((u) => {
+        const key = canonicalStudentKey(u.id, studentsFromTable);
+        if (byStudent.has(key)) return;
+        upsert(u.id, u.name, 'user');
+      });
+
     studentsFromTable
       .filter(
         (s) =>
           s.turma_id === turma.id ||
           (Array.isArray(s.turma_ids) && s.turma_ids.includes(turma.id)) ||
-          turma.student_ids?.includes(s.id)
+          turma.student_ids?.includes(s.id) ||
+          (s.user_id && turma.student_ids?.includes(s.user_id))
       )
-      .forEach((s) => add(s.id, s.name, 'student'));
+      .forEach((s) => {
+        const key = canonicalStudentKey(s.id, studentsFromTable);
+        if (byStudent.has(key)) return;
+        upsert(s.id, s.name, 'student');
+      });
 
-    return merged.sort((a, b) =>
+    return Array.from(byStudent.values()).sort((a, b) =>
       (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' })
     );
   };
 
   const getEnrollmentForStudentInTurma = (turmaId: string, es: EnrollableStudent): StudentEnrollment | undefined => {
     const enrollments = enrollmentsByTurma[turmaId] || [];
-    const studentRowId = resolveStudentRecordId(es, studentsFromTable);
+    if (es.enrollmentId) {
+      return enrollments.find((e) => e.id === es.enrollmentId);
+    }
     return enrollments.find((e) =>
       e.user_id === es.id ||
       e.student_id === es.id ||
-      (studentRowId != null && e.student_id === studentRowId)
+      (resolveStudentRecordId(es, studentsFromTable) != null &&
+        e.student_id === resolveStudentRecordId(es, studentsFromTable))
     );
   };
 
@@ -1247,7 +1287,7 @@ export default function Turmas() {
                   <ul className="space-y-2">
                     {filteredStudents.map((s) => (
                       <li
-                        key={s.id}
+                        key={s.enrollmentId || canonicalStudentKey(s.id, studentsFromTable)}
                         className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 px-3 rounded-lg bg-gray-50 dark:bg-gray-700"
                       >
                         <div className="flex items-center gap-3 min-w-0 flex-1">

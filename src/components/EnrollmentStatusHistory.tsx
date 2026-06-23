@@ -11,10 +11,11 @@ import {
 interface Props {
   userId?: string;
   studentId?: string;
+  enrollmentId?: string;
   compact?: boolean;
 }
 
-export default function EnrollmentStatusHistory({ userId, studentId, compact = false }: Props) {
+export default function EnrollmentStatusHistory({ userId, studentId, enrollmentId, compact = false }: Props) {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [statuses, setStatuses] = useState<Record<string, EnrollmentStatus>>({});
   const [turmas, setTurmas] = useState<Record<string, TurmaItem>>({});
@@ -25,7 +26,7 @@ export default function EnrollmentStatusHistory({ userId, studentId, compact = f
     if (userId || studentId) {
       loadHistory();
     }
-  }, [userId, studentId]);
+  }, [userId, studentId, enrollmentId]);
 
   const loadHistory = async () => {
     setLoading(true);
@@ -36,7 +37,10 @@ export default function EnrollmentStatusHistory({ userId, studentId, compact = f
         getTurmas()
       ]);
       
-      setHistory(historyData);
+      const filtered = enrollmentId
+        ? historyData.filter((h) => h.enrollment_id === enrollmentId)
+        : historyData;
+      setHistory(filtered);
       
       // Criar dicionários para lookup rápido
       const statusMap: Record<string, EnrollmentStatus> = {};
@@ -180,6 +184,12 @@ export default function EnrollmentStatusHistory({ userId, studentId, compact = f
                   {targetTurma && (
                     <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
                       🏫 Transferido para: <strong>{targetTurma}</strong>
+                    </p>
+                  )}
+
+                  {(item.course_name || item.turma_name) && (
+                    <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
+                      📚 {item.course_name || 'Curso'}{item.turma_name ? ` · ${item.turma_name}` : ''}
                     </p>
                   )}
                   

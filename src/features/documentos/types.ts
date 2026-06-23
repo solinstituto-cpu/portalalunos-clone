@@ -899,7 +899,7 @@ export const DOCUMENT_TYPE_LABELS: Record<DocumentType, string> = {
   ficha_matricula: 'Ficha de Matrícula',
   termo_quitacao: 'Termo de Quitação',
   requerimento_cancelamento: 'Requerimento de Cancelamento',
-  requerimento_cancelamento_tx_quitada: 'Requerimento de Cancelamento - TX Quitada',
+  requerimento_cancelamento_tx_quitada: 'Requerimento de Cancelamento (taxa quitada)',
   termo_trancamento: 'Termo de Trancamento',
   termo_trancamento_ped_fin: 'Termo de Trancamento Ped. e Financeiro',
   autorizacao_imagem: 'Autorização de Imagem',

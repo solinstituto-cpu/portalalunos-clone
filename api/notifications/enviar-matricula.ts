@@ -9,6 +9,7 @@ import { isOriginAllowed, jsonResponseCors, optionsResponse } from '../../server
 import { formatResendError } from '../../server/lib/resendErrors.js';
 import { normalizeResendFrom } from '../../server/lib/resendFrom.js';
 import { DEFAULT_MATRICULA_HTML } from '../../server/lib/matriculaDefaultHtml.js';
+import { resolveMatriculaEmailVars } from '../../server/lib/matriculaEmailVars.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
@@ -114,6 +115,8 @@ export async function POST(req: Request): Promise<Response> {
     nome_curso?: string;
     nome_turma?: string;
     data_matricula?: string;
+    data_inicio?: string;
+    enrollment_id?: string;
   };
   try {
     body = await req.json();
@@ -157,32 +160,25 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const cfg = (tpl.config || {}) as { body_is_html?: boolean };
-  const dataMatricula =
-    (body.data_matricula || '').trim() ||
-    new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
   const { data: school } = await supabase
     .from('school_settings')
     .select('name, email, phone, coordinator_name')
     .maybeSingle();
 
-  const emailContato = (school?.email || '').trim();
-  const linkEmailContato = emailContato ? `mailto:${emailContato}` : '#';
-  const nomeRemetente =
-    (school?.coordinator_name || '').trim() || 'Secretaria Acadêmica';
-
-  const varsRaw: Record<string, string> = {
-    nome_aluno: nomeAluno,
-    nome_curso: (body.nome_curso || '—').trim() || '—',
-    nome_turma: (body.nome_turma || '—').trim() || '—',
-    data_matricula: dataMatricula,
-    nome_escola: (school?.name || '').trim() || '—',
-    email_contato: emailContato || '—',
-    link_email_contato: linkEmailContato,
-    telefone_contato: (school?.phone || '').trim() || '—',
-    nome_remetente: nomeRemetente,
-    link_portal: resolvePortalAlunoUrl(req),
-  };
+  const varsRaw = await resolveMatriculaEmailVars(
+    supabase,
+    {
+      nome_aluno: nomeAluno,
+      nome_curso: body.nome_curso,
+      nome_turma: body.nome_turma,
+      data_matricula: body.data_matricula,
+      data_inicio: body.data_inicio,
+      enrollment_id: body.enrollment_id,
+    },
+    school,
+    resolvePortalAlunoUrl(req)
+  );
 
   let rawBody = String(tpl.body_template || '').trim();
   const usedDefaultHtml = !rawBody;

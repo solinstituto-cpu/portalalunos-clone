@@ -1,7 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { CashMovement, CashFilters, CashSession } from '../types';
-import { cashService, cashSessionService, cashCofreService, cashTransferService } from '../services/secretariaService';
+import { cashService, cashSessionService, cashCofreService, cashTransferService, salesService } from '../services/secretariaService';
 import { getCashCategories, getPaymentMethods } from '../services/secretariaSupabase';
+import {
+  buildProductSalesLookup,
+  resolveCashMovementDescription,
+} from '../utils/cashMovementDescription';
+import type { Sale } from '../types';
 import { currentUserHasPermission, getCurrentUser, logAccess } from '../../../lib/storage';
 import jsPDF from 'jspdf';
 
@@ -33,6 +38,7 @@ export default function CashboxPage() {
   const [cofreBalance, setCofreBalance] = useState(0);
   const [closedSessions, setClosedSessions] = useState<CashSession[]>([]);
   const [selectedSourceSessionId, setSelectedSourceSessionId] = useState<string>('');
+  const [productSalesLookup, setProductSalesLookup] = useState<Map<string, Sale>>(new Map());
   const [newMovement, setNewMovement] = useState({
     description: '',
     type: 'entrada' as 'entrada' | 'saida',
@@ -92,6 +98,11 @@ export default function CashboxPage() {
   };
 
   const loadMovements = async (sessionId?: string) => {
+    const [sales] = await Promise.all([
+      salesService.listProductSales(),
+    ]);
+    setProductSalesLookup(buildProductSalesLookup(sales));
+
     if (sessionId) {
       // Caixa aberto: buscar movimentações vinculadas à sessão (backend já inclui e vincula órfãs)
       const bySession = await cashService.listMovements({ ...filters, sessionId });
@@ -101,6 +112,9 @@ export default function CashboxPage() {
       setMovements(movementsData.sort((a, b) => b.date - a.date));
     }
   };
+
+  const movementDescription = (movement: CashMovement) =>
+    resolveCashMovementDescription(movement, productSalesLookup);
 
   const handleAddMovement = async () => {
     if (!openSession) {
@@ -496,7 +510,8 @@ export default function CashboxPage() {
         doc.setTextColor(71, 85, 105);
         doc.text(dateStr, margin + 3, y + 5);
         doc.setTextColor(15, 23, 42);
-        const desc = movement.description.length > 32 ? movement.description.substring(0, 29) + '...' : movement.description;
+        const descRaw = movementDescription(movement);
+        const desc = descRaw.length > 32 ? descRaw.substring(0, 29) + '...' : descRaw;
         doc.text(desc, margin + colW.data + 3, y + 5);
         doc.setTextColor(100, 116, 139);
         const cat = (movement.category || '').length > 14 ? (movement.category || '').substring(0, 11) + '..' : (movement.category || '');
@@ -875,7 +890,7 @@ export default function CashboxPage() {
                     {new Date(movement.date).toLocaleString('pt-BR')}
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-900">
-                    {movement.description}
+                    {movementDescription(movement)}
                     {movement.observations && (
                       <div className="text-xs text-gray-500 mt-1">
                         {movement.observations}
@@ -911,7 +926,7 @@ export default function CashboxPage() {
                         <span className="text-gray-400 text-xs" title="Gerada automaticamente pelo sistema">Via Sistema</span>
                       ) : (
                         <button
-                          onClick={() => handleDeleteMovement(movement.id, movement.description, movement.amount)}
+                          onClick={() => handleDeleteMovement(movement.id, movementDescription(movement), movement.amount)}
                           className="text-red-600 hover:text-red-900"
                           title="Excluir movimentação"
                         >
@@ -933,7 +948,7 @@ export default function CashboxPage() {
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1">
                   <h3 className="text-sm font-medium text-gray-900">
-                    {movement.description}
+                    {movementDescription(movement)}
                   </h3>
                   <p className="text-xs text-gray-500 mt-1">
                     {new Date(movement.date).toLocaleString('pt-BR')}
@@ -982,7 +997,7 @@ export default function CashboxPage() {
                       <span className="text-gray-400 text-xs">Via Sistema</span>
                     ) : (
                       <button
-                        onClick={() => handleDeleteMovement(movement.id, movement.description, movement.amount)}
+                        onClick={() => handleDeleteMovement(movement.id, movementDescription(movement), movement.amount)}
                         className="px-3 py-1 text-xs bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors"
                       >
                         🗑️ Excluir

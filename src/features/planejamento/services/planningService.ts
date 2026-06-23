@@ -21,7 +21,7 @@ function normalizeVotes(raw: unknown): PlanningLesson['votes'] {
 }
 import { supabase } from '../../../lib/supabase';
 import { uid } from '../../../lib/storage';
-import { getTeachers, getCourses, getTurmas, getDisciplinas, getRooms, getEvents, upsertEvent, deleteEvent, getHolidays, findHolidayBlockingDate } from '../../../lib/supabaseService';
+import { getTeachers, getCourses, getTurmas, getDisciplinas, getRooms, getEvents, upsertEvent, deleteEvent, getHolidays } from '../../../lib/supabaseService';
 import { msToLocalYmd, planningDateFromDb } from '../utils/computeRecurrenceEndDate';
 import { getRecurrenceOccurrences } from '../utils/recurrenceOccurrences';
 
@@ -126,8 +126,8 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerat
       online_link = professor?.meet_link ?? undefined;
     }
 
-    const occurrences = getRecurrenceOccurrences(lesson);
     const holidays = await getHolidays();
+    const { occurrences, skippedBlockedDates } = getRecurrenceOccurrences(lesson, holidays);
     const agendaEvents = await getEvents();
     let courseId = lesson.courseId;
     if (!courseId && lesson.turmaId) {
@@ -135,9 +135,6 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerat
       courseId = turmasList.find((t) => t.id === lesson.turmaId)?.course_id;
     }
     for (const { start, end } of occurrences) {
-      const dateStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
-      const blocked = findHolidayBlockingDate(dateStr, holidays);
-      if (blocked) continue;
       const startMs = start.getTime();
       const endMs = end.getTime();
       const hasConflict = agendaEvents.some((ev) => {
@@ -151,18 +148,9 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerat
       }
     }
 
-    const skippedBlockedDates: string[] = [];
     let firstId: string | null = null;
     let createdCount = 0;
     for (const { start, end } of occurrences) {
-      const dateStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
-      const blocked = findHolidayBlockingDate(dateStr, holidays);
-      if (blocked) {
-        const reason = `${blocked.type === 'feriado' ? 'Feriado' : 'Período de Férias'}: ${blocked.name}`;
-        const label = `${start.toLocaleDateString('pt-BR')} (${reason})`;
-        if (!skippedBlockedDates.includes(label)) skippedBlockedDates.push(label);
-        continue;
-      }
       const event = {
         title: lesson.title,
         start_time: start.toISOString(),
@@ -182,7 +170,7 @@ async function createAgendaEvents(lesson: PlanningLesson): Promise<AgendaGenerat
     }
 
     if (!firstId) return null;
-    const targetCount = occurrences.length;
+    const targetCount = lesson.hasRecurrence ? (lesson.repetitions ?? 1) : 1;
     return { firstId, createdCount, targetCount, skippedBlockedDates };
   } catch (error) {
     console.error('Erro ao criar eventos na agenda:', error);
@@ -215,7 +203,8 @@ export const planningService = {
         return { hasConflicts: false, conflicts: [] };
       }
 
-      const occurrences = getRecurrenceOccurrences(lesson);
+      const holidays = await getHolidays();
+      const { occurrences } = getRecurrenceOccurrences(lesson, holidays);
       const collected: ProfessorConflictItem[] = [];
       const seen = new Set<string>();
 

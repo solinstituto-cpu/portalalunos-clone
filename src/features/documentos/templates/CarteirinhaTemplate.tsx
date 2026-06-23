@@ -27,14 +27,14 @@ export default function CarteirinhaTemplate({ data }: Props) {
           ) : (
             <div className="w-9 h-9 bg-white rounded flex items-center justify-center text-amber-800 font-bold text-sm flex-shrink-0">IS</div>
           )}
-          <div className="min-w-0">
-            <div className="text-white font-bold text-sm truncate">{data.school_name}</div>
+          <div className="min-w-0 flex-1">
+            <div className="text-white font-bold text-xs leading-tight line-clamp-2 break-words">{data.school_name}</div>
             <div className="text-amber-100/90 text-[10px]">Carteira de Estudante</div>
           </div>
         </div>
-        <div className="flex-1 px-3 py-3 flex gap-4 min-h-0">
+        <div className="flex-1 px-3 py-2 flex gap-3 min-h-0">
           {/* Foto maior e bem definida */}
-          <div className="w-20 h-24 rounded-lg overflow-hidden flex-shrink-0 bg-stone-200 border border-stone-300 shadow-inner">
+          <div className="w-[72px] h-[88px] rounded-lg overflow-hidden flex-shrink-0 bg-stone-200 border border-stone-300 shadow-inner">
             {data.student_photo ? (
               <img src={data.student_photo} alt="Foto do aluno" className="w-full h-full object-cover object-top" />
             ) : (
@@ -43,18 +43,18 @@ export default function CarteirinhaTemplate({ data }: Props) {
               </div>
             )}
           </div>
-          <div className="flex-1 min-w-0 text-stone-800 flex flex-col justify-center space-y-2">
+          <div className="flex-1 min-w-0 text-stone-800 flex flex-col justify-start space-y-1">
             <div>
               <div className="text-[9px] text-stone-500 uppercase tracking-wide font-medium">Nome</div>
-              <div className="text-sm font-semibold leading-tight truncate" title={data.student_name}>{data.student_name}</div>
+              <div className="text-xs font-semibold leading-tight line-clamp-2 break-words">{data.student_name}</div>
             </div>
             <div>
               <div className="text-[9px] text-stone-500 uppercase tracking-wide font-medium">Curso</div>
-              <div className="text-xs leading-tight truncate">{data.course_name}</div>
+              <div className="text-[11px] leading-tight line-clamp-2 break-words">{data.course_name}</div>
             </div>
             <div>
               <div className="text-[9px] text-stone-500 uppercase tracking-wide font-medium">Turma</div>
-              <div className="text-xs leading-tight line-clamp-2 break-words">{data.turma_name}</div>
+              <div className="text-[11px] leading-tight line-clamp-2 break-words">{data.turma_name}</div>
             </div>
             <div>
               <div className="text-[9px] text-stone-500 uppercase tracking-wide font-medium">Matrícula</div>

@@ -32,6 +32,8 @@ export interface ParcelaItem {
   numero: number;
   data_vencimento: string; // YYYY-MM-DD
   valor_parcela: number;
+  /** Valor cheio (s/ desconto) desta parcela, quando diferente do valor cobrado. */
+  valor_parcela_cheio?: number;
   valor_pago: number | null;
   data_pagamento: string | null;
   status: ParcelaStatus;
@@ -265,6 +267,20 @@ function computeParcelaDate(primeiraData: string, parcelaIndex0: number, diaVenc
   return d.toISOString().slice(0, 10);
 }
 
+/** Gera datas de vencimento para N parcelas a partir da 1ª data e do dia fixo de vencimento. */
+export function computeParcelaDatesBatch(
+  primeiraData: string,
+  count: number,
+  diaVencimento: number | null | undefined
+): string[] {
+  const n = Math.max(0, Math.trunc(count));
+  const dates: string[] = [];
+  for (let i = 0; i < n; i++) {
+    dates.push(computeParcelaDate(primeiraData, i, diaVencimento));
+  }
+  return dates;
+}
+
 /**
  * Gera a lista de parcelas a partir dos dados do contrato do aluno.
  * Valor sem/com desconto no cadastro são VALOR POR PARCELA (ex.: 12 x 490), não total — não divide por num_parcelas.
@@ -398,7 +414,11 @@ export function coerceFinanceNumber(value: unknown): number {
   return Number.isFinite(n) ? n : NaN;
 }
 
-export type ParcelaOverrideEntry = { data_vencimento_override: string; valor_override: number };
+export type ParcelaOverrideEntry = {
+  data_vencimento_override: string;
+  valor_override: number;
+  valor_sem_desconto_override?: number | null;
+};
 
 /** Resolve override mesmo se a chave do Map vier inconsistente (número vs string). */
 export function getParcelaOverrideEntry(
@@ -419,17 +439,27 @@ export function getParcelaOverrideEntry(
 export async function getParcelaOverrides(enrollmentId: string): Promise<Map<number, ParcelaOverrideEntry>> {
   const { data } = await supabase
     .from('enrollment_parcela_overrides')
-    .select('parcela_numero, data_vencimento_override, valor_override')
+    .select('parcela_numero, data_vencimento_override, valor_override, valor_sem_desconto_override')
     .eq('enrollment_id', enrollmentId);
   const map = new Map<number, ParcelaOverrideEntry>();
-  for (const row of (data || []) as { parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
+  for (const row of (data || []) as {
+    parcela_numero: number;
+    data_vencimento_override: string;
+    valor_override: number;
+    valor_sem_desconto_override?: number | null;
+  }[]) {
     const pn = Math.trunc(Number(row.parcela_numero));
     if (!Number.isFinite(pn) || pn < 0) continue;
     const v = coerceFinanceNumber(row.valor_override);
     if (!Number.isFinite(v)) continue;
+    const cheioRaw = row.valor_sem_desconto_override;
+    const cheio =
+      cheioRaw != null && cheioRaw !== '' ? coerceFinanceNumber(cheioRaw) : NaN;
     map.set(pn, {
       data_vencimento_override: row.data_vencimento_override?.slice(0, 10) || '',
       valor_override: v,
+      valor_sem_desconto_override:
+        Number.isFinite(cheio) && cheio > 0 ? cheio : null,
     });
   }
   return map;
@@ -440,14 +470,23 @@ export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise
   if (enrollmentIds.length === 0) return new Map();
   const { data } = await supabase
     .from('enrollment_parcela_overrides')
-    .select('enrollment_id, parcela_numero, data_vencimento_override, valor_override')
+    .select('enrollment_id, parcela_numero, data_vencimento_override, valor_override, valor_sem_desconto_override')
     .in('enrollment_id', enrollmentIds);
   const result = new Map<string, Map<number, ParcelaOverrideEntry>>();
-  for (const row of (data || []) as { enrollment_id: string; parcela_numero: number; data_vencimento_override: string; valor_override: number }[]) {
+  for (const row of (data || []) as {
+    enrollment_id: string;
+    parcela_numero: number;
+    data_vencimento_override: string;
+    valor_override: number;
+    valor_sem_desconto_override?: number | null;
+  }[]) {
     const pn = Math.trunc(Number(row.parcela_numero));
     if (!Number.isFinite(pn) || pn < 0) continue;
     const v = coerceFinanceNumber(row.valor_override);
     if (!Number.isFinite(v)) continue;
+    const cheioRaw = row.valor_sem_desconto_override;
+    const cheio =
+      cheioRaw != null && cheioRaw !== '' ? coerceFinanceNumber(cheioRaw) : NaN;
     let map = result.get(row.enrollment_id);
     if (!map) {
       map = new Map();
@@ -456,26 +495,97 @@ export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise
     map.set(pn, {
       data_vencimento_override: row.data_vencimento_override?.slice(0, 10) || '',
       valor_override: v,
+      valor_sem_desconto_override:
+        Number.isFinite(cheio) && cheio > 0 ? cheio : null,
     });
   }
   return result;
 }
 
-/** Aplica overrides às parcelas base. Recalcula status quando data é alterada. */
+/** Define valor cheio exibido por parcela (override ou plano da matrícula). */
+export function attachValorParcelaCheio(
+  parcelas: ParcelaItem[],
+  overrides: Map<number, ParcelaOverrideEntry>,
+  enrollment: Pick<StudentEnrollment, 'valor_sem_desconto' | 'valor_com_desconto' | 'num_parcelas'>
+): ParcelaItem[] {
+  const cheioPlano = Number(enrollment.valor_sem_desconto ?? 0);
+  const numPlano = enrollment.num_parcelas ?? 0;
+
+  return parcelas.map((p) => {
+    const ov = getParcelaOverrideEntry(overrides, p.numero);
+    let cheio: number | undefined;
+
+    if (ov?.valor_sem_desconto_override != null && ov.valor_sem_desconto_override > 0) {
+      cheio = ov.valor_sem_desconto_override;
+    } else if (cheioPlano > 0 && p.numero >= 1 && p.numero <= numPlano) {
+      cheio = cheioPlano;
+    }
+
+    if (cheio != null && cheio > p.valor_parcela + 0.001) {
+      return { ...p, valor_parcela_cheio: cheio };
+    }
+    return { ...p, valor_parcela_cheio: undefined };
+  });
+}
+
+/** Aplica overrides às parcelas base e inclui parcelas extras (número acima do plano). */
 export function applyParcelaOverrides(
   parcelas: ParcelaItem[],
   overrides: Map<number, ParcelaOverrideEntry>
 ): ParcelaItem[] {
   if (overrides.size === 0) return parcelas;
   const hoje = HOJE();
-  return parcelas.map((p) => {
+  const existingNums = new Set(parcelas.map((p) => p.numero));
+  const updated = parcelas.map((p) => {
     const ov = getParcelaOverrideEntry(overrides, p.numero);
     if (ov) {
       const status = ov.data_vencimento_override < hoje ? 'em_atraso' : 'pendente';
-      return { ...p, data_vencimento: ov.data_vencimento_override, valor_parcela: ov.valor_override, status };
+      const cheio =
+        ov.valor_sem_desconto_override != null && ov.valor_sem_desconto_override > ov.valor_override
+          ? ov.valor_sem_desconto_override
+          : undefined;
+      return {
+        ...p,
+        data_vencimento: ov.data_vencimento_override,
+        valor_parcela: ov.valor_override,
+        valor_parcela_cheio: cheio,
+        status,
+      };
     }
     return p;
   });
+
+  for (const [num, ov] of overrides.entries()) {
+    if (existingNums.has(num)) continue;
+    const status = ov.data_vencimento_override < hoje ? 'em_atraso' : 'pendente';
+    const cheio =
+      ov.valor_sem_desconto_override != null && ov.valor_sem_desconto_override > ov.valor_override
+        ? ov.valor_sem_desconto_override
+        : ov.valor_sem_desconto_override != null && ov.valor_sem_desconto_override > 0
+          ? ov.valor_sem_desconto_override
+          : undefined;
+    updated.push({
+      numero: num,
+      data_vencimento: ov.data_vencimento_override,
+      valor_parcela: ov.valor_override,
+      valor_parcela_cheio:
+        cheio != null && cheio > ov.valor_override + 0.001 ? cheio : undefined,
+      valor_pago: null,
+      data_pagamento: null,
+      status,
+    });
+  }
+
+  return updated.sort((a, b) => a.numero - b.numero);
+}
+
+/** Sugere data da próxima parcela extra (1 mês após a última da lista). */
+export function suggestNextParcelaDate(parcelas: ParcelaItem[], fallbackDate?: string): string {
+  const sorted = [...parcelas].sort((a, b) => a.numero - b.numero);
+  const last = sorted[sorted.length - 1];
+  const base = last?.data_vencimento || fallbackDate?.slice(0, 10);
+  if (!base) return HOJE();
+  return addMonths(base, 1);
 }
 
 /** Salva ou atualiza override de renegociação para uma parcela. */
@@ -484,20 +594,54 @@ export async function saveParcelaOverride(
   parcelaNumero: number,
   novaData: string,
   novoValor: number,
-  motivo?: string
+  motivo?: string,
+  valorSemDescontoOverride?: number | null
 ): Promise<{ ok: boolean; error?: string }> {
+  const row: Record<string, unknown> = {
+    enrollment_id: enrollmentId,
+    parcela_numero: parcelaNumero,
+    data_vencimento_override: novaData,
+    valor_override: novoValor,
+    motivo: motivo || null,
+  };
+  if (valorSemDescontoOverride !== undefined) {
+    row.valor_sem_desconto_override =
+      valorSemDescontoOverride != null && valorSemDescontoOverride > 0
+        ? valorSemDescontoOverride
+        : null;
+  }
   const { error } = await supabase
     .from('enrollment_parcela_overrides')
-    .upsert(
-      {
-        enrollment_id: enrollmentId,
-        parcela_numero: parcelaNumero,
-        data_vencimento_override: novaData,
-        valor_override: novoValor,
-        motivo: motivo || null,
-      },
-      { onConflict: 'enrollment_id,parcela_numero' }
-    );
+    .upsert(row, { onConflict: 'enrollment_id,parcela_numero' });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/** Salva vários overrides de uma vez (parcelas extras em lote). */
+export async function saveParcelaOverridesBatch(
+  enrollmentId: string,
+  items: {
+    parcelaNumero: number;
+    novaData: string;
+    novoValor: number;
+    motivo?: string;
+    valorSemDescontoOverride?: number | null;
+  }[]
+): Promise<{ ok: boolean; error?: string }> {
+  if (items.length === 0) return { ok: true };
+  const rows = items.map((item) => ({
+    enrollment_id: enrollmentId,
+    parcela_numero: item.parcelaNumero,
+    data_vencimento_override: item.novaData,
+    valor_override: item.novoValor,
+    valor_sem_desconto_override:
+      item.valorSemDescontoOverride != null && item.valorSemDescontoOverride > 0
+        ? item.valorSemDescontoOverride
+        : null,
+    motivo: item.motivo || null,
+  }));
+  const { error } = await supabase
+    .from('enrollment_parcela_overrides')
+    .upsert(rows, { onConflict: 'enrollment_id,parcela_numero' });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
@@ -525,6 +669,11 @@ export async function getParcelasWithStatus(studentId: string): Promise<{ summar
     if (pag) {
       return {
         ...p,
+        valor_parcela:
+          Number.isFinite(Number(pag.valor_parcela)) && Number(pag.valor_parcela) > 0
+            ? Number(pag.valor_parcela)
+            : p.valor_parcela,
+        data_vencimento: pag.data_vencimento?.slice(0, 10) || p.data_vencimento,
         valor_pago: Number(pag.valor_pago),
         data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
         status: 'pago' as ParcelaStatus,
@@ -663,6 +812,57 @@ export function getPaidParcelaNumerosForEnrollment(
   return nums;
 }
 
+export async function getLockedPaidParcelasForEnrollment(
+  enrollmentId: string,
+  studentId: string
+): Promise<number[]> {
+  const payments = await getFinancePaymentsForStudent(studentId);
+  const paidSet = getPaidParcelaNumerosForEnrollment(enrollmentId, studentId, payments);
+  return Array.from(paidSet).sort((a, b) => a - b);
+}
+
+export async function adjustEnrollmentFinancialPlan(params: {
+  enrollmentId: string;
+  studentId: string;
+  numParcelas: number;
+  dataVencimento: string;
+  diaVencimentoParcelas: number | null;
+  valorSemDesconto: number;
+  valorComDesconto: number;
+  valorMatricula: number;
+}): Promise<{ ok: boolean; error?: string; paidParcelasLocked: number[] }> {
+  const enrollment = await getEnrollmentById(params.enrollmentId);
+  if (!enrollment) return { ok: false, error: 'Matrícula não encontrada.', paidParcelasLocked: [] };
+
+  const payments = await getFinancePaymentsForStudent(params.studentId);
+  const paidSet = getPaidParcelaNumerosForEnrollment(params.enrollmentId, params.studentId, payments);
+  const paidParcelasLocked = Array.from(paidSet).sort((a, b) => a - b);
+  const maxPaidParcela = paidParcelasLocked.filter((n) => n > 0).reduce((m, n) => Math.max(m, n), 0);
+
+  if (params.numParcelas < maxPaidParcela) {
+    return {
+      ok: false,
+      error: `Não é possível reduzir para ${params.numParcelas} parcela(s): já existem pagamentos até a parcela ${maxPaidParcela}.`,
+      paidParcelasLocked,
+    };
+  }
+
+  const updated = await upsertStudentEnrollment({
+    id: params.enrollmentId,
+    num_parcelas: params.numParcelas,
+    data_vencimento: params.dataVencimento,
+    dia_vencimento_parcelas: params.diaVencimentoParcelas,
+    valor_sem_desconto: params.valorSemDesconto,
+    valor_com_desconto: params.valorComDesconto,
+    valor_matricula: params.valorMatricula,
+  });
+  if (!updated) {
+    return { ok: false, error: 'Não foi possível salvar o ajuste financeiro.', paidParcelasLocked };
+  }
+
+  return { ok: true, paidParcelasLocked };
+}
+
 /** Busca parcelas com status para um enrollment específico. */
 export async function getParcelasWithStatusByEnrollment(
   enrollmentId: string, 
@@ -694,6 +894,11 @@ export async function getParcelasWithStatusByEnrollment(
     if (pag) {
       return {
         ...p,
+        valor_parcela:
+          Number.isFinite(Number(pag.valor_parcela)) && Number(pag.valor_parcela) > 0
+            ? Number(pag.valor_parcela)
+            : p.valor_parcela,
+        data_vencimento: pag.data_vencimento?.slice(0, 10) || p.data_vencimento,
         valor_pago: Number(pag.valor_pago),
         data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
         status: 'pago' as ParcelaStatus,
@@ -704,36 +909,42 @@ export async function getParcelasWithStatusByEnrollment(
     return { ...p, status };
   });
 
+  const parcelasFinal = attachValorParcelaCheio(parcelas, overrides, enrollment);
+
   const valorSemDesconto = Number(enrollment.valor_sem_desconto ?? 0);
   const valorComDesconto = Number(enrollment.valor_com_desconto ?? 0);
   const valorParcela = valorComDesconto > 0 ? valorComDesconto : valorSemDesconto;
-  const valorParcelaCheio = valorSemDesconto > 0 ? valorSemDesconto : valorComDesconto;
-  
-  // Total do curso = soma dos valores reais de cada parcela (inclui overrides individuais)
-  const total_valor_curso = parcelas.reduce((s, p) => s + p.valor_parcela, 0);
-  const total_valor_cheio = valorParcelaCheio * parcelas.length;
-  const tem_desconto = valorSemDesconto > 0 && valorComDesconto > 0 && valorComDesconto < valorSemDesconto;
-  
-  const total_pago = parcelas.filter((p) => p.status === 'pago').reduce((s, p) => s + (p.valor_pago ?? 0), 0);
-  const total_pendente = total_valor_curso - total_pago;
-  const proximo = parcelas.find((p) => p.status !== 'pago')?.data_vencimento ?? null;
+  const valorParcelaCheioPlano = valorSemDesconto > 0 ? valorSemDesconto : valorComDesconto;
 
-  // Valor médio por parcela (reflete overrides quando existem)
-  const valor_parcela_desconto = parcelas.length > 0 ? total_valor_curso / parcelas.length : valorParcela;
+  const total_valor_curso = parcelasFinal.reduce((s, p) => s + p.valor_parcela, 0);
+  const total_valor_cheio = parcelasFinal.reduce(
+    (s, p) => s + (p.valor_parcela_cheio ?? p.valor_parcela),
+    0
+  );
+  const tem_desconto = parcelasFinal.some(
+    (p) => (p.valor_parcela_cheio ?? 0) > p.valor_parcela + 0.001
+  );
+
+  const total_pago = parcelasFinal.filter((p) => p.status === 'pago').reduce((s, p) => s + (p.valor_pago ?? 0), 0);
+  const total_pendente = total_valor_curso - total_pago;
+  const proximo = parcelasFinal.find((p) => p.status !== 'pago')?.data_vencimento ?? null;
+
+  const valor_parcela_desconto =
+    parcelasFinal.length > 0 ? total_valor_curso / parcelasFinal.length : valorParcela;
 
   return {
     enrollment,
     summary: {
-      total_parcelas: parcelas.length,
+      total_parcelas: parcelasFinal.length,
       total_valor_curso,
       total_valor_cheio,
-      valor_parcela_cheio: valorParcelaCheio,
+      valor_parcela_cheio: valorParcelaCheioPlano,
       valor_parcela_desconto,
       tem_desconto,
       total_pago,
       total_pendente,
       proximo_vencimento: proximo,
-      parcelas,
+      parcelas: parcelasFinal,
     },
   };
 }

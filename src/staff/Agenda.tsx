@@ -1133,10 +1133,10 @@ export default function Agenda() {
 
   const calendarEvents = useMemo(
     () =>
-      activeEvents
+      events
         .map((ev) => mapEventToCalendar(ev))
         .filter((ev): ev is NonNullable<ReturnType<typeof mapEventToCalendar>> => ev != null),
-    [activeEvents, turmas, courses, teachers, disciplinas]
+    [events, turmas, courses, teachers, disciplinas]
   );
 
   const hasReportFilters = Boolean(
@@ -1361,9 +1361,9 @@ export default function Agenda() {
             {events.length > 0 && (
               <span className="text-gray-500">
                 {' '}
-                · {activeEvents.length} evento(s) ativo(s) carregado(s)
+                · {events.length} evento(s) no calendário
                 {events.length !== activeEvents.length
-                  ? ` (${events.length - activeEvents.length} cancelado(s) oculto(s) no calendário)`
+                  ? ` (${events.length - activeEvents.length} cancelada(s))`
                   : ''}
               </span>
             )}
@@ -1428,7 +1428,7 @@ export default function Agenda() {
         <h2 className="text-base font-semibold text-gray-900 mb-3">Exportar relatório da Agenda</h2>
         <p className="text-sm text-gray-500 mb-3">
           Filtros opcionais em cascata para o <strong>CSV</strong>: curso → turma → disciplina → professor.
-          O <strong>calendário abaixo mostra todos os eventos ativos</strong>; use os cards &quot;esta semana / este mês&quot; só para pré-preencher datas do export.
+          O <strong>calendário abaixo mostra todos os eventos</strong> (incluindo cancelados); use os cards &quot;esta semana / este mês&quot; só para pré-preencher datas do export.
         </p>
         {hasReportFilters && (
           <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">

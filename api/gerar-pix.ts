@@ -13,6 +13,7 @@ import { isOriginAllowed } from '../server/lib/cors.js';
 import { isValidCpf, onlyCpfDigits } from '../server/lib/cpf.js';
 import { generatePixQrCodePngBase64 } from '../server/lib/qrCodeImage.js';
 import { resolvePaymentLinkForCharge } from '../server/lib/paymentLink.js';
+import { resolveChargeForPayment } from '../server/lib/parcelaChargeAdjust.js';
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
@@ -89,9 +90,29 @@ export async function POST(req: Request): Promise<Response> {
     return jsonResponse({ error: 'Usuário não identificado (faça login ou envie userId)' }, 403);
   }
 
-  const amount = Number(valor);
+  let amount = Number(valor);
   if (isNaN(amount) || amount <= 0) {
     return jsonResponse({ error: 'Valor inválido' }, 400);
+  }
+
+  const adjusted = await resolveChargeForPayment(supabase, {
+    studentId,
+    enrollmentId: enrollmentId || null,
+    parcelaNumero,
+    valorInformado: amount,
+    dataVencimentoInformada: dataVencimento || null,
+  });
+  amount = adjusted.valorCobranca;
+  dataVencimento = adjusted.dataVencimentoEfetiva;
+
+  if (adjusted.ajustado) {
+    await supabase
+      .from('pix_charges')
+      .update({ status: 'expired' })
+      .eq('student_id', studentId)
+      .eq('parcela_numero', parcelaNumero)
+      .eq('enrollment_id', enrollmentId || null)
+      .eq('status', 'pending');
   }
 
   const description = `Parcela ${parcelaNumero} - ${studentName || 'Aluno'}`.slice(0, 255);

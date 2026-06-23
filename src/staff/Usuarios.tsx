@@ -2,7 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   getDefaultPermissions, type SystemUserItem, type UserRole, type UserPermission,
-  sanitizeUserForStorage, safeSetItem, currentUserHasPermission, logGestaoAuditoria
+  sanitizeUserForStorage, safeSetItem, currentUserHasPermission, logGestaoAuditoria,
+  getCurrentUser,
 } from '../lib/storage';
 import { supabase } from '../lib/supabase';
 import { getAuthToken } from '../lib/authToken';
@@ -23,7 +24,18 @@ import {
   type ModuleKey,
 } from '../lib/modulePermissions';
 import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
+import { disciplinaIdsOverlap, enrollmentDisciplinaConflictMessage } from '../lib/enrollmentDisciplinaUtils';
+import { buildEnrollmentStatusNameMap, isEnrollmentStatusCanceled } from '../lib/enrollmentLaunchFilter';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
+import DeactivateEnrollmentModal from '../components/DeactivateEnrollmentModal';
+import EnrollmentLifecycleHistoryModal from '../components/EnrollmentLifecycleHistoryModal';
+import AdjustEnrollmentFinanceModal from '../components/AdjustEnrollmentFinanceModal';
+import {
+  assessEnrollmentsBatch,
+  deactivateEnrollment,
+  removeEnrollmentCompletely,
+  type EnrollmentLifecycleAssessment,
+} from '../lib/enrollmentLifecycleService';
 import { sendMatriculaCongratulationsEmail } from '../lib/matriculaEmailService';
 
 // Mapeamento de roles: Frontend (português) <-> Supabase (inglês)
@@ -212,6 +224,28 @@ export default function Usuarios() {
   );
   const [enrollmentModeByUser, setEnrollmentModeByUser] = useState<Record<string, { complete: number; byDisciplina: number }>>({});
   const [matriculaEmailSendingKey, setMatriculaEmailSendingKey] = useState<string | null>(null);
+  const [enrollmentLifecycleChecks, setEnrollmentLifecycleChecks] = useState<
+    Record<string, EnrollmentLifecycleAssessment>
+  >({});
+  const [enrollmentLifecycleLoading, setEnrollmentLifecycleLoading] = useState(false);
+  const [deactivateModal, setDeactivateModal] = useState<{
+    idx: number;
+    enrollmentId: string;
+    turmaId: string;
+  } | null>(null);
+  const [deactivateSaving, setDeactivateSaving] = useState(false);
+  const [historyModal, setHistoryModal] = useState<{
+    enrollmentId?: string;
+    turmaName?: string;
+  } | null>(null);
+  const [removingEnrollmentKey, setRemovingEnrollmentKey] = useState<string | null>(null);
+  const [financialAdjustModal, setFinancialAdjustModal] = useState<{
+    idx: number;
+    enrollmentId: string;
+    turmaName?: string;
+    planNumParcelas: number;
+    planValorParcela: number;
+  } | null>(null);
 
   // Form state
   const [formData, setFormData] = useState<{
@@ -499,6 +533,169 @@ export default function Usuarios() {
     }
   };
 
+  const lifecycleDepsKey = enrollments
+    .map((e, idx) => `${e.id || `new-${idx}`}|${e.turmaId}|${(e.disciplinaIds || []).join(',')}`)
+    .join(';');
+
+  useEffect(() => {
+    if (!editingUser || formData.role !== 'aluno' || enrollments.length === 0) {
+      setEnrollmentLifecycleChecks({});
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      setEnrollmentLifecycleLoading(true);
+      try {
+        const items = enrollments.map((e, idx) => ({
+          key: e.id || `idx-${idx}`,
+          enrollmentId: e.id,
+          turmaId: e.turmaId,
+          disciplinaIds: e.disciplinaIds || [],
+        }));
+        const checks = await assessEnrollmentsBatch(editingUser.id, items);
+        if (!cancelled) setEnrollmentLifecycleChecks(checks);
+      } finally {
+        if (!cancelled) setEnrollmentLifecycleLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [editingUser?.id, formData.role, lifecycleDepsKey]);
+
+  const enrollmentStatusNameMap = buildEnrollmentStatusNameMap(enrollmentStatuses);
+
+  const refreshEnrollmentLifecycleChecks = async () => {
+    if (!editingUser || formData.role !== 'aluno' || enrollments.length === 0) return;
+    const items = enrollments.map((e, idx) => ({
+      key: e.id || `idx-${idx}`,
+      enrollmentId: e.id,
+      turmaId: e.turmaId,
+      disciplinaIds: e.disciplinaIds || [],
+    }));
+    const checks = await assessEnrollmentsBatch(editingUser.id, items);
+    setEnrollmentLifecycleChecks(checks);
+  };
+
+  const handleRemoveEnrollment = async (idx: number) => {
+    const enrollment = enrollments[idx];
+    if (!enrollment) return;
+
+    if (!enrollment.id) {
+      setEnrollments(enrollments.filter((_, i) => i !== idx));
+      return;
+    }
+
+    if (!editingUser) return;
+
+    const key = enrollment.id;
+    const check = enrollmentLifecycleChecks[key];
+    if (check && !check.canRemove) {
+      alert(
+        check.blockingReasons.join('\n') ||
+          'Não é possível remover esta matrícula. Use "Desativar matrícula" se houver parcelas pagas ou notas.'
+      );
+      return;
+    }
+
+    if (
+      !window.confirm(
+        check?.hasGrades
+          ? 'Remover esta matrícula? As notas já lançadas permanecem no histórico acadêmico. Parcelas pendentes serão canceladas e removidas do financeiro.'
+          : 'Remover esta matrícula? Parcelas pendentes serão canceladas e o vínculo será excluído do cadastro. O histórico registrará quem removeu e qual curso/turma.'
+      )
+    ) {
+      return;
+    }
+
+    setRemovingEnrollmentKey(key);
+    try {
+      const actor = getCurrentUser();
+      const course = courses.find((c) => c.id === enrollment.courseId);
+      const turma = turmas.find((t) => t.id === enrollment.turmaId);
+      const res = await removeEnrollmentCompletely({
+        enrollmentId: enrollment.id,
+        studentId: editingUser.id,
+        userId: editingUser.id,
+        turmaId: enrollment.turmaId,
+        disciplinaIds: enrollment.disciplinaIds || [],
+        courseId: enrollment.courseId,
+        courseName: course?.name || enrollment.courseName,
+        turmaName: turma?.name || enrollment.turmaName,
+        actorName: actor?.name || actor?.username,
+      });
+      if (!res.ok) {
+        alert(res.message || 'Não foi possível remover a matrícula.');
+        return;
+      }
+      setEnrollments(enrollments.filter((_, i) => i !== idx));
+      await refreshEnrollmentLifecycleChecks();
+      alert(res.message || 'Matrícula removida com sucesso. Consulte o histórico do aluno para ver o registro.');
+    } finally {
+      setRemovingEnrollmentKey(null);
+    }
+  };
+
+  const handleConfirmDeactivate = async (reason: string) => {
+    if (!deactivateModal || !editingUser) return;
+    const enrollment = enrollments[deactivateModal.idx];
+    if (!enrollment?.id) return;
+
+    setDeactivateSaving(true);
+    try {
+      const actor = getCurrentUser();
+      const res = await deactivateEnrollment({
+        enrollmentId: enrollment.id,
+        studentId: editingUser.id,
+        userId: editingUser.id,
+        turmaId: enrollment.turmaId,
+        reason,
+        actorName: actor?.name || actor?.username,
+      });
+      if (!res.ok) {
+        alert(res.message || 'Não foi possível desativar a matrícula.');
+        return;
+      }
+
+      const canceledStatus = enrollmentStatuses.find(
+        (s) => s.name.trim().toLowerCase() === 'cancelado'
+      );
+      const updated = [...enrollments];
+      updated[deactivateModal.idx] = {
+        ...enrollment,
+        statusId: canceledStatus?.id || enrollment.statusId,
+      };
+      setEnrollments(updated);
+      setDeactivateModal(null);
+      await refreshEnrollmentLifecycleChecks();
+      alert('Matrícula desativada com sucesso.');
+    } finally {
+      setDeactivateSaving(false);
+    }
+  };
+
+  const openFinancialAdjustModal = (idx: number) => {
+    const enrollment = enrollments[idx];
+    if (!enrollment?.id) return;
+    const turmaName = turmas.find((t) => t.id === enrollment.turmaId)?.name;
+    const planNumParcelas =
+      enrollment.numParcelas === '' ? 0 : Number(enrollment.numParcelas) || 0;
+    const planValorParcela = Number(
+      enrollment.valorComDesconto !== '' && enrollment.valorComDesconto != null
+        ? enrollment.valorComDesconto
+        : enrollment.valorSemDesconto !== '' && enrollment.valorSemDesconto != null
+          ? enrollment.valorSemDesconto
+          : 0
+    );
+    setFinancialAdjustModal({
+      idx,
+      enrollmentId: enrollment.id,
+      turmaName,
+      planNumParcelas,
+      planValorParcela,
+    });
+  };
+
   const handleSendMatriculaEmail = async (idx: number) => {
     const enrollment = enrollments[idx];
     if (!enrollment?.courseId || !enrollment?.turmaId) {
@@ -523,6 +720,8 @@ export default function Usuarios() {
         nomeAluno: formData.name.trim() || 'Aluno',
         nomeCurso,
         nomeTurma,
+        enrollmentId: enrollment.id || undefined,
+        dataInicio: enrollment.dataInicioPrevista || undefined,
       });
       if (out.skipped) {
         alert(
@@ -569,6 +768,23 @@ export default function Usuarios() {
       if (invalidByDisc) {
         alert('Para matrículas por disciplina, selecione pelo menos uma disciplina na turma.');
         return;
+      }
+
+      const validForConflict = enrollments.filter((e) => e.courseId && e.turmaId);
+      for (let i = 0; i < validForConflict.length; i++) {
+        for (let j = i + 1; j < validForConflict.length; j++) {
+          const a = validForConflict[i];
+          const b = validForConflict[j];
+          if (a.turmaId !== b.turmaId) continue;
+          const discA =
+            a.enrollmentType === 'complete' ? [] : disciplinaIdsPersistedForDb(a);
+          const discB =
+            b.enrollmentType === 'complete' ? [] : disciplinaIdsPersistedForDb(b);
+          if (disciplinaIdsOverlap(discA, discB)) {
+            alert(enrollmentDisciplinaConflictMessage());
+            return;
+          }
+        }
       }
     }
 
@@ -739,9 +955,10 @@ export default function Usuarios() {
 
           // Salvar dados financeiros de cada enrollment na tabela student_enrollments
           for (const enrollment of valid) {
-            await upsertStudentEnrollment({
+            const saved = await upsertStudentEnrollment({
               id: enrollment.id,
               student_id: editingUser.id,
+              user_id: editingUser.id,
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
               disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
@@ -763,6 +980,11 @@ export default function Usuarios() {
               matricula_curso:
                 enrollment.matriculaCurso.trim() === '' ? null : enrollment.matriculaCurso.trim(),
             });
+            if (!saved) {
+              alert('Não foi possível salvar uma das matrículas. Verifique se já existe matrícula duplicada na mesma turma e disciplina.');
+              return;
+            }
+            enrollment.id = saved.id;
           }
           
           const turmasList = await getTurmas();
@@ -903,9 +1125,10 @@ export default function Usuarios() {
           
           // Salvar dados financeiros de cada enrollment na tabela student_enrollments
           for (const enrollment of valid) {
-            await upsertStudentEnrollment({
+            const saved = await upsertStudentEnrollment({
               id: enrollment.id,
               student_id: uid,
+              user_id: uid,
               course_id: enrollment.courseId,
               turma_id: enrollment.turmaId || null,
               disciplina_ids: disciplinaIdsPersistedForDb(enrollment),
@@ -927,6 +1150,10 @@ export default function Usuarios() {
               matricula_curso:
                 enrollment.matriculaCurso.trim() === '' ? null : enrollment.matriculaCurso.trim(),
             });
+            if (!saved) {
+              alert('Não foi possível salvar uma das matrículas. Verifique se já existe matrícula duplicada na mesma turma e disciplina.');
+              return;
+            }
           }
           
           if (valid.length > 0) {
@@ -1022,6 +1249,10 @@ export default function Usuarios() {
     setShowForm(false);
     setPendingPhotoFile(null);
     setPhotoPreview('');
+    setEnrollmentLifecycleChecks({});
+    setDeactivateModal(null);
+    setHistoryModal(null);
+    setFinancialAdjustModal(null);
   };
 
   const handleEdit = async (user: SystemUserItem) => {
@@ -2241,15 +2472,133 @@ export default function Usuarios() {
                                   ? 'Enviando e-mail…'
                                   : 'Enviar e-mail de matrícula'}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEnrollments(enrollments.filter((_, i) => i !== idx));
-                                }}
-                                className="text-red-600 text-xs hover:underline"
-                              >
-                                Remover esta matrícula
-                              </button>
+
+                              {(() => {
+                                const rowKey = enrollment.id || `idx-${idx}`;
+                                const lifecycle = enrollment.id
+                                  ? enrollmentLifecycleChecks[enrollment.id]
+                                  : undefined;
+                                const isCanceled = isEnrollmentStatusCanceled(
+                                  enrollment.statusId,
+                                  enrollmentStatusNameMap
+                                );
+                                const turmaLabel =
+                                  turmas.find((t) => t.id === enrollment.turmaId)?.name || 'Turma';
+
+                                if (isCanceled) {
+                                  return (
+                                    <>
+                                      <span className="text-xs font-medium text-red-700 bg-red-50 px-2 py-1 rounded">
+                                        Matrícula cancelada
+                                      </span>
+                                      {enrollment.id && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setHistoryModal({
+                                              enrollmentId: enrollment.id,
+                                              turmaName: turmaLabel,
+                                            })
+                                          }
+                                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+                                        >
+                                          Ver histórico
+                                        </button>
+                                      )}
+                                    </>
+                                  );
+                                }
+
+                                if (enrollment.id && enrollmentLifecycleLoading && !lifecycle) {
+                                  return (
+                                    <span className="text-xs text-gray-500">Verificando vínculos…</span>
+                                  );
+                                }
+
+                                if (!enrollment.id) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEnrollments(enrollments.filter((_, i) => i !== idx))
+                                      }
+                                      className="text-red-600 text-xs hover:underline"
+                                    >
+                                      Remover esta matrícula
+                                    </button>
+                                  );
+                                }
+
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openFinancialAdjustModal(idx)}
+                                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50"
+                                      title="Ver e ajustar parcelas individuais ou incluir parcelas extras sem alterar o plano da matrícula"
+                                    >
+                                      Ajustar financeiro
+                                    </button>
+                                    {lifecycle?.canRemove && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleRemoveEnrollment(idx)}
+                                        disabled={removingEnrollmentKey === rowKey}
+                                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                        title={
+                                          lifecycle.hasGrades
+                                            ? 'Exclui a matrícula sem parcelas pagas (notas permanecem no histórico)'
+                                            : 'Exclui a matrícula e remove parcelas pendentes do financeiro'
+                                        }
+                                      >
+                                        {removingEnrollmentKey === rowKey
+                                          ? 'Removendo…'
+                                          : 'Remover matrícula'}
+                                      </button>
+                                    )}
+                                    {lifecycle?.canDeactivate && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setDeactivateModal({
+                                              idx,
+                                              enrollmentId: enrollment.id!,
+                                              turmaId: enrollment.turmaId,
+                                            })
+                                          }
+                                          className="px-3 py-1.5 text-xs font-medium rounded-lg bg-red-600 text-white hover:bg-red-700"
+                                          title="Cancela parcelas pendentes e desativa o aluno nesta turma"
+                                        >
+                                          Desativar matrícula
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setHistoryModal({
+                                              enrollmentId: enrollment.id,
+                                              turmaName: turmaLabel,
+                                            })
+                                          }
+                                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+                                        >
+                                          Ver histórico
+                                        </button>
+                                      </>
+                                    )}
+                                    {lifecycle &&
+                                      !lifecycle.canRemove &&
+                                      !lifecycle.canDeactivate && (
+                                        <span
+                                          className="text-xs text-gray-500"
+                                          title={lifecycle.blockingReasons.join(' ')}
+                                        >
+                                          Ações indisponíveis para esta matrícula
+                                        </span>
+                                      )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
                         ))}
@@ -2475,6 +2824,39 @@ export default function Usuarios() {
           </div>
         </div>
       )}
+
+      <DeactivateEnrollmentModal
+        isOpen={!!deactivateModal}
+        onClose={() => !deactivateSaving && setDeactivateModal(null)}
+        onConfirm={handleConfirmDeactivate}
+        studentName={formData.name.trim() || 'Aluno'}
+        turmaLabel={
+          deactivateModal
+            ? turmas.find((t) => t.id === deactivateModal.turmaId)?.name
+            : undefined
+        }
+        loading={deactivateSaving}
+      />
+
+      <AdjustEnrollmentFinanceModal
+        isOpen={!!financialAdjustModal}
+        onClose={() => setFinancialAdjustModal(null)}
+        enrollmentId={financialAdjustModal?.enrollmentId || ''}
+        studentId={editingUser?.id || ''}
+        studentName={formData.name.trim() || 'Aluno'}
+        turmaName={financialAdjustModal?.turmaName}
+        planNumParcelas={financialAdjustModal?.planNumParcelas ?? 0}
+        planValorParcela={financialAdjustModal?.planValorParcela ?? 0}
+      />
+
+      <EnrollmentLifecycleHistoryModal
+        isOpen={!!historyModal}
+        onClose={() => setHistoryModal(null)}
+        userId={editingUser?.id}
+        studentId={editingUser?.id}
+        enrollmentId={historyModal?.enrollmentId}
+        turmaName={historyModal?.turmaName}
+      />
 
       {/* Lista de Usuários */}
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 h-[600px] flex flex-col">

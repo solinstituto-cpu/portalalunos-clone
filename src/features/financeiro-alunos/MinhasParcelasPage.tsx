@@ -65,6 +65,11 @@ export default function MinhasParcelasPage() {
   const [atrasoConfig, setAtrasoConfig] = useState<AtrasoConfig | null>(null);
   const getValorCobranca = (p: ParcelaItem): number =>
     atrasoConfig ? calculateParcelaComAtraso(p, atrasoConfig).valorCorrigido : p.valor_parcela;
+  const getDataVencimentoCobranca = (p: ParcelaItem): string => {
+    const hoje = new Date().toISOString().slice(0, 10);
+    if (p.data_vencimento && p.data_vencimento < hoje) return hoje;
+    return p.data_vencimento;
+  };
   const isPreviewActive = useStudentPreviewStore((x) => x.isActive);
   const currentStudentPreview = useStudentPreview().currentStudent;
 
@@ -227,7 +232,7 @@ export default function MinhasParcelasPage() {
         valor: valorCobranca,
         studentName: student.name ?? '',
         studentEmail: student.email ?? '',
-        dataVencimento: p.data_vencimento,
+        dataVencimento: getDataVencimentoCobranca(p),
       });
       setPixData({
         qrCode: result.qrCode,
@@ -270,7 +275,7 @@ export default function MinhasParcelasPage() {
         studentName: student.name ?? '',
         studentEmail: student.email ?? '',
         studentCpf: student.cpf ?? undefined,
-        dataVencimento: p.data_vencimento,
+        dataVencimento: getDataVencimentoCobranca(p),
         zipCode: student.zip_code ?? undefined,
         streetName: student.address ?? undefined,
         city: student.city ?? undefined,
