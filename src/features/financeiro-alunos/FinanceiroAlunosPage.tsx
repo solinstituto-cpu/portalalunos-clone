@@ -321,7 +321,6 @@ export default function FinanceiroAlunosPage() {
       // Carregar informações financeiras de todos os alunos
       setLoadingFinanceInfo(true);
       const infoList: StudentFinanceInfo[] = [];
-      const hoje = new Date().toISOString().slice(0, 10);
       const enrollmentsByStudent = new Map<string, StudentEnrollment[]>();
       for (const e of allEnrollments) {
         if (!e.student_id) continue;
@@ -362,13 +361,13 @@ export default function FinanceiroAlunosPage() {
               .map((id) => disciplinaList.find((d) => d.id === id)?.name)
               .filter(Boolean) as string[];
             const statusName = e.status_id ? statusNameMap.get(e.status_id) : undefined;
-            const paidParcelas = getPaidParcelaNumerosForEnrollment(e.id, student.id, allPayments);
             const snapshot = computeEnrollmentFinanceSnapshot(
               e,
+              e.id,
+              student.id,
               overridesAll.get(e.id) ?? new Map(),
               exclusionsAll.get(e.id) ?? new Set(),
-              paidParcelas,
-              hoje
+              allPayments
             );
             
             totalParcelas += snapshot.totalParcelas;
@@ -466,6 +465,36 @@ export default function FinanceiroAlunosPage() {
     });
     return () => { cancelled = true; };
   }, [selectedEnrollment?.id, selectedStudent?.id]);
+
+  // Alinha badge do card com a lista de parcelas (fonte única: detalhe carregado)
+  useEffect(() => {
+    if (!selectedStudent?.id || !selectedEnrollment?.id || !summary) return;
+    const overdue = summary.parcelas.filter((p) => p.status === 'em_atraso').length;
+    setStudentsFinanceInfo((prev) =>
+      prev.map((info) => {
+        if (info.student.id !== selectedStudent.id) return info;
+        const enrollmentStats = info.enrollmentStats.map((stat) =>
+          stat.enrollmentId === selectedEnrollment.id
+            ? {
+                ...stat,
+                totalParcelas: summary.total_parcelas,
+                parcelasEmAtraso: overdue,
+                inadimplente: overdue > 0,
+              }
+            : stat
+        );
+        const totalParcelas = enrollmentStats.reduce((n, s) => n + s.totalParcelas, 0);
+        const parcelasEmAtraso = enrollmentStats.reduce((n, s) => n + s.parcelasEmAtraso, 0);
+        return {
+          ...info,
+          enrollmentStats,
+          totalParcelas,
+          parcelasEmAtraso,
+          inadimplente: parcelasEmAtraso > 0,
+        };
+      })
+    );
+  }, [summary, selectedStudent?.id, selectedEnrollment?.id]);
 
   // Rola até a seção de parcelas após clicar em "Ver parcelas" (quando os dados carregarem)
   useEffect(() => {
