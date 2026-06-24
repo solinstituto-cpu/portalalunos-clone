@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import {
   computeParcelaDatesBatch,
-  deleteEnrollmentParcelas,
+  excluirParcelasEnrollmentComHistorico,
   formatParcelaLabel,
   getParcelasWithStatusByEnrollment,
   isExtraParcelaNumero,
@@ -285,7 +285,16 @@ export default function AdjustEnrollmentFinanceModal({
 
     setSaving(true);
     try {
-      const res = await deleteEnrollmentParcelas(enrollmentId, numeros, planNumParcelas, paidParcelas);
+      const res = await excluirParcelasEnrollmentComHistorico({
+        enrollmentId,
+        studentId,
+        parcelaNumeros: numeros,
+        planNumParcelas,
+        paidNumeros: paidParcelas,
+        studentName,
+        enrollmentLabel: turmaName ? `${studentName} · ${turmaName}` : studentName,
+        motivo: 'Excluída no ajuste financeiro (Gestão)',
+      });
       if (!res.ok) {
         alert(res.error || 'Erro ao excluir parcela(s).');
         return;

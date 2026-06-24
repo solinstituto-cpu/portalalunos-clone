@@ -2,6 +2,10 @@ import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { supabase } from '../../lib/supabase';
 import { getStudents, type StudentItem } from '../../lib/supabaseService';
+import {
+  getFinanceHistoryEvents,
+  FINANCE_HISTORY_EVENT_LABELS,
+} from './financeHistoryService';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -14,7 +18,7 @@ function formatDateTime(s: string) {
 
 interface Transacao {
   id: string;
-  tipo: 'baixa_manual' | 'baixa_pix' | 'baixa_boleto' | 'cancelamento' | 'cobranca_pix' | 'cobranca_boleto';
+  tipo: 'baixa_manual' | 'baixa_pix' | 'baixa_boleto' | 'cancelamento' | 'cobranca_pix' | 'cobranca_boleto' | 'extorno' | 'exclusao_parcela' | 'baixa_manual_hist';
   studentName: string;
   parcela: number;
   valor: number;
@@ -24,9 +28,12 @@ interface Transacao {
 
 const tipoConfig: Record<string, { label: string; color: string; colorDark: string }> = {
   baixa_manual: { label: 'Baixa manual', color: 'bg-green-100 text-green-800', colorDark: 'bg-green-900/60 text-green-200' },
+  baixa_manual_hist: { label: 'Baixa manual', color: 'bg-green-100 text-green-800', colorDark: 'bg-green-900/60 text-green-200' },
   baixa_pix: { label: 'Pagamento PIX', color: 'bg-cyan-100 text-cyan-800', colorDark: 'bg-cyan-900/60 text-cyan-200' },
   baixa_boleto: { label: 'Pagamento Boleto', color: 'bg-indigo-100 text-indigo-800', colorDark: 'bg-indigo-900/60 text-indigo-200' },
   cancelamento: { label: 'Cancelamento', color: 'bg-red-100 text-red-800', colorDark: 'bg-red-900/60 text-red-200' },
+  extorno: { label: 'Extorno', color: 'bg-orange-100 text-orange-800', colorDark: 'bg-orange-900/60 text-orange-200' },
+  exclusao_parcela: { label: 'Exclusão de parcela', color: 'bg-rose-100 text-rose-800', colorDark: 'bg-rose-900/60 text-rose-200' },
   cobranca_pix: { label: 'Cobrança PIX', color: 'bg-blue-100 text-blue-800', colorDark: 'bg-blue-900/60 text-blue-200' },
   cobranca_boleto: { label: 'Cobrança Boleto', color: 'bg-purple-100 text-purple-800', colorDark: 'bg-purple-900/60 text-purple-200' },
 };
@@ -104,6 +111,27 @@ export default function HistoricoFinanceiroPage() {
           valor,
           data: c.paid_at || c.created_at || '',
           detalhes: `Boleto #${c.parcela_numero} — Status: ${c.status}`,
+        });
+      }
+
+      const historyEvents = await getFinanceHistoryEvents({ limit: 500 });
+      for (const h of historyEvents) {
+        const tipo =
+          h.event_type === 'baixa_manual'
+            ? 'baixa_manual_hist'
+            : h.event_type === 'extorno'
+              ? 'extorno'
+              : h.event_type === 'exclusao_parcela'
+                ? 'exclusao_parcela'
+                : 'cancelamento';
+        all.push({
+          id: `hist-${h.id}`,
+          tipo,
+          studentName: studentMap.get(h.student_id) || 'Aluno',
+          parcela: h.parcela_numero ?? 0,
+          valor: Number(h.valor ?? 0),
+          data: h.created_at || '',
+          detalhes: h.detalhes || FINANCE_HISTORY_EVENT_LABELS[h.event_type] || h.event_type,
         });
       }
 
@@ -239,7 +267,10 @@ export default function HistoricoFinanceiroPage() {
                       <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{t.studentName}</td>
                       <td className={`px-4 py-3 text-center text-sm ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>#{t.parcela}</td>
                       <td className={`px-4 py-3 text-right text-sm font-bold ${
-                        t.tipo.startsWith('baixa') ? (isDark ? 'text-green-400' : 'text-green-600') : t.tipo === 'cancelamento' ? (isDark ? 'text-red-400' : 'text-red-500') : (isDark ? 'text-gray-100' : 'text-gray-700')
+                        t.tipo.startsWith('baixa') ? (isDark ? 'text-green-400' : 'text-green-600')
+                          : t.tipo === 'extorno' || t.tipo === 'cancelamento' || t.tipo === 'exclusao_parcela'
+                            ? (isDark ? 'text-orange-400' : 'text-orange-600')
+                            : (isDark ? 'text-gray-100' : 'text-gray-700')
                       }`}>
                         {formatCurrency(t.valor)}
                       </td>

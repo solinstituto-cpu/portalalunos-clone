@@ -22,6 +22,7 @@ import { getBasePath } from '../../lib/basePath';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser } from '../../lib/storage';
 import { postApiJson } from '../../lib/apiBase';
+import { logFinanceHistory } from './financeHistoryService';
 
 export type ParcelaStatus = 'pago' | 'pendente' | 'em_atraso';
 
@@ -1058,12 +1059,75 @@ export async function darBaixa(
   return res != null;
 }
 
-/** Remove a baixa (pagamento) de uma parcela, voltando-a ao status pendente. */
+/** Remove a baixa (pagamento) de uma parcela. Preferir extornarBaixaEnrollment com enrollment_id. */
 export async function removerBaixa(
   studentId: string,
-  parcelaNumero: number
+  parcelaNumero: number,
+  enrollmentId?: string | null
 ): Promise<boolean> {
-  return deleteFinancePayment(studentId, parcelaNumero);
+  return deleteFinancePayment(studentId, parcelaNumero, enrollmentId);
+}
+
+/** Estorna pagamento de uma parcela da matrícula e registra no histórico. */
+export async function extornarBaixaEnrollment(params: {
+  enrollmentId: string;
+  studentId: string;
+  parcelaNumero: number;
+  valorPago?: number;
+  dataPagamento?: string;
+  studentName?: string;
+  enrollmentLabel?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const ok = await deleteFinancePayment(params.studentId, params.parcelaNumero, params.enrollmentId);
+  if (!ok) {
+    return {
+      ok: false,
+      error: 'Não foi possível estornar. O pagamento pode estar vinculado a outra matrícula ou já foi removido.',
+    };
+  }
+  const labelParts = [
+    params.studentName?.trim(),
+    params.enrollmentLabel?.trim(),
+  ].filter(Boolean);
+  await logFinanceHistory({
+    studentId: params.studentId,
+    enrollmentId: params.enrollmentId,
+    eventType: 'extorno',
+    parcelaNumero: params.parcelaNumero,
+    valor: params.valorPago,
+    detalhes: `Extorno ${formatParcelaLabel(params.parcelaNumero)}${params.dataPagamento ? ` · pago em ${params.dataPagamento.slice(0, 10)}` : ''}${labelParts.length ? ` · ${labelParts.join(' · ')}` : ''}`,
+  });
+  return { ok: true };
+}
+
+/** Exclui parcela(s) não pagas e registra no histórico financeiro. */
+export async function excluirParcelasEnrollmentComHistorico(params: {
+  enrollmentId: string;
+  studentId: string;
+  parcelaNumeros: number[];
+  planNumParcelas: number;
+  paidNumeros: number[];
+  studentName?: string;
+  enrollmentLabel?: string;
+  motivo?: string;
+}): Promise<{ ok: boolean; error?: string; removed: number[]; blocked: number[] }> {
+  const res = await deleteEnrollmentParcelas(
+    params.enrollmentId,
+    params.parcelaNumeros,
+    params.planNumParcelas,
+    params.paidNumeros
+  );
+  if (res.ok && res.removed.length > 0) {
+    const labelParts = [params.studentName?.trim(), params.enrollmentLabel?.trim()].filter(Boolean);
+    await logFinanceHistory({
+      studentId: params.studentId,
+      enrollmentId: params.enrollmentId,
+      eventType: 'exclusao_parcela',
+      parcelaNumero: res.removed.length === 1 ? res.removed[0] : undefined,
+      detalhes: `Exclusão ${res.removed.map((n) => formatParcelaLabel(n)).join(', ')}${labelParts.length ? ` · ${labelParts.join(' · ')}` : ''}${params.motivo ? ` · ${params.motivo}` : ''}`,
+    });
+  }
+  return res;
 }
 
 /** Lista alunos que tenham dados de contrato (para gestão). */

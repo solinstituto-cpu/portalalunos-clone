@@ -889,13 +889,39 @@ export async function updateStudentFinanceCourseId(studentId: string, courseId: 
   return true;
 }
 
-/** Exclui um pagamento (baixa) de parcela do aluno. */
-export async function deleteFinancePayment(studentId: string, parcelaNumero: number): Promise<boolean> {
-  const { error } = await supabase
+/** Exclui um pagamento (baixa) de parcela do aluno. Preferir enrollmentId quando houver matrícula. */
+export async function deleteFinancePayment(
+  studentId: string,
+  parcelaNumero: number,
+  enrollmentId?: string | null
+): Promise<boolean> {
+  const { data: rows, error: selectError } = await supabase
     .from('student_finance_payments')
-    .delete()
+    .select('id, enrollment_id')
     .eq('student_id', studentId)
     .eq('parcela_numero', parcelaNumero);
+
+  if (selectError) {
+    console.error('Erro ao buscar pagamento para excluir:', selectError);
+    return false;
+  }
+  if (!rows?.length) return false;
+
+  let target = enrollmentId
+    ? rows.find((r) => r.enrollment_id === enrollmentId)
+    : undefined;
+  if (!target) {
+    target = rows.find((r) => !r.enrollment_id);
+  }
+  if (!target && rows.length === 1) {
+    target = rows[0];
+  }
+  if (!target) {
+    console.error('Pagamento ambíguo: informe enrollment_id para extornar.');
+    return false;
+  }
+
+  const { error } = await supabase.from('student_finance_payments').delete().eq('id', target.id);
   if (error) {
     console.error('Erro ao deletar pagamento:', error);
     return false;

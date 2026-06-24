@@ -9,7 +9,8 @@ import {
   getStudentsWithContract,
   getParcelasWithStatusByEnrollment,
   darBaixaEnrollmentViaApi,
-  removerBaixa,
+  extornarBaixaEnrollment,
+  excluirParcelasEnrollmentComHistorico,
   buildExportRows,
   exportToCSV,
   parseCSVImport,
@@ -35,7 +36,7 @@ import {
   type ParcelaItem,
   type ParcelasSummary,
 } from './financeService';
-import { gerarReciboPDF, enviarReciboPorEmail, buildReciboData } from './reciboService';
+import { logFinanceHistory } from './financeHistoryService';
 import { gerarCobrancaPix, enviarPixPorEmail } from './pixService';
 import { gerarCobrancaBoleto, enviarBoletoPorEmail } from './boletoService';
 import { criarLinkPagamento } from './paymentLinkService';
@@ -129,7 +130,9 @@ export default function FinanceiroAlunosPage() {
   const [selectedEnrollmentId, setSelectedEnrollmentId] = useState<string | null>(null);
   const [summary, setSummary] = useState<ParcelasSummary | null>(null);
   const [baixaModal, setBaixaModal] = useState<{ parcela: ParcelaItem } | null>(null);
-  const [cancelarModal, setCancelarModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [estornarModal, setEstornarModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [excluirModal, setExcluirModal] = useState<{ parcela: ParcelaItem } | null>(null);
+  const [financeActionLoading, setFinanceActionLoading] = useState(false);
   const [renegociarModal, setRenegociarModal] = useState<{ parcela: ParcelaItem } | null>(null);
   const [renegociarData, setRenegociarData] = useState('');
   const [renegociarValor, setRenegociarValor] = useState('');
@@ -615,6 +618,14 @@ export default function FinanceiroAlunosPage() {
         'Financeiro alunos',
         `Deu baixa: ${selectedStudent.name} · parcela ${baixaModal.parcela.numero} · ${formatCurrency(valor)} · pag. ${dataPagamento}`
       );
+      void logFinanceHistory({
+        studentId: selectedStudent.id,
+        enrollmentId: selectedEnrollment.id,
+        eventType: 'baixa_manual',
+        parcelaNumero: baixaModal.parcela.numero,
+        valor,
+        detalhes: `Baixa manual ${formatParcelaLabel(baixaModal.parcela.numero)} · ${formatCurrency(valor)} · pag. ${dataPagamento} · ${enrollmentFinanceLabel(selectedEnrollment)}`,
+      });
       setBaixaModal(null);
       setValorPago('');
       const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
@@ -627,21 +638,80 @@ export default function FinanceiroAlunosPage() {
     setValorPago(toInputMoney(getValorParcelaCorrigido(p)));
   };
 
-  const handleRemoverBaixa = async () => {
-    if (!selectedStudent || !cancelarModal) return;
-    const ok = await removerBaixa(selectedStudent.id, cancelarModal.parcela.numero);
-    if (ok) {
-      logGestaoAuditoria(
-        'Edição',
-        'Financeiro alunos',
-        `Cancelou baixa: ${selectedStudent.name} · parcela ${cancelarModal.parcela.numero}`
-      );
-      setCancelarModal(null);
-      if (selectedEnrollment) {
+  const handleExtornar = async () => {
+    if (!selectedStudent || !estornarModal || !selectedEnrollment) return;
+    setFinanceActionLoading(true);
+    try {
+      const res = await extornarBaixaEnrollment({
+        enrollmentId: selectedEnrollment.id,
+        studentId: selectedStudent.id,
+        parcelaNumero: estornarModal.parcela.numero,
+        valorPago: estornarModal.parcela.valor_pago ?? undefined,
+        dataPagamento: estornarModal.parcela.data_pagamento ?? undefined,
+        studentName: selectedStudent.name,
+        enrollmentLabel: enrollmentFinanceLabel(selectedEnrollment),
+      });
+      if (res.ok) {
+        logGestaoAuditoria(
+          'Edição',
+          'Financeiro alunos',
+          `Estornou pagamento: ${selectedStudent.name} · ${formatParcelaLabel(estornarModal.parcela.numero)} · ${enrollmentFinanceLabel(selectedEnrollment)}`
+        );
+        setEstornarModal(null);
         const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
         setSummary(s);
+        setFinanceRefreshKey((k) => k + 1);
+      } else {
+        alert(res.error || 'Erro ao estornar pagamento.');
       }
-    } else alert('Erro ao cancelar pagamento.');
+    } finally {
+      setFinanceActionLoading(false);
+    }
+  };
+
+  const handleExcluirParcela = async () => {
+    if (!selectedStudent || !excluirModal || !selectedEnrollment || !summary) return;
+    const p = excluirModal.parcela;
+    if (p.status === 'pago') {
+      alert('Estorne o pagamento antes de excluir a parcela.');
+      return;
+    }
+    setFinanceActionLoading(true);
+    try {
+      const paidNumeros = summary.parcelas
+        .filter((x) => x.status === 'pago')
+        .map((x) => x.numero);
+      const res = await excluirParcelasEnrollmentComHistorico({
+        enrollmentId: selectedEnrollment.id,
+        studentId: selectedStudent.id,
+        parcelaNumeros: [p.numero],
+        planNumParcelas: selectedEnrollment.num_parcelas ?? 0,
+        paidNumeros,
+        studentName: selectedStudent.name,
+        enrollmentLabel: enrollmentFinanceLabel(selectedEnrollment),
+        motivo: 'Excluída no Financeiro > Alunos',
+      });
+      if (!res.ok) {
+        alert(res.error || 'Erro ao excluir parcela.');
+        return;
+      }
+      if (res.blocked.length > 0) {
+        alert('Parcela paga não pode ser excluída. Estorne o pagamento primeiro.');
+        return;
+      }
+      logGestaoAuditoria(
+        'Exclusão',
+        'Financeiro alunos',
+        `Excluiu ${formatParcelaLabel(p.numero)} de ${selectedStudent.name} · ${enrollmentFinanceLabel(selectedEnrollment)}`
+      );
+      setExcluirModal(null);
+      const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
+      setSummary(s);
+      setFinanceRefreshKey((k) => k + 1);
+      window.dispatchEvent(new CustomEvent('enrollment-finance-changed'));
+    } finally {
+      setFinanceActionLoading(false);
+    }
   };
 
   const handleExport = async () => {
@@ -1638,15 +1708,23 @@ export default function FinanceiroAlunosPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setCancelarModal({ parcela: p })}
-                          className="px-4 py-2 rounded-lg bg-red-100 text-red-700 font-medium hover:bg-red-200 text-sm border border-red-200"
+                          onClick={() => setEstornarModal({ parcela: p })}
+                          className="px-4 py-2 rounded-lg bg-orange-100 text-orange-800 font-medium hover:bg-orange-200 text-sm border border-orange-200"
                         >
-                          Cancelar pagamento
+                          Extornar
                         </button>
                       </>
                     )}
                     {(p.status === 'pendente' || p.status === 'em_atraso') && (
                       <>
+                        <button
+                          type="button"
+                          onClick={() => setExcluirModal({ parcela: p })}
+                          className="px-4 py-2 rounded-lg bg-red-100 text-red-700 font-medium hover:bg-red-200 text-sm border border-red-200"
+                          title="Remove a parcela desta matrícula (após estorno ou se nunca foi paga)"
+                        >
+                          Excluir
+                        </button>
                         <button
                           type="button"
                           onClick={() => void handleStaffGerarPix({ ...p, valor_parcela: getValorParcelaCorrigido(p) })}
@@ -1699,33 +1777,64 @@ export default function FinanceiroAlunosPage() {
             </div>
           </div>
         )}
-        {/* Modal cancelar pagamento */}
-        {cancelarModal && (
+        {/* Modal estornar pagamento */}
+        {estornarModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4">Cancelar pagamento — {formatParcelaLabel(cancelarModal.parcela.numero)}</h3>
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Extornar pagamento — {formatParcelaLabel(estornarModal.parcela.numero)}</h3>
               <p className="text-sm text-gray-600 mb-4">
-                Tem certeza que deseja cancelar o pagamento desta parcela?<br />
-                <span className="font-medium">Valor pago: {formatCurrency(cancelarModal.parcela.valor_pago ?? 0)}</span><br />
-                <span className="font-medium">Data: {formatDate(cancelarModal.parcela.data_pagamento ?? '')}</span>
+                Confirma o extorno desta parcela?<br />
+                <span className="font-medium">Valor pago: {formatCurrency(estornarModal.parcela.valor_pago ?? 0)}</span><br />
+                <span className="font-medium">Data: {formatDate(estornarModal.parcela.data_pagamento ?? '')}</span>
               </p>
               <p className="text-sm text-amber-600 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
-                ⚠️ A parcela voltará ao status pendente/em atraso.
+                A parcela voltará a pendente/em atraso. Depois você poderá usar <strong>Excluir</strong> para removê-la da matrícula.
               </p>
               <div className="flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setCancelarModal(null)}
-                  className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium hover:bg-gray-50"
+                  disabled={financeActionLoading}
+                  onClick={() => setEstornarModal(null)}
+                  className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium hover:bg-gray-50 disabled:opacity-50"
                 >
-                  Não, manter
+                  Cancelar
                 </button>
                 <button
                   type="button"
-                  onClick={handleRemoverBaixa}
-                  className="flex-1 py-2 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700"
+                  disabled={financeActionLoading}
+                  onClick={() => void handleExtornar()}
+                  className="flex-1 py-2 rounded-lg bg-orange-600 text-white font-medium hover:bg-orange-700 disabled:opacity-50"
                 >
-                  Sim, cancelar
+                  {financeActionLoading ? 'Estornando…' : 'Sim, extornar'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Modal excluir parcela */}
+        {excluirModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Excluir parcela — {formatParcelaLabel(excluirModal.parcela.numero)}</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                A parcela será removida desta matrícula e do financeiro. Pagamentos já registrados bloqueiam a exclusão — estorne antes.
+              </p>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  disabled={financeActionLoading}
+                  onClick={() => setExcluirModal(null)}
+                  className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={financeActionLoading}
+                  onClick={() => void handleExcluirParcela()}
+                  className="flex-1 py-2 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 disabled:opacity-50"
+                >
+                  {financeActionLoading ? 'Excluindo…' : 'Sim, excluir'}
                 </button>
               </div>
             </div>
