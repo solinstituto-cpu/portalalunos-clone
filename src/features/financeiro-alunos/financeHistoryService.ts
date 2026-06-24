@@ -81,6 +81,26 @@ export async function getFinanceHistoryEvents(options?: {
   return (data || []) as FinanceHistoryRow[];
 }
 
+/** Extornos e exclusões de parcelas do aluno (cadastro / auditoria). */
+export async function getStudentFinanceAuditHistory(
+  studentId: string,
+  options?: { enrollmentId?: string; limit?: number }
+): Promise<FinanceHistoryRow[]> {
+  const rows = await getFinanceHistoryEvents({
+    studentId,
+    limit: options?.limit ?? 200,
+  });
+  const audit = rows.filter(
+    (r) => r.event_type === 'extorno' || r.event_type === 'exclusao_parcela'
+  );
+  if (options?.enrollmentId) {
+    return audit.filter(
+      (r) => !r.enrollment_id || r.enrollment_id === options.enrollmentId
+    );
+  }
+  return audit;
+}
+
 export const FINANCE_HISTORY_EVENT_LABELS: Record<string, string> = {
   extorno: 'Extorno',
   exclusao_parcela: 'Exclusão de parcela',

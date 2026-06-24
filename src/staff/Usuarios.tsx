@@ -27,6 +27,7 @@ import type { EnrollmentProgramTypeConfig } from '../features/documentos/types';
 import { disciplinaIdsOverlap, enrollmentDisciplinaConflictMessage } from '../lib/enrollmentDisciplinaUtils';
 import { buildEnrollmentStatusNameMap, isEnrollmentStatusCanceled } from '../lib/enrollmentLaunchFilter';
 import EnrollmentStatusHistory from '../components/EnrollmentStatusHistory';
+import StudentFinanceHistory from '../components/StudentFinanceHistory';
 import DeactivateEnrollmentModal from '../components/DeactivateEnrollmentModal';
 import EnrollmentLifecycleHistoryModal from '../components/EnrollmentLifecycleHistoryModal';
 import AdjustEnrollmentFinanceModal from '../components/AdjustEnrollmentFinanceModal';
@@ -2664,6 +2665,16 @@ export default function Usuarios() {
                           Histórico de Status de Matrícula
                         </label>
                         <EnrollmentStatusHistory userId={editingUser.id} compact />
+                      </div>
+                    )}
+
+                    {/* Histórico financeiro (extornos / exclusões) */}
+                    {editingUser && (
+                      <div className="md:col-span-2 border-t pt-4 mt-2">
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Histórico financeiro (extornos e exclusões)
+                        </label>
+                        <StudentFinanceHistory studentId={editingUser.id} compact />
                       </div>
                     )}
                   </>

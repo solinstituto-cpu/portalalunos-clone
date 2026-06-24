@@ -662,6 +662,7 @@ export default function FinanceiroAlunosPage() {
         const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
         setSummary(s);
         setFinanceRefreshKey((k) => k + 1);
+        window.dispatchEvent(new CustomEvent('enrollment-finance-changed'));
       } else {
         const isAuthError = res.status === 401 || res.status === 403;
         if (isAuthError) {

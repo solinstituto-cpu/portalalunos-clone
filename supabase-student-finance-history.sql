@@ -22,6 +22,22 @@ COMMENT ON TABLE student_finance_history IS
   'Eventos financeiros por aluno: extorno, exclusão de parcela, baixa manual, etc.';
 
 ALTER TABLE student_finance_history ENABLE ROW LEVEL SECURITY;
+
+-- Append-only: leitura e inserção pelo portal; sem UPDATE/DELETE (service_role ignora RLS se necessário).
 DROP POLICY IF EXISTS "Allow all student_finance_history" ON student_finance_history;
-CREATE POLICY "Allow all student_finance_history" ON student_finance_history
-  FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "anon_select_student_finance_history" ON student_finance_history;
+DROP POLICY IF EXISTS "anon_insert_student_finance_history" ON student_finance_history;
+DROP POLICY IF EXISTS "authenticated_select_student_finance_history" ON student_finance_history;
+DROP POLICY IF EXISTS "authenticated_insert_student_finance_history" ON student_finance_history;
+
+CREATE POLICY "anon_select_student_finance_history"
+  ON student_finance_history FOR SELECT TO anon USING (true);
+
+CREATE POLICY "anon_insert_student_finance_history"
+  ON student_finance_history FOR INSERT TO anon WITH CHECK (true);
+
+CREATE POLICY "authenticated_select_student_finance_history"
+  ON student_finance_history FOR SELECT TO authenticated USING (true);
+
+CREATE POLICY "authenticated_insert_student_finance_history"
+  ON student_finance_history FOR INSERT TO authenticated WITH CHECK (true);
