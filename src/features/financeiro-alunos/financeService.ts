@@ -37,6 +37,8 @@ export interface ParcelaItem {
   valor_parcela_cheio?: number;
   valor_pago: number | null;
   data_pagamento: string | null;
+  /** ID em student_finance_payments quando status === pago */
+  payment_id?: string;
   status: ParcelaStatus;
 }
 
@@ -597,6 +599,7 @@ export function mergePaymentsIntoParcelas(
         data_vencimento: pag.data_vencimento?.slice(0, 10) || p.data_vencimento,
         valor_pago: Number(pag.valor_pago),
         data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
+        payment_id: pag.id,
         status: 'pago' as ParcelaStatus,
       };
     }
@@ -994,6 +997,7 @@ export async function getParcelasWithStatus(studentId: string): Promise<{ summar
         data_vencimento: pag.data_vencimento?.slice(0, 10) || p.data_vencimento,
         valor_pago: Number(pag.valor_pago),
         data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
+        payment_id: pag.id,
         status: 'pago' as ParcelaStatus,
       };
     }
@@ -1073,12 +1077,14 @@ export type ExtornarBaixaApiResult = { ok: boolean; status?: number; error?: str
 export async function extornarBaixaEnrollmentViaApi(
   enrollmentId: string,
   studentId: string,
-  parcelaNumero: number
+  parcelaNumero: number,
+  paymentId?: string | null
 ): Promise<ExtornarBaixaApiResult> {
   const payload = {
     enrollmentId,
     studentId,
     parcelaNumero,
+    paymentId: paymentId || null,
     requesterUserId: getCurrentUser()?.id || null,
   };
 
@@ -1121,6 +1127,7 @@ export async function extornarBaixaEnrollment(params: {
   enrollmentId: string;
   studentId: string;
   parcelaNumero: number;
+  paymentId?: string | null;
   valorPago?: number;
   dataPagamento?: string;
   studentName?: string;
@@ -1129,7 +1136,8 @@ export async function extornarBaixaEnrollment(params: {
   const apiResult = await extornarBaixaEnrollmentViaApi(
     params.enrollmentId,
     params.studentId,
-    params.parcelaNumero
+    params.parcelaNumero,
+    params.paymentId
   );
   if (!apiResult.ok) {
     return {
@@ -1513,20 +1521,30 @@ async function postFinanceApiWithFallback(
       }
 
       // Em alguns ambientes a rota inexistente devolve HTML com 200.
-      // Só tratamos como sucesso se a resposta for JSON.
-      if (res.ok && contentType.includes('application/json')) return { ok: true, status: res.status, data, url };
+      // Só tratamos como sucesso se a resposta for JSON com ok explícito.
+      if (res.ok && contentType.includes('application/json')) {
+        if (data?.ok === true) return { ok: true, status: res.status, data, url };
+        if (res.status !== 401 && res.status !== 403) {
+          return {
+            ok: false,
+            status: res.status,
+            data: { error: data?.error || `Erro ao acessar API (status ${res.status}).` },
+            url,
+          };
+        }
+        lastStatus = res.status;
+        lastError = data?.error || `Erro HTTP ${res.status}`;
+        if (i < urls.length - 1) continue;
+        return { ok: false, status: res.status, data: { error: lastError }, url };
+      }
       if (res.ok && !contentType.includes('application/json')) {
         const rawPreview = rawText ? rawText.slice(0, 220).replace(/\s+/g, ' ').trim() : '';
-        return {
-          ok: false,
-          status: res.status,
-          url,
-          data: {
-            error: rawPreview
-              ? `Resposta inesperada da API (status ${res.status}): ${rawPreview}`
-              : `Resposta inesperada da API (status ${res.status}).`,
-          },
-        };
+        lastStatus = res.status;
+        lastError = rawPreview
+          ? `Resposta inesperada da API (status ${res.status}): ${rawPreview}`
+          : `Resposta inesperada da API (status ${res.status}).`;
+        if (i < urls.length - 1) continue;
+        return { ok: false, status: res.status, url, data: { error: lastError } };
       }
 
       lastStatus = res.status;

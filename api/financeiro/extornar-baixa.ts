@@ -1,6 +1,6 @@
 /**
  * POST /api/financeiro/extornar-baixa
- * Body: { enrollmentId?, studentId, parcelaNumero, requesterUserId? }
+ * Body: { enrollmentId?, studentId, parcelaNumero, paymentId?, requesterUserId? }
  * Remove baixa manual de student_finance_payments (service_role).
  */
 import { createClient } from '@supabase/supabase-js';
@@ -79,19 +79,25 @@ async function hasStaffRoleByUserId(
   return STAFF_ROLES.includes(role);
 }
 
-function pickPaymentRow(
-  rows: { id: string; enrollment_id?: string | null }[],
-  enrollmentId?: string | null
-): { id: string; enrollment_id?: string | null } | null {
-  if (!rows.length) return null;
-  if (enrollmentId) {
-    const exact = rows.find((r) => r.enrollment_id === enrollmentId);
-    if (exact) return exact;
-    const legacy = rows.find((r) => !r.enrollment_id);
-    if (legacy) return legacy;
+type PaymentRow = { id: string; enrollment_id?: string | null };
+
+/** Mesma regra da tela: baixa da matrícula + legadas sem enrollment_id. */
+function paymentRowsForExtorno(
+  rows: PaymentRow[],
+  enrollmentId?: string | null,
+  paymentId?: string | null
+): PaymentRow[] {
+  if (paymentId) {
+    const one = rows.find((r) => r.id === paymentId);
+    return one ? [one] : [];
   }
-  if (rows.length === 1) return rows[0];
-  return null;
+  if (!rows.length) return [];
+  if (enrollmentId) {
+    return rows.filter((r) => r.enrollment_id === enrollmentId || !r.enrollment_id);
+  }
+  if (rows.length === 1) return rows;
+  const legacy = rows.filter((r) => !r.enrollment_id);
+  return legacy.length ? legacy : rows;
 }
 
 export async function POST(req: Request): Promise<Response> {
@@ -100,11 +106,15 @@ export async function POST(req: Request): Promise<Response> {
   if (!supabaseUrl || !supabaseKey) {
     return withCors(req, { error: 'Supabase não configurado' }, 500);
   }
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    console.warn('[extornar-baixa] SUPABASE_SERVICE_ROLE_KEY ausente — delete pode falhar por RLS.');
+  }
 
   let body: {
     enrollmentId?: string | null;
     studentId?: string;
     parcelaNumero?: number;
+    paymentId?: string | null;
     requesterUserId?: string | null;
   };
   try {
@@ -126,6 +136,7 @@ export async function POST(req: Request): Promise<Response> {
   const studentId = (body.studentId || '').trim();
   const parcelaNumero = body.parcelaNumero;
   const enrollmentId = body.enrollmentId?.trim() || null;
+  const paymentId = body.paymentId?.trim() || null;
 
   if (!studentId || parcelaNumero == null || !Number.isFinite(Number(parcelaNumero))) {
     return withCors(req, { error: 'Campos obrigatórios: studentId, parcelaNumero' }, 400);
@@ -142,25 +153,26 @@ export async function POST(req: Request): Promise<Response> {
     return withCors(req, { error: selectErr.message || 'Erro ao buscar pagamento' }, 500);
   }
 
-  const target = pickPaymentRow((rows || []) as { id: string; enrollment_id?: string | null }[], enrollmentId);
-  if (!target) {
+  const targets = paymentRowsForExtorno((rows || []) as PaymentRow[], enrollmentId, paymentId);
+  if (!targets.length) {
     return withCors(req, { error: 'Pagamento não encontrado para esta matrícula/parcela.' }, 404);
   }
 
+  const ids = targets.map((t) => t.id);
   const { data: deleted, error: deleteErr } = await supabase
     .from('student_finance_payments')
     .delete()
-    .eq('id', target.id)
+    .in('id', ids)
     .select('id');
 
   if (deleteErr) {
     return withCors(req, { error: deleteErr.message || 'Erro ao estornar pagamento' }, 500);
   }
   if (!deleted?.length) {
-    return withCors(req, { error: 'Nenhum registro foi removido.' }, 404);
+    return withCors(req, { error: 'Nenhum registro foi removido (verifique permissões da API).' }, 404);
   }
 
-  return withCors(req, { ok: true, deletedId: target.id });
+  return withCors(req, { ok: true, deletedIds: deleted.map((d) => d.id) });
 }
 
 export async function OPTIONS(req: Request): Promise<Response> {

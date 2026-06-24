@@ -646,6 +646,7 @@ export default function FinanceiroAlunosPage() {
         enrollmentId: selectedEnrollment.id,
         studentId: selectedStudent.id,
         parcelaNumero: estornarModal.parcela.numero,
+        paymentId: estornarModal.parcela.payment_id,
         valorPago: estornarModal.parcela.valor_pago ?? undefined,
         dataPagamento: estornarModal.parcela.data_pagamento ?? undefined,
         studentName: selectedStudent.name,
