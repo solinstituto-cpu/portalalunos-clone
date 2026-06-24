@@ -16,7 +16,8 @@ import {
   importBaixas,
   computeParcelasFromEnrollment,
   getParcelaOverridesBatch,
-  applyParcelaOverrides,
+  getParcelaExclusionsBatch,
+  applyEnrollmentParcelaAdjustments,
   saveParcelaOverride,
   removeParcelaOverride,
   calculateParcelaComAtraso,
@@ -262,8 +263,9 @@ export default function FinanceiroAlunosPage() {
       setAllEnrollmentsByStudent(enrollmentsByStudent);
 
       const allEnrollmentIds = allEnrollments.map((e) => e.id);
-      const [overridesAll, allPayments] = await Promise.all([
+      const [overridesAll, exclusionsAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(allEnrollmentIds),
+        getParcelaExclusionsBatch(allEnrollmentIds),
         getFinancePaymentsForStudents(list.map((s) => s.id)),
       ]);
       
@@ -287,7 +289,14 @@ export default function FinanceiroAlunosPage() {
             const course = courseList.find(c => c.id === e.course_id);
             let parcelas = computeParcelasFromEnrollment(e);
             const overrides = overridesAll.get(e.id);
-            if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+            const exclusions = exclusionsAll.get(e.id);
+            if (overrides || exclusions) {
+              parcelas = applyEnrollmentParcelaAdjustments(
+                parcelas,
+                overrides ?? new Map(),
+                exclusions
+              );
+            }
             
             totalParcelas += parcelas.length;
             valorSemDesconto += (e.valor_sem_desconto ?? e.valor_com_desconto ?? 0) * parcelas.length;

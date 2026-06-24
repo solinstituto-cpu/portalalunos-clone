@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import {
   computeParcelaDatesBatch,
+  deleteEnrollmentParcelas,
   formatParcelaLabel,
   getParcelasWithStatusByEnrollment,
-  removeParcelaOverride,
+  isExtraParcelaNumero,
   saveParcelaOverride,
   saveParcelaOverridesBatch,
   suggestNextParcelaDate,
@@ -78,6 +79,7 @@ export default function AdjustEnrollmentFinanceModal({
   const [newValorComDesconto, setNewValorComDesconto] = useState<number | ''>('');
   const [newMatriculaCurso, setNewMatriculaCurso] = useState('');
   const [newMotivo, setNewMotivo] = useState('');
+  const [selectedNumeros, setSelectedNumeros] = useState<Set<number>>(new Set());
 
   const loadParcelas = useCallback(async () => {
     if (!enrollmentId || !studentId) return;
@@ -95,10 +97,12 @@ export default function AdjustEnrollmentFinanceModal({
     if (!isOpen) return;
     setEditing(null);
     setAdding(false);
+    setSelectedNumeros(new Set());
     void loadParcelas();
   }, [isOpen, loadParcelas]);
 
   const paidParcelas = parcelas.filter((p) => p.status === 'pago').map((p) => p.numero);
+  const deletableParcelas = parcelas.filter((p) => p.status !== 'pago');
   const maxNumero = parcelas.reduce((m, p) => Math.max(m, p.numero), 0);
   const nextNumero = Math.max(maxNumero, planNumParcelas) + 1;
 
@@ -253,29 +257,66 @@ export default function AdjustEnrollmentFinanceModal({
     }
   };
 
-  const handleRemoveExtra = async (p: ParcelaItem) => {
-    if (p.status === 'pago') return;
-    if (p.numero <= planNumParcelas && p.numero !== 0) {
-      alert('Parcelas do plano original só podem ter valor/data ajustados, não removidas.');
+  const toggleSelectNumero = (numero: number, checked: boolean) => {
+    setSelectedNumeros((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(numero);
+      else next.delete(numero);
+      return next;
+    });
+  };
+
+  const toggleSelectAllDeletable = (checked: boolean) => {
+    if (!checked) {
+      setSelectedNumeros(new Set());
       return;
     }
-    if (!window.confirm(`Remover ${formatParcelaLabel(p.numero)}?`)) return;
+    setSelectedNumeros(new Set(deletableParcelas.map((p) => p.numero)));
+  };
+
+  const handleDeleteParcelas = async (numeros: number[]) => {
+    if (numeros.length === 0) return;
+    const labels = numeros.map((n) => formatParcelaLabel(n)).join(', ');
+    const msg =
+      numeros.length === 1
+        ? `Excluir ${labels}? A parcela sumirá desta matrícula e do Financeiro > Alunos.`
+        : `Excluir ${numeros.length} parcelas (${labels})? Elas sumirão desta matrícula e do Financeiro > Alunos.`;
+    if (!window.confirm(msg)) return;
+
     setSaving(true);
     try {
-      const res = await removeParcelaOverride(enrollmentId, p.numero);
+      const res = await deleteEnrollmentParcelas(enrollmentId, numeros, planNumParcelas, paidParcelas);
       if (!res.ok) {
-        alert(res.error || 'Erro ao remover parcela.');
+        alert(res.error || 'Erro ao excluir parcela(s).');
         return;
+      }
+      if (res.blocked.length > 0) {
+        alert(
+          `${res.removed.length} parcela(s) excluída(s). ${res.blocked.length} parcela(s) paga(s) não foram alteradas.`
+        );
       }
       logGestaoAuditoria(
         'Exclusão',
         'Financeiro alunos',
-        `Removeu ${formatParcelaLabel(p.numero)} extra de ${studentName} (${turmaName || 'turma'})`
+        `Excluiu parcela(s) ${res.removed.map((n) => formatParcelaLabel(n)).join(', ')} de ${studentName} (${turmaName || 'turma'})`
       );
+      setSelectedNumeros((prev) => {
+        const next = new Set(prev);
+        res.removed.forEach((n) => next.delete(n));
+        return next;
+      });
       await loadParcelas();
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleRemoveExtra = async (p: ParcelaItem) => {
+    await handleDeleteParcelas([p.numero]);
+  };
+
+  const handleDeleteSelected = async () => {
+    await handleDeleteParcelas([...selectedNumeros]);
   };
 
   const handleClose = () => {
@@ -310,6 +351,33 @@ export default function AdjustEnrollmentFinanceModal({
         </div>
       )}
 
+      {deletableParcelas.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+          <label className="inline-flex items-center gap-1.5 text-gray-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={
+                deletableParcelas.length > 0 &&
+                deletableParcelas.every((p) => selectedNumeros.has(p.numero))
+              }
+              onChange={(e) => toggleSelectAllDeletable(e.target.checked)}
+              className="rounded border-gray-300 text-orange-600 focus:ring-orange-500"
+            />
+            Selecionar todas pendentes/em atraso
+          </label>
+          {selectedNumeros.size > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleDeleteSelected()}
+              disabled={saving}
+              className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 disabled:opacity-50"
+            >
+              Excluir selecionadas ({selectedNumeros.size})
+            </button>
+          )}
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-gray-500 py-6 text-center">Carregando parcelas...</p>
       ) : (
@@ -317,6 +385,7 @@ export default function AdjustEnrollmentFinanceModal({
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 sticky top-0">
               <tr>
+                <th className="px-2 py-2 w-8" aria-label="Selecionar" />
                 <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Parcela</th>
                 <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Vencimento</th>
                 <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Valor</th>
@@ -326,9 +395,21 @@ export default function AdjustEnrollmentFinanceModal({
             </thead>
             <tbody className="divide-y divide-gray-100">
               {parcelas.map((p) => {
-                const isExtra = p.numero > planNumParcelas;
+                const isExtra = isExtraParcelaNumero(p.numero, planNumParcelas);
+                const canDelete = p.status !== 'pago';
                 return (
                   <tr key={p.numero} className={p.status === 'pago' ? 'bg-green-50/40' : ''}>
+                    <td className="px-2 py-2 text-center">
+                      {canDelete ? (
+                        <input
+                          type="checkbox"
+                          checked={selectedNumeros.has(p.numero)}
+                          onChange={(e) => toggleSelectNumero(p.numero, e.target.checked)}
+                          className="rounded border-gray-300 text-orange-600 focus:ring-orange-500"
+                          aria-label={`Selecionar ${formatParcelaLabel(p.numero)}`}
+                        />
+                      ) : null}
+                    </td>
                     <td className="px-3 py-2 font-medium text-gray-800">
                       {formatParcelaLabel(p.numero)}
                       {isExtra && (
@@ -365,15 +446,13 @@ export default function AdjustEnrollmentFinanceModal({
                           >
                             Editar
                           </button>
-                          {isExtra && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveExtra(p)}
-                              className="text-red-600 hover:underline text-xs"
-                            >
-                              Remover
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveExtra(p)}
+                            className="text-red-600 hover:underline text-xs"
+                          >
+                            Excluir
+                          </button>
                         </>
                       )}
                     </td>
@@ -382,7 +461,7 @@ export default function AdjustEnrollmentFinanceModal({
               })}
               {parcelas.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-3 py-6 text-center text-gray-500">
+                  <td colSpan={6} className="px-3 py-6 text-center text-gray-500">
                     Nenhuma parcela encontrada para esta matrícula.
                   </td>
                 </tr>

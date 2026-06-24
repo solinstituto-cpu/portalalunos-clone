@@ -514,6 +514,140 @@ export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise
   return result;
 }
 
+/** Parcelas do plano marcadas como excluídas (não aparecem no financeiro). */
+export async function getParcelaExclusions(enrollmentId: string): Promise<Set<number>> {
+  const { data } = await supabase
+    .from('enrollment_parcela_exclusions')
+    .select('parcela_numero')
+    .eq('enrollment_id', enrollmentId);
+  const set = new Set<number>();
+  for (const row of (data || []) as { parcela_numero: number }[]) {
+    const n = Math.trunc(Number(row.parcela_numero));
+    if (Number.isFinite(n) && n >= 0) set.add(n);
+  }
+  return set;
+}
+
+export async function getParcelaExclusionsBatch(enrollmentIds: string[]): Promise<Map<string, Set<number>>> {
+  if (enrollmentIds.length === 0) return new Map();
+  const { data } = await supabase
+    .from('enrollment_parcela_exclusions')
+    .select('enrollment_id, parcela_numero')
+    .in('enrollment_id', enrollmentIds);
+  const result = new Map<string, Set<number>>();
+  for (const row of (data || []) as { enrollment_id: string; parcela_numero: number }[]) {
+    const n = Math.trunc(Number(row.parcela_numero));
+    if (!Number.isFinite(n) || n < 0) continue;
+    let set = result.get(row.enrollment_id);
+    if (!set) {
+      set = new Set();
+      result.set(row.enrollment_id, set);
+    }
+    set.add(n);
+  }
+  return result;
+}
+
+export function filterParcelaExclusions(parcelas: ParcelaItem[], exclusions: Set<number>): ParcelaItem[] {
+  if (!exclusions.size) return parcelas;
+  return parcelas.filter((p) => !exclusions.has(p.numero));
+}
+
+/** Aplica overrides e remove parcelas excluídas do plano. */
+export function applyEnrollmentParcelaAdjustments(
+  parcelas: ParcelaItem[],
+  overrides: Map<number, ParcelaOverrideEntry>,
+  exclusions?: Set<number>
+): ParcelaItem[] {
+  return filterParcelaExclusions(applyParcelaOverrides(parcelas, overrides), exclusions ?? new Set());
+}
+
+/** Parcela extra = número acima do plano ou (plano 0 parcelas e número > 0, vinda de override). */
+export function isExtraParcelaNumero(parcelaNumero: number, planNumParcelas: number): boolean {
+  if (parcelaNumero === PARCELA_NUMERO_TAXA_MATRICULA) return false;
+  if (planNumParcelas <= 0) return parcelaNumero > 0;
+  return parcelaNumero > planNumParcelas;
+}
+
+/** Remove vários overrides de uma vez. */
+export async function removeParcelaOverridesBatch(
+  enrollmentId: string,
+  parcelaNumeros: number[]
+): Promise<{ ok: boolean; error?: string }> {
+  const nums = [...new Set(parcelaNumeros.map((n) => Math.trunc(n)).filter((n) => Number.isFinite(n) && n >= 0))];
+  if (nums.length === 0) return { ok: true };
+  const { error } = await supabase
+    .from('enrollment_parcela_overrides')
+    .delete()
+    .eq('enrollment_id', enrollmentId)
+    .in('parcela_numero', nums);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function addParcelaExclusionsBatch(
+  enrollmentId: string,
+  parcelaNumeros: number[],
+  motivo?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const nums = [...new Set(parcelaNumeros.map((n) => Math.trunc(n)).filter((n) => Number.isFinite(n) && n >= 0))];
+  if (nums.length === 0) return { ok: true };
+  const rows = nums.map((parcela_numero) => ({
+    enrollment_id: enrollmentId,
+    parcela_numero,
+    motivo: motivo?.trim() || null,
+  }));
+  const { error } = await supabase
+    .from('enrollment_parcela_exclusions')
+    .upsert(rows, { onConflict: 'enrollment_id,parcela_numero' });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/**
+ * Exclui parcelas não pagas: extras removem override; parcelas do plano entram em exclusões.
+ * Reflete imediatamente no Financeiro > Alunos (mesma fonte de dados).
+ */
+export async function deleteEnrollmentParcelas(
+  enrollmentId: string,
+  parcelaNumeros: number[],
+  planNumParcelas: number,
+  paidNumeros: number[]
+): Promise<{ ok: boolean; error?: string; removed: number[]; blocked: number[] }> {
+  const paidSet = new Set(paidNumeros.map((n) => Math.trunc(n)));
+  const unique = [...new Set(parcelaNumeros.map((n) => Math.trunc(n)).filter((n) => Number.isFinite(n) && n >= 0))];
+  const blocked = unique.filter((n) => paidSet.has(n));
+  const toProcess = unique.filter((n) => !paidSet.has(n));
+
+  if (toProcess.length === 0) {
+    return {
+      ok: false,
+      error: blocked.length
+        ? 'Parcelas pagas não podem ser excluídas.'
+        : 'Selecione ao menos uma parcela.',
+      removed: [],
+      blocked,
+    };
+  }
+
+  const extraNums: number[] = [];
+  const planNums: number[] = [];
+  for (const n of toProcess) {
+    if (isExtraParcelaNumero(n, planNumParcelas)) extraNums.push(n);
+    else planNums.push(n);
+  }
+
+  if (extraNums.length > 0) {
+    const res = await removeParcelaOverridesBatch(enrollmentId, extraNums);
+    if (!res.ok) return { ok: false, error: res.error, removed: [], blocked };
+  }
+  if (planNums.length > 0) {
+    await removeParcelaOverridesBatch(enrollmentId, planNums);
+    const res = await addParcelaExclusionsBatch(enrollmentId, planNums, 'Excluída no ajuste financeiro');
+    if (!res.ok) return { ok: false, error: res.error, removed: [], blocked };
+  }
+
+  return { ok: true, removed: toProcess, blocked };
+}
+
 /** Define valor cheio exibido por parcela (override ou plano da matrícula). */
 export function attachValorParcelaCheio(
   parcelas: ParcelaItem[],
@@ -890,7 +1024,8 @@ export async function getParcelasWithStatusByEnrollment(
 
   let parcelasBase = computeParcelasFromEnrollment(enrollment);
   const overrides = await getParcelaOverrides(enrollmentId);
-  parcelasBase = applyParcelaOverrides(parcelasBase, overrides);
+  const exclusions = await getParcelaExclusions(enrollmentId);
+  parcelasBase = applyEnrollmentParcelaAdjustments(parcelasBase, overrides, exclusions);
   // Buscar pagamentos filtrando por enrollment_id se disponível, senão por student_id e assumir por número
   const payments = await getFinancePaymentsForStudent(studentId);
   // Filtrar pagamentos que pertencem a este enrollment (pelo enrollment_id se existir)

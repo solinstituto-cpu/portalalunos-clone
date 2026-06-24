@@ -193,6 +193,7 @@ async function purgeUnpaidEnrollmentFinance(enrollmentId: string): Promise<strin
         .eq('enrollment_id', enrollmentId)
         .neq('status', 'paid'),
       supabase.from('enrollment_parcela_overrides').delete().eq('enrollment_id', enrollmentId),
+      supabase.from('enrollment_parcela_exclusions').delete().eq('enrollment_id', enrollmentId),
       supabase.from('parcela_payment_links').delete().eq('enrollment_id', enrollmentId),
     ]);
 
