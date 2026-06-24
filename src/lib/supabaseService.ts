@@ -921,12 +921,17 @@ export async function deleteFinancePayment(
     return false;
   }
 
-  const { error } = await supabase.from('student_finance_payments').delete().eq('id', target.id);
+  const { data: deleted, error } = await supabase
+    .from('student_finance_payments')
+    .delete()
+    .eq('id', target.id)
+    .select('id');
+
   if (error) {
     console.error('Erro ao deletar pagamento:', error);
     return false;
   }
-  return true;
+  return (deleted?.length ?? 0) > 0;
 }
 
 /** Remove todas as baixas financeiras vinculadas a uma matrícula. */

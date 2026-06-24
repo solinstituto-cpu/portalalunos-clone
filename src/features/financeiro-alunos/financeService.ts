@@ -1068,6 +1068,54 @@ export async function removerBaixa(
   return deleteFinancePayment(studentId, parcelaNumero, enrollmentId);
 }
 
+export type ExtornarBaixaApiResult = { ok: boolean; status?: number; error?: string };
+
+export async function extornarBaixaEnrollmentViaApi(
+  enrollmentId: string,
+  studentId: string,
+  parcelaNumero: number
+): Promise<ExtornarBaixaApiResult> {
+  const payload = {
+    enrollmentId,
+    studentId,
+    parcelaNumero,
+    requesterUserId: getCurrentUser()?.id || null,
+  };
+
+  const primaryToken = await getApiAuthToken();
+  const supabaseToken = await getSupabaseSessionToken();
+  const tokenCandidates = Array.from(new Set([primaryToken, supabaseToken].filter(Boolean))) as string[];
+
+  let lastResult: { ok: boolean; status: number; data: { ok?: boolean; error?: string } } | null = null;
+
+  for (const token of tokenCandidates) {
+    const result = await postFinanceApiWithFallback('/api/financeiro/extornar-baixa', payload, token);
+    lastResult = result;
+    if (result.ok && result.data.ok === true) return { ok: true };
+    if (result.status !== 401 && result.status !== 403) {
+      return {
+        ok: false,
+        status: result.status,
+        error: result.data?.error
+          ? `${result.data.error}${result.url ? ` [URL: ${result.url}]` : ''}`
+          : `Erro ao estornar via API.${result.url ? ` [URL: ${result.url}]` : ''}`,
+      };
+    }
+  }
+
+  const noTokenResult = await postFinanceApiWithFallback('/api/financeiro/extornar-baixa', payload, undefined);
+  if (noTokenResult.ok && noTokenResult.data.ok === true) return { ok: true };
+  lastResult = noTokenResult;
+
+  return {
+    ok: false,
+    status: lastResult?.status,
+    error: lastResult?.data?.error
+      ? `${lastResult.data.error}${lastResult.url ? ` [URL: ${lastResult.url}]` : ''}`
+      : `Erro ao estornar via API (status ${lastResult?.status || 0}).${lastResult?.url ? ` [URL: ${lastResult.url}]` : ''}`,
+  };
+}
+
 /** Estorna pagamento de uma parcela da matrícula e registra no histórico. */
 export async function extornarBaixaEnrollment(params: {
   enrollmentId: string;
@@ -1077,14 +1125,20 @@ export async function extornarBaixaEnrollment(params: {
   dataPagamento?: string;
   studentName?: string;
   enrollmentLabel?: string;
-}): Promise<{ ok: boolean; error?: string }> {
-  const ok = await deleteFinancePayment(params.studentId, params.parcelaNumero, params.enrollmentId);
-  if (!ok) {
+}): Promise<{ ok: boolean; error?: string; status?: number }> {
+  const apiResult = await extornarBaixaEnrollmentViaApi(
+    params.enrollmentId,
+    params.studentId,
+    params.parcelaNumero
+  );
+  if (!apiResult.ok) {
     return {
       ok: false,
-      error: 'Não foi possível estornar. O pagamento pode estar vinculado a outra matrícula ou já foi removido.',
+      status: apiResult.status,
+      error: apiResult.error || 'Não foi possível estornar o pagamento.',
     };
   }
+
   const labelParts = [
     params.studentName?.trim(),
     params.enrollmentLabel?.trim(),

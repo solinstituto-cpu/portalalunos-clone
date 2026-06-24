@@ -662,7 +662,12 @@ export default function FinanceiroAlunosPage() {
         setSummary(s);
         setFinanceRefreshKey((k) => k + 1);
       } else {
-        alert(res.error || 'Erro ao estornar pagamento.');
+        const isAuthError = res.status === 401 || res.status === 403;
+        if (isAuthError) {
+          alert(res.error || `Sessão expirada ou sem permissão (status ${res.status}). Faça login novamente.`);
+        } else {
+          alert(res.error || 'Erro ao estornar pagamento.');
+        }
       }
     } finally {
       setFinanceActionLoading(false);
