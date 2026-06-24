@@ -536,6 +536,60 @@ export function countUnpaidOverdueParcelas(
   return parcelas.filter((p) => !paidNumeros.has(p.numero) && p.data_vencimento < hoje).length;
 }
 
+export interface EnrollmentFinanceSnapshot {
+  totalParcelas: number;
+  parcelasEmAtraso: number;
+  valorSemDesconto: number;
+  valorComDesconto: number;
+  temDesconto: boolean;
+}
+
+/** Totais financeiros de uma matrícula (overrides + exclusões + pagamentos). */
+export function computeEnrollmentFinanceSnapshot(
+  enrollment: StudentEnrollment,
+  overrides: Map<number, ParcelaOverrideEntry>,
+  exclusions: Set<number>,
+  paidNumeros: Set<number>,
+  hoje: string = HOJE()
+): EnrollmentFinanceSnapshot {
+  const parcelas = buildEnrollmentParcelasList(enrollment, overrides, exclusions);
+  const valorComDesconto = parcelas.reduce((s, p) => s + p.valor_parcela, 0);
+  const unitSemDesconto = enrollment.valor_sem_desconto ?? enrollment.valor_com_desconto ?? 0;
+  const valorSemDesconto = unitSemDesconto * parcelas.length;
+  return {
+    totalParcelas: parcelas.length,
+    parcelasEmAtraso: countUnpaidOverdueParcelas(parcelas, paidNumeros, hoje),
+    valorSemDesconto,
+    valorComDesconto,
+    temDesconto: valorSemDesconto > valorComDesconto + 0.01,
+  };
+}
+
+/** Rótulo único para distinguir matrículas (mesmo curso, turmas/disciplinas diferentes). */
+export function formatEnrollmentFinanceLabel(
+  enrollment: StudentEnrollment,
+  opts: {
+    courseName?: string;
+    turmaName?: string;
+    disciplinaNames?: string[];
+    statusName?: string;
+  } = {}
+): string {
+  const parts: string[] = [];
+  const course = opts.courseName?.trim() || 'Curso';
+  parts.push(course);
+  if (opts.turmaName?.trim()) parts.push(opts.turmaName.trim());
+  const discs = opts.disciplinaNames?.filter(Boolean) ?? [];
+  if (discs.length > 0) parts.push(discs.join(', '));
+  else if (Array.isArray(enrollment.disciplina_ids) && enrollment.disciplina_ids.length === 0) {
+    parts.push('Todas as disciplinas');
+  }
+  if (opts.statusName?.trim()) parts.push(`[${opts.statusName.trim()}]`);
+  const base = parts.join(' · ');
+  const shortId = enrollment.id.slice(0, 8);
+  return `${base} (#${shortId})`;
+}
+
 /** Matrícula entra no financeiro (plano, taxa ou parcelas extras via override). */
 export function enrollmentHasFinanceiroData(
   enrollment: StudentEnrollment,

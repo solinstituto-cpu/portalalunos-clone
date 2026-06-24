@@ -18,7 +18,8 @@ import {
   getParcelaOverridesBatch,
   getParcelaExclusionsBatch,
   buildEnrollmentParcelasList,
-  countUnpaidOverdueParcelas,
+  computeEnrollmentFinanceSnapshot,
+  formatEnrollmentFinanceLabel,
   enrollmentHasFinanceiroData,
   applyEnrollmentParcelaAdjustments,
   saveParcelaOverride,
@@ -44,7 +45,8 @@ import { getClientFinanceProvider } from '../../lib/financeProvider';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser, logGestaoAuditoria } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudents, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
+import { getStudents, getCourses, getTurmas, getDisciplinas, getEnrollmentStatuses, getAllEnrollments, getFinancePaymentsForStudents, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment, type TurmaItem, type DisciplinaItem, type EnrollmentStatus } from '../../lib/supabaseService';
+import { buildEnrollmentStatusNameMap, isEnrollmentStatusCanceled } from '../../lib/enrollmentLaunchFilter';
 
 const statusConfig = {
   pago: { label: 'Pago', color: 'bg-green-100 text-green-800 border-green-200', icon: '✅' },
@@ -87,10 +89,23 @@ function resolveStudentUserIdForCharges(student: StudentItem): string {
   return student.id;
 }
 
+interface EnrollmentFinanceStat {
+  enrollmentId: string;
+  label: string;
+  courseName: string;
+  totalParcelas: number;
+  parcelasEmAtraso: number;
+  valorSemDesconto: number;
+  valorComDesconto: number;
+  temDesconto: boolean;
+  inadimplente: boolean;
+}
+
 /** Informações calculadas de financeiro por aluno */
 interface StudentFinanceInfo {
   student: StudentItem;
   enrollments: (StudentEnrollment & { courseName: string })[];
+  enrollmentStats: EnrollmentFinanceStat[];
   totalParcelas: number;
   parcelasEmAtraso: number;
   valorSemDesconto: number;
@@ -102,6 +117,9 @@ interface StudentFinanceInfo {
 export default function FinanceiroAlunosPage() {
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [turmas, setTurmas] = useState<TurmaItem[]>([]);
+  const [disciplinas, setDisciplinas] = useState<DisciplinaItem[]>([]);
+  const [enrollmentStatuses, setEnrollmentStatuses] = useState<EnrollmentStatus[]>([]);
   const [studentsFinanceInfo, setStudentsFinanceInfo] = useState<StudentFinanceInfo[]>([]);
   const [allEnrollmentsByStudent, setAllEnrollmentsByStudent] = useState<Map<string, StudentEnrollment[]>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -180,22 +198,44 @@ export default function FinanceiroAlunosPage() {
     return () => window.cancelAnimationFrame(id);
   };
 
-  const selectStudentAndScrollToParcelas = (student: StudentItem) => {
+  const enrollmentStatusNameMap = useMemo(
+    () => buildEnrollmentStatusNameMap(enrollmentStatuses),
+    [enrollmentStatuses]
+  );
+
+  const enrollmentFinanceLabel = (e: StudentEnrollment) => {
+    const course = courses.find((c) => c.id === e.course_id);
+    const turma = turmas.find((t) => t.id === e.turma_id);
+    const discNames = (e.disciplina_ids ?? [])
+      .map((id) => disciplinas.find((d) => d.id === id)?.name)
+      .filter(Boolean) as string[];
+    const statusName = e.status_id ? enrollmentStatusNameMap.get(e.status_id) : undefined;
+    return formatEnrollmentFinanceLabel(e, {
+      courseName: course?.name,
+      turmaName: turma?.name,
+      disciplinaNames: discNames,
+      statusName,
+    });
+  };
+
+  const isEnrollmentFinanceActive = (e: StudentEnrollment) =>
+    !isEnrollmentStatusCanceled(e.status_id, enrollmentStatusNameMap);
+
+  const selectStudentAndScrollToParcelas = (student: StudentItem, enrollmentId?: string) => {
     const isSameStudent = selectedStudent?.id === student.id;
     if (!isSameStudent) {
-      // Aluno mudou: o conteúdo ainda vai carregar; rola novamente após chegarem os dados.
       pendingScrollToParcelasRef.current = true;
       setSelectedStudent(student);
     }
-    // Sempre executa o scroll no clique — garante feedback imediato em cliques repetidos.
+    if (enrollmentId) {
+      setSelectedEnrollmentId(enrollmentId);
+    }
     scrollToParcelasSection();
   };
 
-  // Filtrar enrollments com dados financeiros
-  const enrollmentsWithFinance = studentEnrollments.filter(e => 
-    (e.num_parcelas != null && e.num_parcelas > 0) &&
-    e.data_vencimento &&
-    ((e.valor_com_desconto != null && e.valor_com_desconto > 0) || (e.valor_sem_desconto != null && e.valor_sem_desconto > 0))
+  // Filtrar enrollments com dados financeiros (ativos, não cancelados)
+  const enrollmentsWithFinance = studentEnrollments.filter(
+    (e) => isEnrollmentFinanceActive(e) && enrollmentHasFinanceiroData(e)
   );
   const selectedEnrollment = enrollmentsWithFinance.find(e => e.id === selectedEnrollmentId) || enrollmentsWithFinance[0];
   const selectedCourse = selectedEnrollment ? courses.find(c => c.id === selectedEnrollment.course_id) : null;
@@ -261,10 +301,22 @@ export default function FinanceiroAlunosPage() {
   useEffect(() => {
     (async () => {
       setLoading(true);
-      const [list, courseList, allEnrollments] = await Promise.all([getStudents(), getCourses(), getAllEnrollments()]);
+      const [list, courseList, turmaList, disciplinaList, statusList, allEnrollments] = await Promise.all([
+        getStudents(),
+        getCourses(),
+        getTurmas(),
+        getDisciplinas(),
+        getEnrollmentStatuses(),
+        getAllEnrollments(),
+      ]);
       setStudents(list);
       setCourses(courseList);
+      setTurmas(turmaList);
+      setDisciplinas(disciplinaList);
+      setEnrollmentStatuses(statusList);
       setLoading(false);
+
+      const statusNameMap = buildEnrollmentStatusNameMap(statusList);
       
       // Carregar informações financeiras de todos os alunos
       setLoadingFinanceInfo(true);
@@ -289,8 +341,10 @@ export default function FinanceiroAlunosPage() {
       for (const student of list) {
         try {
           const enrollments = enrollmentsByStudent.get(student.id) ?? [];
-          const enrollmentsWithFinanceData = enrollments.filter((e) =>
-            enrollmentHasFinanceiroData(e, overridesAll.get(e.id)?.size ?? 0)
+          const enrollmentsWithFinanceData = enrollments.filter(
+            (e) =>
+              !isEnrollmentStatusCanceled(e.status_id, statusNameMap) &&
+              enrollmentHasFinanceiroData(e, overridesAll.get(e.id)?.size ?? 0)
           );
           
           if (enrollmentsWithFinanceData.length === 0) continue;
@@ -299,21 +353,46 @@ export default function FinanceiroAlunosPage() {
           let parcelasEmAtraso = 0;
           let valorSemDesconto = 0;
           let valorComDesconto = 0;
+          const enrollmentStats: EnrollmentFinanceStat[] = [];
           
-          const enrichedEnrollments = enrollmentsWithFinanceData.map(e => {
-            const course = courseList.find(c => c.id === e.course_id);
-            const parcelas = buildEnrollmentParcelasList(
+          const enrichedEnrollments = enrollmentsWithFinanceData.map((e) => {
+            const course = courseList.find((c) => c.id === e.course_id);
+            const turma = turmaList.find((t) => t.id === e.turma_id);
+            const discNames = (e.disciplina_ids ?? [])
+              .map((id) => disciplinaList.find((d) => d.id === id)?.name)
+              .filter(Boolean) as string[];
+            const statusName = e.status_id ? statusNameMap.get(e.status_id) : undefined;
+            const paidParcelas = getPaidParcelaNumerosForEnrollment(e.id, student.id, allPayments);
+            const snapshot = computeEnrollmentFinanceSnapshot(
               e,
               overridesAll.get(e.id) ?? new Map(),
-              exclusionsAll.get(e.id) ?? new Set()
+              exclusionsAll.get(e.id) ?? new Set(),
+              paidParcelas,
+              hoje
             );
             
-            totalParcelas += parcelas.length;
-            valorSemDesconto += (e.valor_sem_desconto ?? e.valor_com_desconto ?? 0) * parcelas.length;
-            valorComDesconto += parcelas.reduce((s, p) => s + p.valor_parcela, 0);
-            
-            const paidParcelas = getPaidParcelaNumerosForEnrollment(e.id, student.id, allPayments);
-            parcelasEmAtraso += countUnpaidOverdueParcelas(parcelas, paidParcelas, hoje);
+            totalParcelas += snapshot.totalParcelas;
+            valorSemDesconto += snapshot.valorSemDesconto;
+            valorComDesconto += snapshot.valorComDesconto;
+            parcelasEmAtraso += snapshot.parcelasEmAtraso;
+
+            const label = formatEnrollmentFinanceLabel(e, {
+              courseName: course?.name,
+              turmaName: turma?.name,
+              disciplinaNames: discNames,
+              statusName,
+            });
+            enrollmentStats.push({
+              enrollmentId: e.id,
+              label,
+              courseName: course?.name ?? 'Curso desconhecido',
+              totalParcelas: snapshot.totalParcelas,
+              parcelasEmAtraso: snapshot.parcelasEmAtraso,
+              valorSemDesconto: snapshot.valorSemDesconto,
+              valorComDesconto: snapshot.valorComDesconto,
+              temDesconto: snapshot.temDesconto,
+              inadimplente: snapshot.parcelasEmAtraso > 0,
+            });
             
             return {
               ...e,
@@ -326,6 +405,7 @@ export default function FinanceiroAlunosPage() {
           infoList.push({
             student,
             enrollments: enrichedEnrollments,
+            enrollmentStats,
             totalParcelas,
             parcelasEmAtraso,
             valorSemDesconto,
@@ -357,14 +437,14 @@ export default function FinanceiroAlunosPage() {
     Promise.resolve(enrollments).then((enrollments) => {
       if (cancelled) return;
       setStudentEnrollments(enrollments);
-      // Selecionar primeiro enrollment com dados financeiros
-      const withFinance = enrollments.filter(e => 
-        (e.num_parcelas != null && e.num_parcelas > 0) &&
-        e.data_vencimento &&
-        ((e.valor_com_desconto != null && e.valor_com_desconto > 0) || (e.valor_sem_desconto != null && e.valor_sem_desconto > 0))
+      const withFinance = enrollments.filter(
+        (e) => isEnrollmentFinanceActive(e) && enrollmentHasFinanceiroData(e)
       );
       if (withFinance.length > 0) {
-        setSelectedEnrollmentId(withFinance[0].id);
+        setSelectedEnrollmentId((prev) => {
+          if (prev && withFinance.some((e) => e.id === prev)) return prev;
+          return withFinance[0].id;
+        });
       } else {
         setSelectedEnrollmentId(null);
         setSummary(null);
@@ -1198,16 +1278,44 @@ export default function FinanceiroAlunosPage() {
                     )}
                   </div>
                   
-                  {/* Cursos matriculados */}
-                  <div className="mb-3">
-                    <p className={`text-xs mb-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso(s):</p>
-                    <div className="flex flex-wrap gap-1">
-                      {info.enrollments.map((e) => (
-                        <span key={e.id} className="px-2 py-0.5 text-xs font-medium text-blue-700 bg-blue-100 rounded-full border border-blue-200">
-                          {e.courseName}
+                  {/* Contratos / matrículas */}
+                  <div className="mb-3 space-y-2">
+                    {info.enrollmentStats.length > 1 ? (
+                      info.enrollmentStats.map((stat) => (
+                        <button
+                          key={stat.enrollmentId}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectStudentAndScrollToParcelas(info.student, stat.enrollmentId);
+                          }}
+                          className={`w-full text-left rounded-lg border px-3 py-2 transition-colors ${
+                            stat.inadimplente
+                              ? (isDark ? 'border-red-700 bg-red-950/40 hover:bg-red-900/50' : 'border-red-200 bg-red-50 hover:bg-red-100')
+                              : (isDark ? 'border-gray-600 bg-gray-800 hover:bg-gray-750' : 'border-gray-200 bg-gray-50 hover:bg-gray-100')
+                          }`}
+                        >
+                          <p className={`text-xs font-medium leading-snug ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>
+                            {stat.label}
+                          </p>
+                          <div className="mt-1 flex items-center justify-between gap-2 text-xs">
+                            <span className={isDark ? 'text-gray-400' : 'text-gray-600'}>{stat.totalParcelas} parcela(s)</span>
+                            {stat.parcelasEmAtraso > 0 ? (
+                              <span className="font-bold text-red-600">⚠ {stat.parcelasEmAtraso} em atraso</span>
+                            ) : (
+                              <span className="font-medium text-green-600">Em dia</span>
+                            )}
+                          </div>
+                        </button>
+                      ))
+                    ) : (
+                      <div>
+                        <p className={`text-xs mb-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso:</p>
+                        <span className="px-2 py-0.5 text-xs font-medium text-blue-700 bg-blue-100 rounded-full border border-blue-200">
+                          {info.enrollmentStats[0]?.label ?? info.enrollments[0]?.courseName ?? '—'}
                         </span>
-                      ))}
-                    </div>
+                      </div>
+                    )}
                   </div>
                   
                   {/* Valores */}
@@ -1231,10 +1339,13 @@ export default function FinanceiroAlunosPage() {
                     )}
                   </div>
                   
-                  {/* Parcelas */}
+                  {/* Parcelas (resumo geral quando há mais de um contrato) */}
                   <div className={`flex items-center justify-between pt-3 border-t ${isDark ? 'border-gray-600' : 'border-gray-200'}`}>
                     <div className="text-sm">
-                      <span className={isDark ? 'text-gray-400' : 'text-gray-600'}>{info.totalParcelas} parcela(s)</span>
+                      <span className={isDark ? 'text-gray-400' : 'text-gray-600'}>
+                        {info.totalParcelas} parcela(s)
+                        {info.enrollmentStats.length > 1 ? ' no total' : ''}
+                      </span>
                     </div>
                     {info.parcelasEmAtraso > 0 ? (
                       <span className="flex items-center gap-1 px-2 py-1 text-xs font-bold text-red-700 bg-red-100 rounded-full border border-red-200">
@@ -1252,7 +1363,9 @@ export default function FinanceiroAlunosPage() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      selectStudentAndScrollToParcelas(info.student);
+                      const firstOverdue = info.enrollmentStats.find((s) => s.parcelasEmAtraso > 0);
+                      const targetId = firstOverdue?.enrollmentId ?? info.enrollmentStats[0]?.enrollmentId;
+                      selectStudentAndScrollToParcelas(info.student, targetId);
                     }}
                     className={`w-full mt-3 py-2 text-sm font-medium rounded-lg transition-colors ${isDark ? 'text-green-400 border border-green-700 hover:bg-green-900/50' : 'text-green-600 border border-green-300 hover:bg-green-50'}`}
                   >
@@ -1278,23 +1391,24 @@ export default function FinanceiroAlunosPage() {
                 </p>
                 {enrollmentsWithFinance.length > 1 && (
                   <div className="mt-2 flex items-center gap-2">
-                    <label className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>Matrícula (curso):</label>
+                    <label className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>Contrato / matrícula:</label>
                     <select
                       value={selectedEnrollmentId ?? ''}
                       onChange={(e) => handleChangeEnrollment(e.target.value)}
-                      className={`rounded-lg border px-3 py-1.5 text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
+                      className={`min-w-[min(100%,28rem)] rounded-lg border px-3 py-1.5 text-sm ${isDark ? 'bg-gray-700 border-gray-600 text-gray-100' : 'border-gray-300'}`}
                     >
-                      {enrollmentsWithFinance.map((e) => {
-                        const course = courses.find(c => c.id === e.course_id);
-                        return (
-                          <option key={e.id} value={e.id}>{course?.name ?? 'Curso'}</option>
-                        );
-                      })}
+                      {enrollmentsWithFinance.map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {enrollmentFinanceLabel(e)}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 )}
-                {enrollmentsWithFinance.length === 1 && selectedCourse && (
-                  <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso: {selectedCourse.name}</p>
+                {enrollmentsWithFinance.length === 1 && selectedEnrollment && (
+                  <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                    Contrato: {enrollmentFinanceLabel(selectedEnrollment)}
+                  </p>
                 )}
                 <button
                   type="button"
