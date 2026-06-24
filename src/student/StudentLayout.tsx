@@ -2,7 +2,7 @@ import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-do
 import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { getLoginPath } from '../lib/basePath';
 import { getCourses, getTurmas, getPortalStudentEnrollments, getEnrollmentsFromTable, getFinancePaymentsForStudent, type CourseItem, type TurmaItem, type StudentEnrollment } from '../lib/supabaseService';
-import { computeParcelasFromEnrollment } from '../features/financeiro-alunos/financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, buildEnrollmentParcelasList } from '../features/financeiro-alunos/financeService';
 import { getCurrentUser, logAccess } from '../lib/storage';
 import { useTheme } from '../contexts/ThemeContext';
 import { useStudentPreviewStore } from '../stores/studentPreviewStore';
@@ -99,9 +99,18 @@ export default function StudentLayout() {
     if (isVercelPortal()) {
       getEnrollmentsFromTable(student.id, (student as { user_id?: string }).user_id ?? student.id).then(async (enrollments) => {
         const hoje = new Date().toISOString().slice(0, 10);
+        const enrollmentIds = enrollments.map((e) => e.id);
+        const [overrides, exclusions] = await Promise.all([
+          getParcelaOverridesBatch(enrollmentIds),
+          getParcelaExclusionsBatch(enrollmentIds),
+        ]);
         let count = 0;
         for (const enrollment of enrollments) {
-          const parcelas = computeParcelasFromEnrollment(enrollment);
+          const parcelas = buildEnrollmentParcelasList(
+            enrollment,
+            overrides.get(enrollment.id) ?? new Map(),
+            exclusions.get(enrollment.id) ?? new Set()
+          );
           const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
           const payMap = new Map(payments.map(p => [p.parcela_numero, true]));
           for (const p of parcelas) {

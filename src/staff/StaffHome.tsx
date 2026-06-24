@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { getStudents, getEvents, getPublishedMaterialsCount, getTodayAccessCountFromSupabase, getAllEnrollments, getFinancePaymentsForStudent, getStudentPortalOnlineCount, getStudentPortalUniqueVisitors24h, STUDENT_PORTAL_ONLINE_PRESENCE_WINDOW_MIN, type StudentItem, type EventItem } from '../lib/supabaseService';
 import type { AccessLogItem } from '../lib/storage';
 import { fetchMergedRecentAccessLogs } from '../lib/accessLogsMerge';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, buildEnrollmentParcelasList } from '../features/financeiro-alunos/financeService';
 
 const ROLE_LABELS: Record<string, string> = {
   admin: 'Administrador',
@@ -101,7 +101,11 @@ export default function StaffHome() {
     (async () => {
       try {
         const enrollmentsAll = await getAllEnrollments();
-        const overridesAll = await getParcelaOverridesBatch(enrollmentsAll.map((e) => e.id));
+        const enrollmentIds = enrollmentsAll.map((e) => e.id);
+        const [overridesAll, exclusionsAll] = await Promise.all([
+          getParcelaOverridesBatch(enrollmentIds),
+          getParcelaExclusionsBatch(enrollmentIds),
+        ]);
         const hoje = new Date().toISOString().slice(0, 10);
         const daqui7 = new Date();
         daqui7.setDate(daqui7.getDate() + 7);
@@ -112,9 +116,11 @@ export default function StaffHome() {
 
         for (const enrollment of enrollmentsAll) {
           if (cancelled) return;
-          let parcelas = computeParcelasFromEnrollment(enrollment);
-          const overrides = overridesAll.get(enrollment.id);
-          if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+          const parcelas = buildEnrollmentParcelasList(
+            enrollment,
+            overridesAll.get(enrollment.id) ?? new Map(),
+            exclusionsAll.get(enrollment.id) ?? new Set()
+          );
           const payments = await getFinancePaymentsForStudent(enrollment.student_id);
           const paySet = new Set(
             payments

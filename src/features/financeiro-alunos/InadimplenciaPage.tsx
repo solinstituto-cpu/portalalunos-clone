@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudents, triggerSendNotifications, type CourseItem } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective, getPaidParcelaNumerosForEnrollment } from './financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective, getPaidParcelaNumerosForEnrollment, buildEnrollmentParcelasList } from './financeService';
 import { getSchoolSettings } from '../documentos/services/documentService';
 import { getTemplateMessage } from '../../lib/whatsappUtils';
 import { WhatsAppButton } from '../../components/WhatsAppButton';
@@ -74,16 +74,19 @@ export default function InadimplenciaPage() {
 
       const enrollmentIds = enrollments.map((e) => e.id);
       const studentIds = [...new Set(enrollments.map((e) => e.student_id).filter(Boolean))] as string[];
-      const [overridesAll, allPayments] = await Promise.all([
+      const [overridesAll, exclusionsAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(enrollmentIds),
+        getParcelaExclusionsBatch(enrollmentIds),
         getFinancePaymentsForStudents(studentIds),
       ]);
 
       for (const enrollment of enrollments) {
         if (!enrollment.student_id) continue;
-        let parcelas = computeParcelasFromEnrollment(enrollment);
-        const overrides = overridesAll.get(enrollment.id);
-        if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+        const parcelas = buildEnrollmentParcelasList(
+          enrollment,
+          overridesAll.get(enrollment.id) ?? new Map(),
+          exclusionsAll.get(enrollment.id) ?? new Set()
+        );
         const paidParcelas = getPaidParcelaNumerosForEnrollment(enrollment.id, enrollment.student_id, allPayments);
         const student = studentMap.get(enrollment.student_id);
 

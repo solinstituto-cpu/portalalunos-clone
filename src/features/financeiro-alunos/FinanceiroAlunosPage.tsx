@@ -17,6 +17,9 @@ import {
   computeParcelasFromEnrollment,
   getParcelaOverridesBatch,
   getParcelaExclusionsBatch,
+  buildEnrollmentParcelasList,
+  countUnpaidOverdueParcelas,
+  enrollmentHasFinanceiroData,
   applyEnrollmentParcelaAdjustments,
   saveParcelaOverride,
   removeParcelaOverride,
@@ -166,6 +169,7 @@ export default function FinanceiroAlunosPage() {
   const [filterInadimplente, setFilterInadimplente] = useState(false);
   const [atrasoConfig, setAtrasoConfig] = useState<AtrasoConfig>(DEFAULT_LATE_FEE_CONFIG);
   const [atrasoConfigLoaded, setAtrasoConfigLoaded] = useState(false);
+  const [financeRefreshKey, setFinanceRefreshKey] = useState(0);
   const parcelasSectionRef = useRef<HTMLDivElement>(null);
   const pendingScrollToParcelasRef = useRef(false);
 
@@ -213,6 +217,19 @@ export default function FinanceiroAlunosPage() {
     void saveAtrasoConfigToDatabase(atrasoConfig);
   }, [atrasoConfig, atrasoConfigLoaded]);
   
+  useEffect(() => {
+    const refresh = () => setFinanceRefreshKey((k) => k + 1);
+    window.addEventListener('enrollment-finance-changed', refresh);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('enrollment-finance-changed', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
   // Filtrar lista de alunos
   const filteredStudentsInfo = useMemo(() => {
     return studentsFinanceInfo.filter(info => {
@@ -272,10 +289,8 @@ export default function FinanceiroAlunosPage() {
       for (const student of list) {
         try {
           const enrollments = enrollmentsByStudent.get(student.id) ?? [];
-          const enrollmentsWithFinanceData = enrollments.filter(e => 
-            (e.num_parcelas != null && e.num_parcelas > 0) &&
-            e.data_vencimento &&
-            ((e.valor_com_desconto != null && e.valor_com_desconto > 0) || (e.valor_sem_desconto != null && e.valor_sem_desconto > 0))
+          const enrollmentsWithFinanceData = enrollments.filter((e) =>
+            enrollmentHasFinanceiroData(e, overridesAll.get(e.id)?.size ?? 0)
           );
           
           if (enrollmentsWithFinanceData.length === 0) continue;
@@ -287,28 +302,18 @@ export default function FinanceiroAlunosPage() {
           
           const enrichedEnrollments = enrollmentsWithFinanceData.map(e => {
             const course = courseList.find(c => c.id === e.course_id);
-            let parcelas = computeParcelasFromEnrollment(e);
-            const overrides = overridesAll.get(e.id);
-            const exclusions = exclusionsAll.get(e.id);
-            if (overrides || exclusions) {
-              parcelas = applyEnrollmentParcelaAdjustments(
-                parcelas,
-                overrides ?? new Map(),
-                exclusions
-              );
-            }
+            const parcelas = buildEnrollmentParcelasList(
+              e,
+              overridesAll.get(e.id) ?? new Map(),
+              exclusionsAll.get(e.id) ?? new Set()
+            );
             
             totalParcelas += parcelas.length;
             valorSemDesconto += (e.valor_sem_desconto ?? e.valor_com_desconto ?? 0) * parcelas.length;
             valorComDesconto += parcelas.reduce((s, p) => s + p.valor_parcela, 0);
             
-            // Contar parcelas em atraso (não pagas e vencidas) — mesma regra da tela de parcelas
             const paidParcelas = getPaidParcelaNumerosForEnrollment(e.id, student.id, allPayments);
-            parcelas.forEach(p => {
-              if (!paidParcelas.has(p.numero) && p.data_vencimento < hoje) {
-                parcelasEmAtraso++;
-              }
-            });
+            parcelasEmAtraso += countUnpaidOverdueParcelas(parcelas, paidParcelas, hoje);
             
             return {
               ...e,
@@ -337,7 +342,7 @@ export default function FinanceiroAlunosPage() {
       setReportAtraso(infoList.filter((i) => i.inadimplente).map((i) => i.student));
       setLoadingFinanceInfo(false);
     })();
-  }, []);
+  }, [financeRefreshKey]);
 
   // Carregar enrollments quando selecionar um student
   useEffect(() => {

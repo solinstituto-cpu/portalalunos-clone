@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { useStudentPreview } from '../contexts/StudentPreviewContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { isVercelPortal } from '../lib/vercelFinance';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, buildEnrollmentParcelasList } from '../features/financeiro-alunos/financeService';
 import { VideoCameraIcon, PlayIcon } from '@heroicons/react/24/solid';
 import { BookOpenIcon } from '@heroicons/react/24/outline';
 
@@ -63,11 +63,14 @@ export default function StudentHome() {
       const limiteProx = em5dias.toISOString().slice(0, 10);
 
       const overrides = await getParcelaOverridesBatch(myEnrollments.map(e => e.id));
+      const exclusions = await getParcelaExclusionsBatch(myEnrollments.map(e => e.id));
       let emAtraso = 0, proxVencer = 0, totalAtraso = 0;
       for (const enrollment of myEnrollments) {
-        let parcelas = computeParcelasFromEnrollment(enrollment);
-        const ov = overrides.get(enrollment.id);
-        if (ov) parcelas = applyParcelaOverrides(parcelas, ov);
+        const parcelas = buildEnrollmentParcelasList(
+          enrollment,
+          overrides.get(enrollment.id) ?? new Map(),
+          exclusions.get(enrollment.id) ?? new Set()
+        );
         const payments = await getFinancePaymentsForStudent(enrollment.student_id, enrollment.id);
         const payMap = new Map(payments.map(p => [p.parcela_numero, true]));
         for (const p of parcelas) {

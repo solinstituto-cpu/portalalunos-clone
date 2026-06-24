@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  applyParcelaOverrides,
   coerceFinanceNumber,
   computeParcelasFromEnrollment,
   getParcelaOverrideEntry,
   getParcelaOverridesBatch,
+  getParcelaExclusionsBatch,
+  buildEnrollmentParcelasList,
   removeParcelaOverride,
   saveParcelaOverride,
   type ParcelaItem,
@@ -108,8 +109,9 @@ export default function NegociacoesPage() {
       const financialEnrollments = enrollments.filter(enrollmentHasContract);
       const enrollmentIds = financialEnrollments.map((e) => e.id);
 
-      const [overridesByEnrollment, payments] = await Promise.all([
+      const [overridesByEnrollment, exclusionsByEnrollment, payments] = await Promise.all([
         getParcelaOverridesBatch(enrollmentIds),
+        getParcelaExclusionsBatch(enrollmentIds),
         getFinancePaymentsForEnrollments(enrollmentIds),
       ]);
 
@@ -124,11 +126,11 @@ export default function NegociacoesPage() {
         const student = studentsById.get(e.student_id || '') || null;
         const base = computeParcelasFromEnrollment(e);
         const ov = overridesByEnrollment.get(e.id) || new Map();
-        const adjusted = applyParcelaOverrides(base, ov);
+        const exclusions = exclusionsByEnrollment.get(e.id) ?? new Set();
+        const adjusted = buildEnrollmentParcelasList(e, ov, exclusions);
 
-        for (let i = 0; i < base.length; i++) {
-          const pBase = base[i];
-          const pAdj = adjusted[i];
+        for (const pAdj of adjusted) {
+          const pBase = base.find((b) => b.numero === pAdj.numero) ?? pAdj;
           const key = `${e.id}#${pAdj.numero}`;
           const payment = paymentByEnrollmentParcela.get(key);
           const status = getParcelaStatus(pAdj, payment);

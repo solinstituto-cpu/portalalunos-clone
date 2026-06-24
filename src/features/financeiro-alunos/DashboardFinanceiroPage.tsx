@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { supabase } from '../../lib/supabase';
 import { getStudents, getAllEnrollments, getFinancePaymentsForStudents } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides, type ParcelaItem } from './financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, type ParcelaItem, buildEnrollmentParcelasList } from './financeService';
 import { Link } from 'react-router-dom';
 import { getSchoolSettings } from '../documentos/services/documentService';
 import { getTemplateMessage } from '../../lib/whatsappUtils';
@@ -72,16 +72,19 @@ export default function DashboardFinanceiroPage() {
       const studentMap = new Map(students.map(s => [s.id, s]));
       const enrollmentIds = enrollments.map((e) => e.id);
       const studentIds = [...new Set(enrollments.map((e) => e.student_id).filter(Boolean))] as string[];
-      const [overridesAll, allPayments] = await Promise.all([
+      const [overridesAll, exclusionsAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(enrollmentIds),
+        getParcelaExclusionsBatch(enrollmentIds),
         getFinancePaymentsForStudents(studentIds),
       ]);
 
       for (const enrollment of enrollments) {
         if (!enrollment.student_id) continue;
-        let parcelas = computeParcelasFromEnrollment(enrollment);
-        const overrides = overridesAll.get(enrollment.id);
-        if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+        const parcelas = buildEnrollmentParcelasList(
+          enrollment,
+          overridesAll.get(enrollment.id) ?? new Map(),
+          exclusionsAll.get(enrollment.id) ?? new Set()
+        );
         const payMap = new Map<number, { valor_pago: number; data_pagamento: string }>();
         for (const pay of allPayments) {
           if (pay.student_id !== enrollment.student_id) continue;

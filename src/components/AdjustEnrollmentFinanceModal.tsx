@@ -306,6 +306,7 @@ export default function AdjustEnrollmentFinanceModal({
         return next;
       });
       await loadParcelas();
+      window.dispatchEvent(new CustomEvent('enrollment-finance-changed'));
     } finally {
       setSaving(false);
     }

@@ -11,7 +11,7 @@ import {
   type StudentItem,
   type StudentEnrollment,
 } from './supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, buildEnrollmentParcelasList } from '../features/financeiro-alunos/financeService';
 
 // Constantes do algoritmo (ajustáveis)
 const PONTOS_FALTAS_ALTAS = 40;
@@ -63,14 +63,21 @@ async function temParcelaEmAtraso(
 ): Promise<{ emAtraso: boolean; quantidade: number }> {
   const paidSet = new Set(payments.map((p) => `${p.enrollment_id || ''}_${p.parcela_numero}`));
   let quantidade = 0;
-  const overridesAll = await getParcelaOverridesBatch(enrollments.map((e) => e.id));
+  const enrollmentIds = enrollments.map((e) => e.id);
+  const [overridesAll, exclusionsAll] = await Promise.all([
+    getParcelaOverridesBatch(enrollmentIds),
+    getParcelaExclusionsBatch(enrollmentIds),
+  ]);
+  const hoje = new Date().toISOString().slice(0, 10);
   for (const enr of enrollments) {
-    let parcelas = computeParcelasFromEnrollment(enr);
-    const overrides = overridesAll.get(enr.id);
-    if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+    const parcelas = buildEnrollmentParcelasList(
+      enr,
+      overridesAll.get(enr.id) ?? new Map(),
+      exclusionsAll.get(enr.id) ?? new Set()
+    );
     for (const p of parcelas) {
       const key = `${enr.id}_${p.numero}`;
-      if (p.status === 'em_atraso' && !paidSet.has(key)) quantidade++;
+      if (!paidSet.has(key) && p.data_vencimento < hoje) quantidade++;
     }
   }
   return { emAtraso: quantidade > 0, quantidade };

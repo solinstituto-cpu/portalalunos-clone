@@ -4,7 +4,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { getAllEnrollments, getFinancePaymentsForStudents } from '../../lib/supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from './financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, buildEnrollmentParcelasList } from './financeService';
 
 function formatCurrency(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -37,16 +37,19 @@ export default function FluxoCaixaPage() {
       const porMes = new Map<string, { previsto: number; recebido: number }>();
       const enrollmentIds = enrollments.map((e) => e.id);
       const studentIds = [...new Set(enrollments.map((e) => e.student_id).filter(Boolean))] as string[];
-      const [overridesAll, allPayments] = await Promise.all([
+      const [overridesAll, exclusionsAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(enrollmentIds),
+        getParcelaExclusionsBatch(enrollmentIds),
         getFinancePaymentsForStudents(studentIds),
       ]);
 
       for (const enrollment of enrollments) {
         if (!enrollment.student_id) continue;
-        let parcelas = computeParcelasFromEnrollment(enrollment);
-        const overrides = overridesAll.get(enrollment.id);
-        if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+        const parcelas = buildEnrollmentParcelasList(
+          enrollment,
+          overridesAll.get(enrollment.id) ?? new Map(),
+          exclusionsAll.get(enrollment.id) ?? new Set()
+        );
         const payMap = new Map<number, { valor_pago: number; data_pagamento: string }>();
         for (const pay of allPayments) {
           if (pay.student_id !== enrollment.student_id) continue;

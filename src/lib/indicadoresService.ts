@@ -17,7 +17,7 @@ import {
   type EnrollmentStatus,
   type StudentEnrollment,
 } from './supabaseService';
-import { computeParcelasFromEnrollment, getParcelaOverridesBatch, applyParcelaOverrides } from '../features/financeiro-alunos/financeService';
+import { getParcelaOverridesBatch, getParcelaExclusionsBatch, buildEnrollmentParcelasList } from '../features/financeiro-alunos/financeService';
 
 const PAGE_SIZE = 1000;
 
@@ -226,7 +226,11 @@ export async function getIndicadores(): Promise<IndicadoresData> {
   let parcelasVencendo7Dias = 0;
   try {
     const enrollmentsAll = await getAllEnrollments();
-    const overridesAll = await getParcelaOverridesBatch(enrollmentsAll.map((e) => e.id));
+    const enrollmentIds = enrollmentsAll.map((e) => e.id);
+    const [overridesAll, exclusionsAll] = await Promise.all([
+      getParcelaOverridesBatch(enrollmentIds),
+      getParcelaExclusionsBatch(enrollmentIds),
+    ]);
     const hoje = new Date().toISOString().slice(0, 10);
     const daqui7 = new Date();
     daqui7.setDate(daqui7.getDate() + 7);
@@ -234,9 +238,11 @@ export async function getIndicadores(): Promise<IndicadoresData> {
     const inadSet = new Set<string>();
 
     for (const enrollment of enrollmentsAll) {
-      let parcelas = computeParcelasFromEnrollment(enrollment);
-      const overrides = overridesAll.get(enrollment.id);
-      if (overrides) parcelas = applyParcelaOverrides(parcelas, overrides);
+      const parcelas = buildEnrollmentParcelasList(
+        enrollment,
+        overridesAll.get(enrollment.id) ?? new Map(),
+        exclusionsAll.get(enrollment.id) ?? new Set()
+      );
       const payments = await getFinancePaymentsForStudent(enrollment.student_id);
       const paySet = new Set(
         payments

@@ -514,12 +514,52 @@ export async function getParcelaOverridesBatch(enrollmentIds: string[]): Promise
   return result;
 }
 
+/** Monta lista de parcelas da matrícula (plano + extras − excluídas). */
+export function buildEnrollmentParcelasList(
+  enrollment: StudentEnrollment,
+  overrides: Map<number, ParcelaOverrideEntry> = new Map(),
+  exclusions: Set<number> = new Set()
+): ParcelaItem[] {
+  return applyEnrollmentParcelaAdjustments(
+    computeParcelasFromEnrollment(enrollment),
+    overrides,
+    exclusions
+  );
+}
+
+/** Conta parcelas vencidas e não pagas. */
+export function countUnpaidOverdueParcelas(
+  parcelas: ParcelaItem[],
+  paidNumeros: Set<number>,
+  hoje: string = HOJE()
+): number {
+  return parcelas.filter((p) => !paidNumeros.has(p.numero) && p.data_vencimento < hoje).length;
+}
+
+/** Matrícula entra no financeiro (plano, taxa ou parcelas extras via override). */
+export function enrollmentHasFinanceiroData(
+  enrollment: StudentEnrollment,
+  overrideCount = 0
+): boolean {
+  const hasValor =
+    (enrollment.valor_com_desconto != null && enrollment.valor_com_desconto > 0) ||
+    (enrollment.valor_sem_desconto != null && enrollment.valor_sem_desconto > 0) ||
+    (enrollment.valor_matricula != null && enrollment.valor_matricula > 0);
+  const hasPlano = (enrollment.num_parcelas ?? 0) > 0 && Boolean(enrollment.data_vencimento);
+  const hasExtras = overrideCount > 0;
+  return Boolean(hasValor && (hasPlano || hasExtras || getEnrollmentValorMatricula(enrollment) > 0));
+}
+
 /** Parcelas do plano marcadas como excluídas (não aparecem no financeiro). */
 export async function getParcelaExclusions(enrollmentId: string): Promise<Set<number>> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('enrollment_parcela_exclusions')
     .select('parcela_numero')
     .eq('enrollment_id', enrollmentId);
+  if (error) {
+    console.warn('enrollment_parcela_exclusions:', error.message);
+    return new Set();
+  }
   const set = new Set<number>();
   for (const row of (data || []) as { parcela_numero: number }[]) {
     const n = Math.trunc(Number(row.parcela_numero));
@@ -530,10 +570,14 @@ export async function getParcelaExclusions(enrollmentId: string): Promise<Set<nu
 
 export async function getParcelaExclusionsBatch(enrollmentIds: string[]): Promise<Map<string, Set<number>>> {
   if (enrollmentIds.length === 0) return new Map();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('enrollment_parcela_exclusions')
     .select('enrollment_id, parcela_numero')
     .in('enrollment_id', enrollmentIds);
+  if (error) {
+    console.warn('enrollment_parcela_exclusions (batch):', error.message);
+    return new Map();
+  }
   const result = new Map<string, Set<number>>();
   for (const row of (data || []) as { enrollment_id: string; parcela_numero: number }[]) {
     const n = Math.trunc(Number(row.parcela_numero));
