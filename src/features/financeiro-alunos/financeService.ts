@@ -143,24 +143,36 @@ function diffDaysLate(vencimentoIso: string, refIso: string): number {
   return Math.max(0, days);
 }
 
+/** Valor base para juros/multa em parcela em atraso (valor cheio, sem desconto). */
+export function valorBaseParcelaAtraso(
+  parcela: Pick<ParcelaItem, 'valor_parcela' | 'valor_parcela_cheio'>
+): number {
+  const comDesconto = Number(parcela.valor_parcela || 0);
+  const cheio = Number(parcela.valor_parcela_cheio ?? 0);
+  if (cheio > comDesconto + 0.001) return cheio;
+  return comDesconto;
+}
+
 /**
  * Calcula valor corrigido para parcela em atraso.
  * Juros: aplicado por dia de atraso.
  * Multa: aplicada uma única vez quando há atraso.
+ * Após o vencimento, a base é o valor cheio (sem desconto), não o valor com desconto.
  */
 export function calculateParcelaComAtraso(
   parcela: ParcelaItem,
   config: AtrasoConfig,
   refDateIso: string = HOJE()
 ): { valorCorrigido: number; juros: number; multa: number; diasAtraso: number } {
-  const base = Number(parcela.valor_parcela || 0);
-  if (!config.habilitado || parcela.status !== 'em_atraso' || base <= 0) {
-    return { valorCorrigido: round2(base), juros: 0, multa: 0, diasAtraso: 0 };
+  const comDesconto = Number(parcela.valor_parcela || 0);
+  if (!config.habilitado || parcela.status !== 'em_atraso' || comDesconto <= 0) {
+    return { valorCorrigido: round2(comDesconto), juros: 0, multa: 0, diasAtraso: 0 };
   }
   const diasAtraso = diffDaysLate(parcela.data_vencimento, refDateIso);
   if (diasAtraso <= 0) {
-    return { valorCorrigido: round2(base), juros: 0, multa: 0, diasAtraso: 0 };
+    return { valorCorrigido: round2(comDesconto), juros: 0, multa: 0, diasAtraso: 0 };
   }
+  const base = valorBaseParcelaAtraso(parcela);
   const juros =
     config.jurosTipo === 'porcentagem'
       ? base * (Number(config.jurosValor || 0) / 100) * diasAtraso

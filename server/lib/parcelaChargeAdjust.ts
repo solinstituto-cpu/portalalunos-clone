@@ -106,7 +106,7 @@ async function fetchParcelaFinanceiroBase(
   supabase: SupabaseClient,
   enrollmentId: string | null | undefined,
   parcelaNumero: number
-): Promise<{ valorBase: number; dataVencimento: string } | null> {
+): Promise<{ valorDesconto: number; valorCheio: number; dataVencimento: string } | null> {
   if (!enrollmentId) return null;
 
   const { data: enrollment } = await supabase
@@ -121,31 +121,43 @@ async function fetchParcelaFinanceiroBase(
   const row = enrollment as Record<string, unknown>;
   const { data: override } = await supabase
     .from('enrollment_parcela_overrides')
-    .select('data_vencimento_override, valor_override')
+    .select('data_vencimento_override, valor_override, valor_sem_desconto_override')
     .eq('enrollment_id', enrollmentId)
     .eq('parcela_numero', parcelaNumero)
     .maybeSingle();
 
-  let valorBase = 0;
+  let valorDesconto = 0;
+  let valorCheio = 0;
   if (parcelaNumero === 0) {
-    valorBase = Number(row.valor_matricula ?? 0);
+    valorDesconto = Number(row.valor_matricula ?? 0);
+    valorCheio = valorDesconto;
   } else {
     const valorCom = Number(row.valor_com_desconto ?? 0);
     const valorSem = Number(row.valor_sem_desconto ?? 0);
-    valorBase = valorCom > 0 ? valorCom : valorSem;
+    valorDesconto = valorCom > 0 ? valorCom : valorSem;
+    valorCheio = valorSem > 0 ? valorSem : valorDesconto;
   }
   if (override?.valor_override != null) {
     const ov = Number(override.valor_override);
-    if (Number.isFinite(ov) && ov > 0) valorBase = ov;
+    if (Number.isFinite(ov) && ov > 0) valorDesconto = ov;
   }
+  if (override?.valor_sem_desconto_override != null) {
+    const ovCheio = Number(override.valor_sem_desconto_override);
+    if (Number.isFinite(ovCheio) && ovCheio > 0) valorCheio = ovCheio;
+  }
+  if (valorCheio < valorDesconto) valorCheio = valorDesconto;
 
   let dataVenc =
     override?.data_vencimento_override != null
       ? String(override.data_vencimento_override).slice(0, 10)
       : computeParcelaDueFromEnrollment(row, parcelaNumero);
 
-  if (!dataVenc || !Number.isFinite(valorBase) || valorBase <= 0) return null;
-  return { valorBase: round2(valorBase), dataVencimento: dataVenc };
+  if (!dataVenc || !Number.isFinite(valorDesconto) || valorDesconto <= 0) return null;
+  return {
+    valorDesconto: round2(valorDesconto),
+    valorCheio: round2(valorCheio),
+    dataVencimento: dataVenc,
+  };
 }
 
 export function calculateOverdueChargeFromBase(
@@ -186,12 +198,14 @@ export async function resolveChargeForPayment(
   const today = todayIso();
   const fromDb = await fetchParcelaFinanceiroBase(supabase, input.enrollmentId, input.parcelaNumero);
 
-  const valorBase = fromDb?.valorBase ?? round2(Number(input.valorInformado) || 0);
+  const valorDesconto = fromDb?.valorDesconto ?? round2(Number(input.valorInformado) || 0);
+  const valorCheio = fromDb?.valorCheio ?? valorDesconto;
   const vencOriginal = (fromDb?.dataVencimento ?? input.dataVencimentoInformada ?? today).slice(0, 10);
   const diasAtraso = diffDaysLate(vencOriginal, today);
   const dataVencimentoEfetiva = vencOriginal < today ? today : vencOriginal;
 
-  if (diasAtraso > 0 && config.habilitado && valorBase > 0) {
+  if (diasAtraso > 0 && config.habilitado && valorDesconto > 0) {
+    const valorBase = valorCheio > valorDesconto + 0.001 ? valorCheio : valorDesconto;
     const { valorCorrigido, juros, multa } = calculateOverdueChargeFromBase(valorBase, diasAtraso, config);
     return {
       valorCobranca: valorCorrigido,
@@ -205,12 +219,12 @@ export async function resolveChargeForPayment(
     };
   }
 
-  const valorCobranca = round2(Math.max(Number(input.valorInformado) || 0, valorBase));
+  const valorCobranca = round2(Math.max(Number(input.valorInformado) || 0, valorDesconto));
   return {
     valorCobranca,
     dataVencimentoEfetiva,
     dataVencimentoOriginal: vencOriginal,
-    valorBase,
+    valorBase: valorDesconto,
     diasAtraso: 0,
     juros: 0,
     multa: 0,
