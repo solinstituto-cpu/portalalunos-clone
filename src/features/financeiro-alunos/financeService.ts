@@ -1081,6 +1081,7 @@ export async function extornarBaixaEnrollmentViaApi(
   paymentId?: string | null
 ): Promise<ExtornarBaixaApiResult> {
   const payload = {
+    action: 'extornar-baixa',
     enrollmentId,
     studentId,
     parcelaNumero,
@@ -1095,7 +1096,7 @@ export async function extornarBaixaEnrollmentViaApi(
   let lastResult: { ok: boolean; status: number; data: { ok?: boolean; error?: string } } | null = null;
 
   for (const token of tokenCandidates) {
-    const result = await postFinanceApiWithFallback('/api/financeiro/extornar-baixa', payload, token);
+    const result = await postFinanceApiWithFallback('/api/financeiro/dar-baixa', payload, token);
     lastResult = result;
     if (result.ok && result.data.ok === true) return { ok: true };
     if (result.status !== 401 && result.status !== 403) {
@@ -1109,7 +1110,7 @@ export async function extornarBaixaEnrollmentViaApi(
     }
   }
 
-  const noTokenResult = await postFinanceApiWithFallback('/api/financeiro/extornar-baixa', payload, undefined);
+  const noTokenResult = await postFinanceApiWithFallback('/api/financeiro/dar-baixa', payload, undefined);
   if (noTokenResult.ok && noTokenResult.data.ok === true) return { ok: true };
   lastResult = noTokenResult;
 

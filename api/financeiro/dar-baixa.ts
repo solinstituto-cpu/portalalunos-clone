@@ -1,7 +1,8 @@
 /**
  * POST /api/financeiro/dar-baixa
  * Baixa manual: { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela }
- * Sincronizar boletos com Santander: { action: "sincronizar-boletos", days?, maxPending? }
+ * Sincronizar boletos: { action: "sincronizar-boletos", days?, maxPending? }
+ * Extornar baixa: { action: "extornar-baixa", enrollmentId?, studentId, parcelaNumero, paymentId? }
  * Requer: Authorization Bearer (JWT) com role de staff (admin, funcionario, coordenador, etc.).
  */
 import { createClient } from '@supabase/supabase-js';
@@ -106,6 +107,85 @@ async function hasStaffRoleByUserId(
   return STAFF_ROLES.includes(role);
 }
 
+type PaymentRow = { id: string; enrollment_id?: string | null };
+
+/** Mesma regra da tela: baixa da matrícula + legadas sem enrollment_id. */
+function paymentRowsForExtorno(
+  rows: PaymentRow[],
+  enrollmentId?: string | null,
+  paymentId?: string | null
+): PaymentRow[] {
+  if (paymentId) {
+    const one = rows.find((r) => r.id === paymentId);
+    return one ? [one] : [];
+  }
+  if (!rows.length) return [];
+  if (enrollmentId) {
+    return rows.filter((r) => r.enrollment_id === enrollmentId || !r.enrollment_id);
+  }
+  if (rows.length === 1) return rows;
+  const legacy = rows.filter((r) => !r.enrollment_id);
+  return legacy.length ? legacy : rows;
+}
+
+async function handleExtornarBaixa(
+  req: Request,
+  supabaseUrl: string,
+  supabaseKey: string,
+  body: {
+    enrollmentId?: string | null;
+    studentId?: string;
+    parcelaNumero?: number;
+    paymentId?: string | null;
+    requesterUserId?: string | null;
+  }
+): Promise<Response> {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    console.warn('[extornar-baixa] SUPABASE_SERVICE_ROLE_KEY ausente — delete pode falhar por RLS.');
+  }
+
+  const studentId = (body.studentId || '').trim();
+  const parcelaNumero = body.parcelaNumero;
+  const enrollmentId = body.enrollmentId?.trim() || null;
+  const paymentId = body.paymentId?.trim() || null;
+
+  if (!studentId || parcelaNumero == null || !Number.isFinite(Number(parcelaNumero))) {
+    return withCors(req, { error: 'Campos obrigatórios: studentId, parcelaNumero' }, 400);
+  }
+
+  const supabase = createClient(supabaseUrl, supabaseKey);
+  const { data: rows, error: selectErr } = await supabase
+    .from('student_finance_payments')
+    .select('id, enrollment_id')
+    .eq('student_id', studentId)
+    .eq('parcela_numero', Math.trunc(Number(parcelaNumero)));
+
+  if (selectErr) {
+    return withCors(req, { error: selectErr.message || 'Erro ao buscar pagamento' }, 500);
+  }
+
+  const targets = paymentRowsForExtorno((rows || []) as PaymentRow[], enrollmentId, paymentId);
+  if (!targets.length) {
+    return withCors(req, { error: 'Pagamento não encontrado para esta matrícula/parcela.' }, 404);
+  }
+
+  const ids = targets.map((t) => t.id);
+  const { data: deleted, error: deleteErr } = await supabase
+    .from('student_finance_payments')
+    .delete()
+    .in('id', ids)
+    .select('id');
+
+  if (deleteErr) {
+    return withCors(req, { error: deleteErr.message || 'Erro ao estornar pagamento' }, 500);
+  }
+  if (!deleted?.length) {
+    return withCors(req, { error: 'Nenhum registro foi removido (verifique permissões da API).' }, 404);
+  }
+
+  return withCors(req, { ok: true, deletedIds: deleted.map((d) => d.id) });
+}
+
 async function handleSyncBoletos(req: Request, supabaseUrl: string, supabaseKey: string, options: { days?: number; maxPending?: number }): Promise<Response> {
   const auth = requireStaff(req);
   if (!auth.ok && !isCronAuthorized(req)) {
@@ -153,12 +233,13 @@ export async function POST(req: Request): Promise<Response> {
     action?: string;
     days?: number;
     maxPending?: number;
-    enrollmentId?: string;
+    enrollmentId?: string | null;
     studentId?: string;
     parcelaNumero?: number;
     valorPago?: number;
     dataPagamento?: string;
     valorParcela?: number;
+    paymentId?: string | null;
     requesterUserId?: string | null;
   };
   try {
@@ -168,6 +249,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const isSyncAction = body.action === 'sincronizar-boletos';
+  const isExtornoAction = body.action === 'extornar-baixa';
 
   // 1) Tenta autenticação JWT interna atual
   const auth = requireStaff(req);
@@ -187,6 +269,10 @@ export async function POST(req: Request): Promise<Response> {
       days: body.days,
       maxPending: body.maxPending,
     });
+  }
+
+  if (isExtornoAction) {
+    return handleExtornarBaixa(req, supabaseUrl, supabaseKey, body);
   }
 
   const { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela } = body;
