@@ -16,7 +16,8 @@ import {
   MagnifyingGlassIcon,
   XMarkIcon,
   BuildingOfficeIcon,
-  ShareIcon
+  ShareIcon,
+  DocumentPlusIcon,
 } from '@heroicons/react/24/outline';
 import html2pdf from 'html2pdf.js';
 import { uploadStudentContract } from '../services/studentDocumentService';
@@ -97,6 +98,7 @@ import {
   FichaCadastralTemplate
 } from '../templates';
 import { currentUserHasPermission } from '../../../lib/storage';
+import AdicionarDocumentoModal from '../components/AdicionarDocumentoModal';
 
 // Ícones para cada tipo de documento
 const DOCUMENT_ICONS: Record<DocumentType, React.ElementType> = {
@@ -190,6 +192,7 @@ export default function DocumentosPage() {
   const [selectedEnrollment, setSelectedEnrollment] = useState<EnrollmentOption | null>(null);
   /** Controlador de upload do contrato para o aluno */
   const [uploadingContract, setUploadingContract] = useState(false);
+  const [showAdicionarDocumento, setShowAdicionarDocumento] = useState(false);
   
   const previewRef = useRef<HTMLDivElement>(null);
 
@@ -742,6 +745,14 @@ export default function DocumentosPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAdicionarDocumento(true)}
+              className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm flex items-center gap-2"
+            >
+              <DocumentPlusIcon className="w-5 h-5" />
+              Adicionar documento
+            </button>
             {currentUserHasPermission('config_escola') && (
               <Link
                 to="/gestao/documentos/config-escola"
@@ -751,6 +762,13 @@ export default function DocumentosPage() {
                 Configurações da Escola
               </Link>
             )}
+            <Link
+              to="/gestao/documentos/categorias"
+              className="px-4 py-2 bg-slate-600 text-white rounded-lg hover:bg-slate-700 text-sm flex items-center gap-2"
+            >
+              <DocumentTextIcon className="w-5 h-5" />
+              Categorias e templates
+            </Link>
             <Link
               to="/gestao/documentos/contrato-modelos"
               className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm flex items-center gap-2"
@@ -1219,6 +1237,14 @@ export default function DocumentosPage() {
           </div>
         )}
       </div>
+
+      <AdicionarDocumentoModal
+        open={showAdicionarDocumento}
+        onClose={() => setShowAdicionarDocumento(false)}
+        students={students}
+        preselectedStudent={selectedStudent}
+        preselectedEnrollment={selectedEnrollment}
+      />
     </div>
   );
 }

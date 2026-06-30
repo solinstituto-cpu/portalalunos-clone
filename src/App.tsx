@@ -89,6 +89,7 @@ import {
   DadosAlunoPage,
   ContratoModelosPage,
   DeclaracaoMatriculaPosConfigPage,
+  DocumentCategoryConfigPage,
 } from './features/documentos/pages';
 import FinanceiroAlunosPage from './features/financeiro-alunos/FinanceiroAlunosPage';
 import FinancePortalWrapper from './features/financeiro-alunos/FinancePortalWrapper';
@@ -332,6 +333,14 @@ function App() {
               }
             />
             <Route path="documentos/dados-alunos" element={<GestaoPathGuard path="/gestao/documentos/dados-alunos"><DadosAlunoPage /></GestaoPathGuard>} />
+            <Route
+              path="documentos/categorias"
+              element={
+                <GestaoPathGuard path="/gestao/documentos/categorias">
+                  <DocumentCategoryConfigPage />
+                </GestaoPathGuard>
+              }
+            />
           </Route>
           <Route path="/prof" element={<PrivateRoute allowed={['professor']}><TeacherLayout /></PrivateRoute>}>
             <Route index element={<TeacherHome />} />

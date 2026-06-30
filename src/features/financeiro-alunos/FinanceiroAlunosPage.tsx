@@ -600,7 +600,8 @@ export default function FinanceiroAlunosPage() {
       baixaModal.parcela.numero,
       valor,
       dataPagamento,
-      baixaModal.parcela.valor_parcela
+      baixaModal.parcela.valor_parcela,
+      baixaModal.parcela.data_vencimento
     );
     ok = apiResult.ok;
     if (!ok) {
@@ -1279,19 +1280,44 @@ export default function FinanceiroAlunosPage() {
         <div className={`rounded-xl shadow-lg p-6 mb-8 ${isDark ? 'bg-gray-800 border border-gray-700' : 'bg-white border border-gray-200'}`}>
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
             <h2 className={`text-xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Alunos com contrato</h2>
-            {/* Resumo de inadimplência */}
-            {studentsFinanceInfo.length > 0 && (
-              <div className="flex items-center gap-4 text-sm">
-                <span className={isDark ? 'text-gray-400' : 'text-gray-600'}>
-                  Total: <span className="font-semibold">{studentsFinanceInfo.length}</span> alunos
-                </span>
-                {studentsFinanceInfo.filter(i => i.inadimplente).length > 0 && (
-                  <span className="text-red-600 font-semibold bg-red-50 px-3 py-1 rounded-full border border-red-200">
-                    {studentsFinanceInfo.filter(i => i.inadimplente).length} inadimplente(s)
+            {/* Resumo de inadimplência + ação de atualizar */}
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              {studentsFinanceInfo.length > 0 && (
+                <>
+                  <span className={isDark ? 'text-gray-400' : 'text-gray-600'}>
+                    Total: <span className="font-semibold">{studentsFinanceInfo.length}</span> alunos
                   </span>
-                )}
-              </div>
-            )}
+                  {studentsFinanceInfo.filter(i => i.inadimplente).length > 0 && (
+                    <span className="text-red-600 font-semibold bg-red-50 px-3 py-1 rounded-full border border-red-200">
+                      {studentsFinanceInfo.filter(i => i.inadimplente).length} inadimplente(s)
+                    </span>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setFinanceRefreshKey((k) => k + 1)}
+                disabled={loading || loadingFinanceInfo}
+                title="Refaz a varredura financeira de todos os alunos e atualiza os cards (mostra apenas quem está realmente inadimplente)."
+                className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                  isDark
+                    ? 'bg-green-700 hover:bg-green-600 text-white'
+                    : 'bg-green-600 hover:bg-green-700 text-white'
+                }`}
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className={`w-4 h-4 ${loadingFinanceInfo ? 'animate-spin' : ''}`}
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                {loadingFinanceInfo ? 'Atualizando…' : 'Atualizar cards'}
+              </button>
+            </div>
           </div>
           
           {/* Filtros */}
@@ -1718,7 +1744,7 @@ export default function FinanceiroAlunosPage() {
                           onClick={() => setEstornarModal({ parcela: p })}
                           className="px-4 py-2 rounded-lg bg-orange-100 text-orange-800 font-medium hover:bg-orange-200 text-sm border border-orange-200"
                         >
-                          Extornar
+                          Estornar
                         </button>
                       </>
                     )}
@@ -1788,9 +1814,9 @@ export default function FinanceiroAlunosPage() {
         {estornarModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4">Extornar pagamento — {formatParcelaLabel(estornarModal.parcela.numero)}</h3>
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Estornar pagamento — {formatParcelaLabel(estornarModal.parcela.numero)}</h3>
               <p className="text-sm text-gray-600 mb-4">
-                Confirma o extorno desta parcela?<br />
+                Confirma o estorno desta parcela?<br />
                 <span className="font-medium">Valor pago: {formatCurrency(estornarModal.parcela.valor_pago ?? 0)}</span><br />
                 <span className="font-medium">Data: {formatDate(estornarModal.parcela.data_pagamento ?? '')}</span>
               </p>
@@ -1812,7 +1838,7 @@ export default function FinanceiroAlunosPage() {
                   onClick={() => void handleExtornar()}
                   className="flex-1 py-2 rounded-lg bg-orange-600 text-white font-medium hover:bg-orange-700 disabled:opacity-50"
                 >
-                  {financeActionLoading ? 'Estornando…' : 'Sim, extornar'}
+                  {financeActionLoading ? 'Estornando…' : 'Sim, estornar'}
                 </button>
               </div>
             </div>

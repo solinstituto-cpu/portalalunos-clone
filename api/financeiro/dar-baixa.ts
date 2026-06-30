@@ -10,6 +10,7 @@ import { requireStaff } from '../../server/lib/requireAuth.js';
 import { syncBoletoChargesAfterManualBaixa } from '../../server/lib/financeSettlement.js';
 import { loadSantanderConfig } from '../../server/lib/santander/config.js';
 import { syncPendingBoletoPaymentsWithBank } from '../../server/lib/santander/syncBoletoPayments.js';
+import { resolveParcelaDataVencimento } from '../../server/lib/parcelaChargeAdjust.js';
 
 export const config = { maxDuration: 60 };
 
@@ -28,10 +29,23 @@ function isCronAuthorized(req: Request): boolean {
   return false;
 }
 
-function addMonths(dateStr: string, months: number): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  d.setMonth(d.getMonth() + months);
+
+function computeParcelaDate(primeiraData: string, parcelaIndex0: number, diaVencimento: number | null): string {
+  if (parcelaIndex0 === 0) return primeiraData;
+  const base = new Date(primeiraData + 'T12:00:00');
+  const targetYear = base.getFullYear();
+  const targetMonth = base.getMonth() + parcelaIndex0;
+  const ultimoDia = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const diaAlvo =
+    diaVencimento && Number.isFinite(diaVencimento) && diaVencimento >= 1 && diaVencimento <= 31
+      ? Math.min(diaVencimento, ultimoDia)
+      : Math.min(base.getDate(), ultimoDia);
+  const d = new Date(targetYear, targetMonth, diaAlvo, 12, 0, 0);
   return d.toISOString().slice(0, 10);
+}
+
+function isIsoDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
 const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
@@ -239,6 +253,7 @@ export async function POST(req: Request): Promise<Response> {
     valorPago?: number;
     dataPagamento?: string;
     valorParcela?: number;
+    dataVencimento?: string;
     paymentId?: string | null;
     requesterUserId?: string | null;
   };
@@ -275,7 +290,7 @@ export async function POST(req: Request): Promise<Response> {
     return handleExtornarBaixa(req, supabaseUrl, supabaseKey, body);
   }
 
-  const { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela } = body;
+  const { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela, dataVencimento: dataVencimentoInformada } = body;
   if (!studentId || parcelaNumero == null || valorPago == null || !dataPagamento || valorParcela == null) {
     return withCors(req, {
       error: 'Campos obrigatórios: studentId, parcelaNumero, valorPago, dataPagamento, valorParcela',
@@ -283,37 +298,35 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
+  const fromClient = String(dataVencimentoInformada || '').slice(0, 10);
   let dataVencimento: string;
 
-  if (enrollmentId) {
-    const { data: enrollment, error: enErr } = await supabase
-      .from('student_enrollments')
-      .select('data_vencimento, data_inicio_prevista')
-      .eq('id', enrollmentId)
-      .maybeSingle();
-    if (enErr || !enrollment?.data_vencimento) {
-      return withCors(req, { error: 'Matrícula não encontrada' }, 404);
+  if (isIsoDate(fromClient)) {
+    // Preserva o vencimento exibido na parcela (inclui overrides/renegociação).
+    dataVencimento = fromClient;
+  } else if (enrollmentId) {
+    const resolved = await resolveParcelaDataVencimento(supabase, enrollmentId, parcelaNumero);
+    if (!resolved) {
+      return withCors(req, { error: 'Não foi possível determinar o vencimento da parcela' }, 404);
     }
-    const primeiraData = String(enrollment.data_vencimento).slice(0, 10);
-    if (parcelaNumero === 0) {
-      const fromInicio = enrollment.data_inicio_prevista
-        ? String(enrollment.data_inicio_prevista).slice(0, 10)
-        : '';
-      dataVencimento = fromInicio || primeiraData;
-    } else {
-      dataVencimento = addMonths(primeiraData, parcelaNumero - 1);
-    }
+    dataVencimento = resolved;
   } else {
     const { data: student, error: stErr } = await supabase
       .from('students')
-      .select('data_vencimento')
+      .select('data_vencimento, dia_vencimento_parcelas')
       .eq('id', studentId)
       .maybeSingle();
     if (stErr || !student?.data_vencimento) {
       return withCors(req, { error: 'Aluno não encontrado' }, 404);
     }
     const primeiraData = String(student.data_vencimento).slice(0, 10);
-    dataVencimento = addMonths(primeiraData, parcelaNumero - 1);
+    const diaVenc =
+      student.dia_vencimento_parcelas != null ? Number(student.dia_vencimento_parcelas) : null;
+    if (parcelaNumero === 0) {
+      dataVencimento = primeiraData;
+    } else {
+      dataVencimento = computeParcelaDate(primeiraData, parcelaNumero - 1, diaVenc);
+    }
   }
 
   const insertPayload: Record<string, unknown> = {

@@ -160,6 +160,16 @@ async function fetchParcelaFinanceiroBase(
   };
 }
 
+/** Vencimento original da parcela (plano + overrides), para baixa e relatórios. */
+export async function resolveParcelaDataVencimento(
+  supabase: SupabaseClient,
+  enrollmentId: string | null | undefined,
+  parcelaNumero: number
+): Promise<string | null> {
+  const base = await fetchParcelaFinanceiroBase(supabase, enrollmentId, parcelaNumero);
+  return base?.dataVencimento ?? null;
+}
+
 export function calculateOverdueChargeFromBase(
   valorBase: number,
   diasAtraso: number,

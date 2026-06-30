@@ -1,7 +1,17 @@
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useTheme } from '../../hooks/useTheme';
-import { getStudents, getCourses, getAllEnrollments, getFinancePaymentsForStudents, triggerSendNotifications, type CourseItem } from '../../lib/supabaseService';
-import { getParcelaOverridesBatch, getParcelaExclusionsBatch, applyParcelaOverrides, calculateParcelaComAtraso, getAtrasoConfigEffective, getPaidParcelaNumerosForEnrollment, buildEnrollmentParcelasList } from './financeService';
+import { getStudents, getCourses, getAllEnrollments, getEnrollmentStatuses, getFinancePaymentsForStudents, triggerSendNotifications, type CourseItem } from '../../lib/supabaseService';
+import {
+  getParcelaOverridesBatch,
+  getParcelaExclusionsBatch,
+  calculateParcelaComAtraso,
+  getAtrasoConfigEffective,
+  buildEnrollmentParcelasList,
+  computeEnrollmentFinanceSnapshot,
+  enrollmentHasFinanceiroData,
+  mergePaymentsIntoParcelas,
+} from './financeService';
+import { buildEnrollmentStatusNameMap, isEnrollmentStatusCanceled } from '../../lib/enrollmentLaunchFilter';
 import { getSchoolSettings } from '../documentos/services/documentService';
 import { getTemplateMessage } from '../../lib/whatsappUtils';
 import { WhatsAppButton } from '../../components/WhatsAppButton';
@@ -59,15 +69,17 @@ export default function InadimplenciaPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [students, enrollments, coursesData] = await Promise.all([
+      const [students, enrollments, coursesData, statusList] = await Promise.all([
         getStudents(),
         getAllEnrollments(),
         getCourses(),
+        getEnrollmentStatuses(),
       ]);
       setCourses(coursesData);
 
       const hoje = new Date().toISOString().slice(0, 10);
       const atrasoConfig = await getAtrasoConfigEffective();
+      const statusNameMap = buildEnrollmentStatusNameMap(statusList);
       const studentMap = new Map(students.map(s => [s.id, s]));
       const courseMap = new Map(coursesData.map(c => [c.id, c.name]));
       const inadMap = new Map<string, Inadimplente>();
@@ -82,21 +94,36 @@ export default function InadimplenciaPage() {
 
       for (const enrollment of enrollments) {
         if (!enrollment.student_id) continue;
-        const parcelas = buildEnrollmentParcelasList(
+        if (isEnrollmentStatusCanceled(enrollment.status_id, statusNameMap)) continue;
+
+        const overrides = overridesAll.get(enrollment.id) ?? new Map();
+        const exclusions = exclusionsAll.get(enrollment.id) ?? new Set();
+        if (!enrollmentHasFinanceiroData(enrollment, overrides.size)) continue;
+
+        const snapshot = computeEnrollmentFinanceSnapshot(
           enrollment,
-          overridesAll.get(enrollment.id) ?? new Map(),
-          exclusionsAll.get(enrollment.id) ?? new Set()
+          enrollment.id,
+          enrollment.student_id,
+          overrides,
+          exclusions,
+          allPayments
         );
-        const paidParcelas = getPaidParcelaNumerosForEnrollment(enrollment.id, enrollment.student_id, allPayments);
+        if (snapshot.parcelasEmAtraso === 0) continue;
+
+        const parcelas = mergePaymentsIntoParcelas(
+          buildEnrollmentParcelasList(enrollment, overrides, exclusions),
+          allPayments,
+          enrollment.id,
+          enrollment.student_id
+        );
         const student = studentMap.get(enrollment.student_id);
 
         const parcelasAtrasoList: ParcelaAtraso[] = [];
         for (const p of parcelas) {
-          if (paidParcelas.has(p.numero)) continue;
-          if (p.data_vencimento >= hoje) continue;
+          if (p.status !== 'em_atraso') continue;
 
           const dias = Math.floor((new Date(hoje).getTime() - new Date(p.data_vencimento).getTime()) / 86400000);
-          const calc = calculateParcelaComAtraso({ ...p, status: 'em_atraso' }, atrasoConfig, hoje);
+          const calc = calculateParcelaComAtraso(p, atrasoConfig, hoje);
           parcelasAtrasoList.push({
             numero: p.numero,
             dataVencimento: p.data_vencimento,
@@ -150,6 +177,10 @@ export default function InadimplenciaPage() {
 
   const totalDevido = filtered.reduce((s, a) => s + a.totalDevido, 0);
   const totalParcelas = filtered.reduce((s, a) => s + a.parcelasAtraso, 0);
+  const alunosInadimplentes = useMemo(
+    () => new Set(filtered.map((a) => a.studentId)).size,
+    [filtered]
+  );
 
   const cronSecret = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_NOTIFICATION_CRON_SECRET != null)
     ? String(import.meta.env.VITE_NOTIFICATION_CRON_SECRET)
@@ -210,7 +241,11 @@ export default function InadimplenciaPage() {
         <div>
           <h1 className={`text-2xl font-bold ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>Relatório de Inadimplência</h1>
           <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            {filtered.length} alunos inadimplentes · {totalParcelas} parcelas · {formatCurrency(totalDevido)} em atraso
+            {alunosInadimplentes} inadimplente(s)
+            {filtered.length !== alunosInadimplentes && (
+              <> · {filtered.length} matrícula(s) com atraso</>
+            )}
+            {' · '}{totalParcelas} parcelas · {formatCurrency(totalDevido)} em atraso
           </p>
           <p className={`text-xs mt-1 ${atrasoConfigLabelEnabled ? (isDark ? 'text-amber-300' : 'text-amber-700') : (isDark ? 'text-gray-500' : 'text-gray-500')}`}>
             {atrasoConfigLabelEnabled
@@ -220,6 +255,24 @@ export default function InadimplenciaPage() {
         </div>
         <div className="flex flex-col items-end gap-1">
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() => loadData()}
+              disabled={loading}
+              title="Refaz a varredura completa de inadimplência (busca todas as parcelas e pagamentos, sem limite)."
+              className="inline-flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              {loading ? 'Atualizando...' : 'Atualizar'}
+            </button>
             <button
               onClick={enviarLembretes}
               disabled={enviando}

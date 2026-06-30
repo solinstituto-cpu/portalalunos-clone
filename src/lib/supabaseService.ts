@@ -816,23 +816,38 @@ export async function getFinancePaymentsForStudent(studentId: string): Promise<S
   return (data as StudentFinancePaymentRow[]) || [];
 }
 
+const FINANCE_PAYMENTS_STUDENT_CHUNK = 200;
+const FINANCE_PAYMENTS_ROW_PAGE = 1000;
+
 /** Busca pagamentos financeiros em lote por matrículas (enrollment_id). */
 export async function getFinancePaymentsForEnrollments(enrollmentIds: string[]): Promise<StudentFinancePaymentRow[]> {
   if (!enrollmentIds || enrollmentIds.length === 0) return [];
-  const { data, error } = await supabase
-    .from('student_finance_payments')
-    .select('*')
-    .in('enrollment_id', enrollmentIds)
-    .order('enrollment_id', { ascending: true })
-    .order('parcela_numero', { ascending: true });
-  if (error) {
-    console.error('Erro ao carregar pagamentos por matrícula:', error);
-    return [];
+  const unique = [...new Set(enrollmentIds.filter(Boolean))];
+  const out: StudentFinancePaymentRow[] = [];
+  for (let i = 0; i < unique.length; i += FINANCE_PAYMENTS_STUDENT_CHUNK) {
+    const chunk = unique.slice(i, i + FINANCE_PAYMENTS_STUDENT_CHUNK);
+    // Paginação obrigatória: o PostgREST/Supabase limita cada consulta a 1000 linhas.
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('student_finance_payments')
+        .select('*')
+        .in('enrollment_id', chunk)
+        .order('enrollment_id', { ascending: true })
+        .order('parcela_numero', { ascending: true })
+        .range(from, from + FINANCE_PAYMENTS_ROW_PAGE - 1);
+      if (error) {
+        console.error('Erro ao carregar pagamentos por matrícula:', error);
+        break;
+      }
+      const rows = (data as StudentFinancePaymentRow[]) || [];
+      out.push(...rows);
+      if (rows.length < FINANCE_PAYMENTS_ROW_PAGE) break;
+      from += FINANCE_PAYMENTS_ROW_PAGE;
+    }
   }
-  return (data as StudentFinancePaymentRow[]) || [];
+  return out;
 }
-
-const FINANCE_PAYMENTS_STUDENT_CHUNK = 200;
 
 /** Busca todos os pagamentos de vários alunos (inclui baixas legadas sem enrollment_id). */
 export async function getFinancePaymentsForStudents(studentIds: string[]): Promise<StudentFinancePaymentRow[]> {
@@ -841,17 +856,27 @@ export async function getFinancePaymentsForStudents(studentIds: string[]): Promi
   const out: StudentFinancePaymentRow[] = [];
   for (let i = 0; i < unique.length; i += FINANCE_PAYMENTS_STUDENT_CHUNK) {
     const chunk = unique.slice(i, i + FINANCE_PAYMENTS_STUDENT_CHUNK);
-    const { data, error } = await supabase
-      .from('student_finance_payments')
-      .select('*')
-      .in('student_id', chunk)
-      .order('student_id', { ascending: true })
-      .order('parcela_numero', { ascending: true });
-    if (error) {
-      console.error('Erro ao carregar pagamentos dos alunos:', error);
-      continue;
+    // Paginação obrigatória: o PostgREST/Supabase limita cada consulta a 1000 linhas.
+    // Sem isso, lotes com muitas parcelas eram truncados e pagamentos "sumiam",
+    // fazendo parcelas já pagas aparecerem como em atraso (inadimplência inflada).
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('student_finance_payments')
+        .select('*')
+        .in('student_id', chunk)
+        .order('student_id', { ascending: true })
+        .order('parcela_numero', { ascending: true })
+        .range(from, from + FINANCE_PAYMENTS_ROW_PAGE - 1);
+      if (error) {
+        console.error('Erro ao carregar pagamentos dos alunos:', error);
+        break;
+      }
+      const rows = (data as StudentFinancePaymentRow[]) || [];
+      out.push(...rows);
+      if (rows.length < FINANCE_PAYMENTS_ROW_PAGE) break;
+      from += FINANCE_PAYMENTS_ROW_PAGE;
     }
-    out.push(...((data as StudentFinancePaymentRow[]) || []));
   }
   return out;
 }

@@ -26,7 +26,7 @@ export default function DeclaracaoTemplate({ data }: Props) {
       {/* Header */}
       <div className="text-center mb-12">
         {data.school_logo ? (
-          <img src={data.school_logo} alt="Logo" className="w-24 h-24 object-contain mx-auto mb-4" />
+          <img src={data.school_logo} alt="Logo" className="max-h-24 w-auto object-contain mx-auto mb-4" />
         ) : (
           <div className="w-24 h-24 bg-blue-600 rounded-full flex items-center justify-center text-white font-bold text-4xl mx-auto mb-4">
             IS
@@ -130,9 +130,17 @@ export default function DeclaracaoTemplate({ data }: Props) {
           <p>Documento válido com carimbo e assinatura.</p>
           <p>Emitido em: {data.issue_date}</p>
         </div>
-        <div className="w-32 h-32 border-2 border-dashed border-gray-400 rounded-lg flex items-center justify-center text-gray-400 text-xs text-center p-2">
-          Carimbo da Instituição
-        </div>
+        {data.school_stamp_url ? (
+          <img
+            src={data.school_stamp_url}
+            alt="Carimbo da Instituição"
+            className="max-h-32 max-w-[160px] w-auto object-contain"
+          />
+        ) : (
+          <div className="w-32 h-32 border-2 border-dashed border-gray-400 rounded-lg flex items-center justify-center text-gray-400 text-xs text-center p-2">
+            Carimbo da Instituição
+          </div>
+        )}
       </div>
     </div>
   );

@@ -23,3 +23,4 @@ export { default as GradeHorariosTemplate } from './GradeHorariosTemplate';
 export { default as FichaCadastralTemplate } from './FichaCadastralTemplate';
 export { default as GradeCursoTemplate } from './GradeCursoTemplate';
 export { default as DiarioClasseTemplate } from './DiarioClasseTemplate';
+export { default as GenericCategoryDocumentTemplate } from './GenericCategoryDocumentTemplate';

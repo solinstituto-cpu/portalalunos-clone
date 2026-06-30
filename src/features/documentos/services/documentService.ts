@@ -49,6 +49,7 @@ import type {
   FichaCadastralData,
   GradeCursoData,
   DiarioClasseData,
+  DocumentCategoryConfig,
 } from '../types';
 import { DEFAULT_ENROLLMENT_ATTENDANCE_TYPES, DEFAULT_ENROLLMENT_PROGRAM_TYPES } from '../types';
 
@@ -375,6 +376,16 @@ export async function getSchoolSettings(): Promise<SchoolSettings | null> {
     }
   } else if (tplRaw && typeof tplRaw === 'object') {
     normalized.declaracao_matricula_pos_template = tplRaw as DeclaracaoMatriculaPosTemplateConfig;
+  }
+  const catRaw = (data as { document_category_templates?: unknown }).document_category_templates;
+  if (typeof catRaw === 'string') {
+    try {
+      normalized.document_category_templates = JSON.parse(catRaw) as Record<string, DocumentCategoryConfig>;
+    } catch {
+      normalized.document_category_templates = undefined;
+    }
+  } else if (catRaw && typeof catRaw === 'object') {
+    normalized.document_category_templates = catRaw as Record<string, DocumentCategoryConfig>;
   }
   return normalized;
 }
@@ -707,7 +718,7 @@ export async function getStudentsForDocuments(): Promise<StudentForDocument[]> {
 }
 
 // Gerar matrícula automática
-function generateMatricula(id: string, createdAt: string): string {
+export function generateMatricula(id: string, createdAt: string): string {
   const year = new Date(createdAt).getFullYear();
   const idPart = id.slice(-6).toUpperCase();
   return `${year}${idPart}`;
@@ -833,7 +844,7 @@ function mergeDisciplinaIdsFromStudentExtra(
 }
 
 /** Nome do "curso" em documentos do aluno (matrícula por disciplina → nome da disciplina). */
-function resolveDocumentCourseNameFromEnrollment(args: {
+export function resolveDocumentCourseNameFromEnrollment(args: {
   student: StudentItem | null;
   courseId: string | undefined;
   turmaId: string | undefined;
@@ -856,7 +867,7 @@ function resolveDocumentCourseNameFromEnrollment(args: {
   return course?.name || 'Não informado';
 }
 
-async function fetchEnrollmentMiniForDocuments(
+export async function fetchEnrollmentMiniForDocuments(
   studentId: string,
   courseId: string | undefined,
   turmaId: string | undefined
@@ -1487,6 +1498,7 @@ export async function buildDeclaracaoData(studentId: string, context?: DocumentC
     school_cnpj: school?.cnpj,
     school_address: school?.address ? `${school.address}, ${school.city} - ${school.state}` : undefined,
     school_logo: school?.logo_url,
+    school_stamp_url: school?.school_stamp_url,
     director_name: school?.director_name,
     director_signature_url: school?.director_signature_url,
     issue_date: now.toLocaleDateString('pt-BR'),

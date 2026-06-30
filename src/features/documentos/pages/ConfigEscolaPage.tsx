@@ -92,6 +92,7 @@ const DEFAULT_SETTINGS: SchoolSettings = {
   portal_aluno_primary_color: '',
   director_signature_url: '',
   coordinator_signature_url: '',
+  school_stamp_url: '',
   carteirinha_validity_months: 12,
   // Critérios de aprovação
   min_average_approval: 7.0,
@@ -124,6 +125,7 @@ export default function ConfigEscolaPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const directorSigInputRef = useRef<HTMLInputElement>(null);
   const coordinatorSigInputRef = useRef<HTMLInputElement>(null);
+  const stampInputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
@@ -380,6 +382,7 @@ export default function ConfigEscolaPage() {
             portal_aluno_primary_color: (settings.portal_aluno_primary_color || '').trim() || null,
             director_signature_url: settings.director_signature_url || null,
             coordinator_signature_url: settings.coordinator_signature_url || null,
+            school_stamp_url: settings.school_stamp_url || null,
             carteirinha_validity_months: settings.carteirinha_validity_months ?? 12,
             min_average_approval: settings.min_average_approval ?? 7.0,
             min_frequency_approval: settings.min_frequency_approval ?? 75.0,
@@ -533,6 +536,16 @@ export default function ConfigEscolaPage() {
     const reader = new FileReader();
     reader.onload = (event) => {
       setSettings({ ...settings, coordinator_signature_url: event.target?.result as string });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleStampUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setSettings({ ...settings, school_stamp_url: event.target?.result as string });
     };
     reader.readAsDataURL(file);
   }
@@ -1452,6 +1465,42 @@ export default function ConfigEscolaPage() {
                       Escolher arquivo
                     </AccentButton>
                     <p className="text-xs text-gray-500 mt-1 break-words">PNG ou JPG, fundo transparente se possível</p>
+                  </div>
+                </div>
+              </div>
+              <div className="min-w-0">
+                <label className="block text-sm font-medium text-gray-700 mb-2">Carimbo da Instituição</label>
+                <div className="flex flex-col sm:flex-row items-start gap-4">
+                  <div className="w-40 h-20 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden bg-gray-50 shrink-0">
+                    {settings.school_stamp_url ? (
+                      <img src={settings.school_stamp_url} alt="Carimbo da Instituição" className="w-full h-full object-contain" />
+                    ) : (
+                      <span className="text-xs text-gray-400 text-center px-2">Imagem do carimbo</span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 w-full sm:w-auto">
+                    <input
+                      ref={stampInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleStampUpload}
+                      className="hidden"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <AccentButton onClick={() => stampInputRef.current?.click()}>
+                        Escolher arquivo
+                      </AccentButton>
+                      {settings.school_stamp_url && (
+                        <button
+                          type="button"
+                          onClick={() => setSettings({ ...settings, school_stamp_url: '' })}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded-lg"
+                        >
+                          <TrashIcon className="w-4 h-4" /> Remover
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1 break-words">PNG ou JPG, fundo transparente se possível. Aparece no campo &quot;Carimbo da Instituição&quot; da Declaração de Matrícula.</p>
                   </div>
                 </div>
               </div>

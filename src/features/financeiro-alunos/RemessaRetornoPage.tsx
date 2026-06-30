@@ -225,7 +225,8 @@ export default function RemessaRetornoPage() {
           charge.parcela_numero,
           valorPago,
           dataPagamento,
-          Number(charge.valor || valorPago)
+          Number(charge.valor || valorPago),
+          charge.data_vencimento?.slice(0, 10) || undefined
         );
 
         if (!baixa.ok) {

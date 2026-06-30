@@ -96,6 +96,8 @@ export interface SchoolSettings {
   director_signature_url?: string;
   /** Imagem da assinatura do(a) coordenador(a) para documentos (base64 ou URL). */
   coordinator_signature_url?: string;
+  /** Imagem do carimbo da instituição para documentos (base64 ou URL). */
+  school_stamp_url?: string;
   /** Hora inicial do calendário da agenda (0-24). Default 7. */
   agenda_start_hour?: number;
   /** Hora final do calendário da agenda (0-24). Default 22. */
@@ -154,6 +156,8 @@ export interface SchoolSettings {
   certifying_institutions?: CertifyingInstitution[];
   /** Textos editáveis da Declaração de Matrícula - Pós. */
   declaracao_matricula_pos_template?: DeclaracaoMatriculaPosTemplateConfig;
+  /** Templates editáveis por categoria de documento (exceto contrato, declaração e carteirinha). */
+  document_category_templates?: Record<string, DocumentCategoryConfig>;
 }
 
 // Dados extras do aluno
@@ -340,6 +344,7 @@ export interface DeclaracaoData {
   school_cnpj?: string;
   school_address?: string;
   school_logo?: string;
+  school_stamp_url?: string;
   director_name?: string;
   director_signature_url?: string;
   
@@ -938,3 +943,62 @@ export const DOCUMENT_TYPE_ICONS: Record<DocumentType, string> = {
   grade_curso: '📖',
   diario_classe: '📓'
 };
+
+// =============================================
+// CATEGORIAS DE DOCUMENTOS (templates manuais / Word)
+// =============================================
+
+export type DocumentCategoryScope = 'student' | 'turma' | 'course';
+
+export type DocumentTemplateSource = 'system' | 'word';
+
+export interface DocumentManualField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'date' | 'number';
+  required?: boolean;
+  placeholder?: string;
+}
+
+export interface DocumentCategoryConfig {
+  document_type: DocumentType;
+  enabled: boolean;
+  scope: DocumentCategoryScope;
+  template_source: DocumentTemplateSource;
+  title: string;
+  intro_text: string;
+  body_sections: string[];
+  closing_text: string;
+  manual_fields: DocumentManualField[];
+  word_template_path?: string;
+  word_template_name?: string;
+  word_template_updated_at?: string;
+  customized: boolean;
+  updated_at?: string;
+}
+
+export interface GenericCategoryDocumentData {
+  document_type: DocumentType;
+  category_title: string;
+  template_source: DocumentTemplateSource;
+  intro_html: string;
+  body_sections: string[];
+  closing_html: string;
+  student_name?: string;
+  student_cpf?: string;
+  student_rg?: string;
+  matricula?: string;
+  course_name?: string;
+  turma_name?: string;
+  school_name: string;
+  school_cnpj?: string;
+  school_address?: string;
+  school_logo?: string;
+  school_stamp_url?: string;
+  director_name?: string;
+  director_signature_url?: string;
+  coordinator_name?: string;
+  coordinator_signature_url?: string;
+  issue_date: string;
+  issue_location?: string;
+}

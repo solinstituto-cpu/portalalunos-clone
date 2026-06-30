@@ -596,7 +596,6 @@ export function mergePaymentsIntoParcelas(
           Number.isFinite(Number(pag.valor_parcela)) && Number(pag.valor_parcela) > 0
             ? Number(pag.valor_parcela)
             : p.valor_parcela,
-        data_vencimento: pag.data_vencimento?.slice(0, 10) || p.data_vencimento,
         valor_pago: Number(pag.valor_pago),
         data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
         payment_id: pag.id,
@@ -994,7 +993,6 @@ export async function getParcelasWithStatus(studentId: string): Promise<{ summar
           Number.isFinite(Number(pag.valor_parcela)) && Number(pag.valor_parcela) > 0
             ? Number(pag.valor_parcela)
             : p.valor_parcela,
-        data_vencimento: pag.data_vencimento?.slice(0, 10) || p.data_vencimento,
         valor_pago: Number(pag.valor_pago),
         data_pagamento: pag.data_pagamento?.slice(0, 10) ?? null,
         payment_id: pag.id,
@@ -1570,7 +1568,8 @@ export async function darBaixaEnrollmentViaApi(
   parcelaNumero: number,
   valorPago: number,
   dataPagamento: string,
-  valorParcela: number
+  valorParcela: number,
+  dataVencimentoParcela?: string
 ): Promise<DarBaixaApiResult> {
   const payload = {
     enrollmentId,
@@ -1579,6 +1578,7 @@ export async function darBaixaEnrollmentViaApi(
     valorPago,
     dataPagamento: dataPagamento.slice(0, 10),
     valorParcela,
+    dataVencimento: dataVencimentoParcela?.slice(0, 10) || undefined,
     requesterUserId: getCurrentUser()?.id || null,
   };
 
@@ -1625,11 +1625,14 @@ export async function darBaixaEnrollment(
   parcelaNumero: number,
   valorPago: number,
   dataPagamento: string,
-  valorParcela: number
+  valorParcela: number,
+  dataVencimentoParcela?: string
 ): Promise<boolean> {
   const enrollment = await getEnrollmentById(enrollmentId);
   if (!enrollment) return false;
-  const dataVenc = getParcelaVencimentoFromEnrollment(enrollment, parcelaNumero);
+  const dataVenc =
+    dataVencimentoParcela?.slice(0, 10) ||
+    getParcelaVencimentoFromEnrollment(enrollment, parcelaNumero);
   if (!dataVenc) return false;
   const res = await insertFinancePayment({
     student_id: studentId,
