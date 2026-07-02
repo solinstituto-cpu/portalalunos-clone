@@ -46,6 +46,7 @@ import { getClientFinanceProvider } from '../../lib/financeProvider';
 import { getAuthToken } from '../../lib/authToken';
 import { getCurrentUser, logGestaoAuditoria } from '../../lib/storage';
 import { supabase } from '../../lib/supabase';
+import { formatCpfBr, enrichStudentsWithCpf } from '../../lib/studentCpfLookup';
 import { getStudents, getCourses, getTurmas, getDisciplinas, getEnrollmentStatuses, getAllEnrollments, getFinancePaymentsForStudents, upsertStudentEnrollment, type StudentItem, type CourseItem, type StudentEnrollment, type TurmaItem, type DisciplinaItem, type EnrollmentStatus } from '../../lib/supabaseService';
 import { buildEnrollmentStatusNameMap, isEnrollmentStatusCanceled } from '../../lib/enrollmentLaunchFilter';
 
@@ -312,7 +313,8 @@ export default function FinanceiroAlunosPage() {
         getEnrollmentStatuses(),
         getAllEnrollments(),
       ]);
-      setStudents(list);
+      const enrichedList = await enrichStudentsWithCpf(list, allEnrollments);
+      setStudents(enrichedList);
       setCourses(courseList);
       setTurmas(turmaList);
       setDisciplinas(disciplinaList);
@@ -337,10 +339,10 @@ export default function FinanceiroAlunosPage() {
       const [overridesAll, exclusionsAll, allPayments] = await Promise.all([
         getParcelaOverridesBatch(allEnrollmentIds),
         getParcelaExclusionsBatch(allEnrollmentIds),
-        getFinancePaymentsForStudents(list.map((s) => s.id)),
+        getFinancePaymentsForStudents(enrichedList.map((s) => s.id)),
       ]);
       
-      for (const student of list) {
+      for (const student of enrichedList) {
         try {
           const enrollments = enrollmentsByStudent.get(student.id) ?? [];
           const enrollmentsWithFinanceData = enrollments.filter(
@@ -753,7 +755,8 @@ export default function FinanceiroAlunosPage() {
         'Financeiro alunos',
         `Importou baixas via CSV: ${result.ok} lançamento(s)${result.errors.length ? ` · ${result.errors.length} erro(s)` : ''}`
       );
-      setStudents(await getStudents());
+      const enrollmentHints = Array.from(allEnrollmentsByStudent.values()).flat();
+      setStudents(await enrichStudentsWithCpf(await getStudents(), enrollmentHints));
       if (selectedStudent && selectedEnrollment) {
         const { summary: s } = await getParcelasWithStatusByEnrollment(selectedEnrollment.id, selectedStudent.id);
         setSummary(s);
@@ -1398,9 +1401,7 @@ export default function FinanceiroAlunosPage() {
                     <div className="flex-1 min-w-0">
                       <h3 className={`font-bold truncate ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>{info.student.name}</h3>
                       <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                        {info.student.cpf 
-                          ? info.student.cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')
-                          : 'CPF não informado'}
+                        {formatCpfBr(info.student.cpf) || 'CPF não informado'}
                       </p>
                     </div>
                     {info.inadimplente && (

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { supabase } from '../../lib/supabase';
-import { getStudents, getCourses, getAllEnrollments, type StudentItem, type CourseItem } from '../../lib/supabaseService';
+import { getAllStudentUsers, getCourses, getAllEnrollments, type StudentUserItem, type CourseItem, type StudentEnrollment } from '../../lib/supabaseService';
 import {
   enrollmentProgramDisplayForId,
   getSchoolSettings,
@@ -17,10 +17,18 @@ function formatDate(s: string) {
   return new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
 }
 
+function formatCpf(cpf?: string): string {
+  if (!cpf) return '-';
+  const digits = cpf.replace(/\D/g, '');
+  if (digits.length !== 11) return cpf;
+  return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+}
+
 interface Recebimento {
   id: string;
   studentId: string;
   studentName: string;
+  studentCpf: string;
   courseName: string;
   programTypeId: string;
   programTypeLabel: string;
@@ -30,6 +38,132 @@ interface Recebimento {
   valorPago: number;
   dataPagamento: string;
   forma: string;
+}
+
+interface StudentLookupEntry {
+  name: string;
+  cpf?: string | null;
+}
+
+interface StudentLookup {
+  byKey: Map<string, StudentLookupEntry>;
+  studentIdToUserId: Map<string, string>;
+}
+
+async function loadStudentExtraCpfByUserId(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const pageSize = 1000;
+  let from = 0;
+  while (true) {
+    const { data, error } = await supabase
+      .from('student_extra_data')
+      .select('user_id, cpf')
+      .range(from, from + pageSize - 1);
+    if (error) {
+      console.error('Erro ao carregar CPF de student_extra_data:', error);
+      break;
+    }
+    const rows = data || [];
+    for (const row of rows) {
+      const userId = String((row as { user_id?: string }).user_id || '');
+      const cpf = String((row as { cpf?: string }).cpf || '').trim();
+      if (userId && cpf) map.set(userId, cpf);
+    }
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+  return map;
+}
+
+async function loadUsersCpfByIds(ids: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  const batchSize = 100;
+  for (let i = 0; i < unique.length; i += batchSize) {
+    const batch = unique.slice(i, i + batchSize);
+    const { data, error } = await supabase.from('users').select('id, cpf').in('id', batch);
+    if (error) {
+      console.error('Erro ao carregar CPF de users:', error);
+      continue;
+    }
+    for (const row of data || []) {
+      const id = String((row as { id?: string }).id || '');
+      const cpf = String((row as { cpf?: string }).cpf || '').trim();
+      if (id && cpf) map.set(id, cpf);
+    }
+  }
+  return map;
+}
+
+function buildStudentLookup(studentUsers: StudentUserItem[], extraCpfByUserId: Map<string, string>): StudentLookup {
+  const byKey = new Map<string, StudentLookupEntry>();
+  const studentIdToUserId = new Map<string, string>();
+
+  const resolveCpf = (student: StudentUserItem): string | null | undefined => {
+    const direct = student.cpf?.trim();
+    if (direct) return direct;
+    const userId = student.id;
+    const fromExtra = extraCpfByUserId.get(userId);
+    if (fromExtra) return fromExtra;
+    return null;
+  };
+
+  for (const s of studentUsers) {
+    const entry: StudentLookupEntry = { name: s.name, cpf: resolveCpf(s) };
+    byKey.set(s.id, entry);
+    if (s.student_id) {
+      byKey.set(s.student_id, entry);
+      studentIdToUserId.set(s.student_id, s.id);
+    }
+  }
+
+  return { byKey, studentIdToUserId };
+}
+
+function resolveCpfForKeys(
+  keys: string[],
+  entry: StudentLookupEntry | undefined,
+  lookup: StudentLookup,
+  extraCpfByUserId: Map<string, string>,
+  usersCpfById: Map<string, string>
+): string | null | undefined {
+  if (entry?.cpf?.trim()) return entry.cpf.trim();
+
+  for (const key of keys) {
+    const userId = lookup.studentIdToUserId.get(key) || key;
+    const fromExtra = extraCpfByUserId.get(userId);
+    if (fromExtra) return fromExtra;
+    const fromUser = usersCpfById.get(key) || usersCpfById.get(userId);
+    if (fromUser) return fromUser;
+  }
+  return null;
+}
+
+function resolveStudentForPayment(
+  paymentStudentId: string,
+  lookup: StudentLookup,
+  enrollments: StudentEnrollment[],
+  extraCpfByUserId: Map<string, string>,
+  usersCpfById: Map<string, string>
+): StudentLookupEntry {
+  const tryKeys = [paymentStudentId];
+  const enrollment = enrollments.find(
+    (e) => e.student_id === paymentStudentId || e.user_id === paymentStudentId
+  );
+  if (enrollment?.student_id) tryKeys.push(enrollment.student_id);
+  if (enrollment?.user_id) tryKeys.push(enrollment.user_id);
+
+  for (const key of tryKeys) {
+    const found = lookup.byKey.get(key);
+    if (found) {
+      const cpf = resolveCpfForKeys(tryKeys, found, lookup, extraCpfByUserId, usersCpfById);
+      return { name: found.name, cpf };
+    }
+  }
+
+  const cpf = resolveCpfForKeys(tryKeys, undefined, lookup, extraCpfByUserId, usersCpfById);
+
+  return { name: 'Aluno', cpf };
 }
 
 export default function RecebimentosPage() {
@@ -53,16 +187,17 @@ export default function RecebimentosPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [students, coursesData, enrollments, schoolSettings] = await Promise.all([
-        getStudents(),
+      const [studentUsers, coursesData, enrollments, schoolSettings, extraCpfByUserId] = await Promise.all([
+        getAllStudentUsers(),
         getCourses(),
         getAllEnrollments(),
         getSchoolSettings(),
+        loadStudentExtraCpfByUserId(),
       ]);
       const types = resolveEnrollmentProgramTypes(schoolSettings);
       setProgramTypes(types);
       setCourses(coursesData);
-      const studentMap = new Map(students.map(s => [s.id, s]));
+      const studentLookup = buildStudentLookup(studentUsers, extraCpfByUserId);
       const courseMap = new Map(coursesData.map(c => [c.id, c.name]));
       const enrollmentToCourse = new Map(enrollments.map(e => [e.id, e.course_id || '']));
       const enrollmentToProgram = new Map(
@@ -86,6 +221,16 @@ export default function RecebimentosPage() {
         .select('*')
         .order('data_pagamento', { ascending: false });
 
+      const paymentStudentIds = Array.from(
+        new Set((payments || []).map((p: { student_id: string }) => p.student_id).filter(Boolean))
+      );
+      const linkedUserIds = paymentStudentIds
+        .map((id) => studentLookup.studentIdToUserId.get(id))
+        .filter((id): id is string => Boolean(id));
+      const usersCpfById = await loadUsersCpfByIds(
+        Array.from(new Set([...paymentStudentIds, ...linkedUserIds]))
+      );
+
       const { data: pixPaid } = await supabase.from('pix_charges').select('student_id, parcela_numero, paid_at').eq('status', 'paid');
       const { data: boletoPaid } = await supabase.from('boleto_charges').select('student_id, parcela_numero, paid_at').eq('status', 'paid');
 
@@ -93,17 +238,39 @@ export default function RecebimentosPage() {
       const boletoMap = new Map((boletoPaid || []).map(p => [`${p.student_id}-${p.parcela_numero}`, 'Boleto']));
 
       const recebimentos: Recebimento[] = (payments || []).map((p: any) => {
-        const student = studentMap.get(p.student_id);
+        const student = resolveStudentForPayment(
+          p.student_id,
+          studentLookup,
+          enrollments,
+          extraCpfByUserId,
+          usersCpfById
+        );
         const key = `${p.student_id}-${p.parcela_numero}`;
         const forma = pixMap.get(key) || boletoMap.get(key) || 'Manual';
-        const courseId = p.enrollment_id ? enrollmentToCourse.get(p.enrollment_id) : (student as StudentItem | undefined)?.course_id;
+        const enrollmentCourseId = p.enrollment_id
+          ? enrollmentToCourse.get(p.enrollment_id)
+          : undefined;
+        const matchedEnrollment = enrollments.find(
+          (e) =>
+            e.id === p.enrollment_id ||
+            e.student_id === p.student_id ||
+            e.user_id === p.student_id
+        );
+        const courseId =
+          enrollmentCourseId ||
+          matchedEnrollment?.course_id ||
+          studentUsers.find(
+            (s) => s.id === p.student_id || s.student_id === p.student_id
+          )?.course_id ||
+          undefined;
         const courseName = courseId ? (courseMap.get(courseId) || '-') : '-';
         const programTypeId = resolveProgramType(p, courseId || undefined);
         const programDisplay = enrollmentProgramDisplayForId(programTypeId, types);
         return {
           id: p.id,
           studentId: p.student_id,
-          studentName: student?.name || 'Aluno',
+          studentName: student.name || 'Aluno',
+          studentCpf: formatCpf(student.cpf ?? undefined),
           courseName,
           programTypeId,
           programTypeLabel: programDisplay.label,
@@ -138,9 +305,9 @@ export default function RecebimentosPage() {
 
   const exportCSV = () => {
     const BOM = '\uFEFF';
-    const headers = ['Data pagamento', 'Aluno', 'Curso', 'Tipo de curso', 'Parcela', 'Valor parcela', 'Valor pago', 'Forma'];
+    const headers = ['Data pagamento', 'Aluno', 'CPF', 'Curso', 'Tipo de curso', 'Parcela', 'Valor parcela', 'Valor pago', 'Forma'];
     const rows = filtered.map(r => [
-      formatDate(r.dataPagamento), r.studentName, r.courseName, r.programTypeLabel,
+      formatDate(r.dataPagamento), r.studentName, r.studentCpf, r.courseName, r.programTypeLabel,
       `#${r.parcela}`, r.valorParcela.toFixed(2).replace('.', ','),
       r.valorPago.toFixed(2).replace('.', ','), r.forma,
     ]);
@@ -217,6 +384,7 @@ export default function RecebimentosPage() {
                 <tr className={isDark ? 'bg-gray-700/50' : 'bg-gray-50'}>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Data</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Aluno</th>
+                  <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>CPF</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Curso</th>
                   <th className={`px-4 py-3 text-left text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Tipo de curso</th>
                   <th className={`px-4 py-3 text-center text-xs font-medium ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Parcela</th>
@@ -229,6 +397,7 @@ export default function RecebimentosPage() {
                   <tr key={r.id} className={isDark ? 'hover:bg-gray-700/50' : 'hover:bg-gray-50'}>
                     <td className={`px-4 py-3 text-sm ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{formatDate(r.dataPagamento)}</td>
                     <td className={`px-4 py-3 text-sm font-medium ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>{r.studentName}</td>
+                    <td className={`px-4 py-3 text-sm font-mono whitespace-nowrap ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{r.studentCpf}</td>
                     <td className={`px-4 py-3 text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{r.courseName}</td>
                     <td className="px-4 py-3 text-sm">
                       <span
@@ -256,7 +425,7 @@ export default function RecebimentosPage() {
               </tbody>
               <tfoot>
                 <tr className={isDark ? 'bg-gray-700/30' : 'bg-gray-50'}>
-                  <td colSpan={6} className={`px-4 py-3 text-right text-sm font-semibold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Total:</td>
+                  <td colSpan={7} className={`px-4 py-3 text-right text-sm font-semibold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>Total:</td>
                   <td className="px-4 py-3 text-right text-sm font-bold text-green-600">{formatCurrency(totalRecebido)}</td>
                 </tr>
               </tfoot>

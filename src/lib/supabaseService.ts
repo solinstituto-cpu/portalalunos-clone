@@ -607,16 +607,19 @@ export async function deleteTeacher(id: string): Promise<boolean> {
 // =============================================================================
 
 export async function getStudents(): Promise<StudentItem[]> {
-  return fetchAllWithPagination<StudentItem>(
+  const { enrichStudentsWithCpf } = await import('./studentCpfLookup');
+  const list = await fetchAllWithPagination<StudentItem>(
     'students',
     '*',
     'name',
     true
   );
+  return enrichStudentsWithCpf(list);
 }
 
 /** Retorna um aluno por id (para edição de perfil/contrato). */
 export async function getStudent(id: string): Promise<StudentItem | null> {
+  const { enrichStudentWithCpf } = await import('./studentCpfLookup');
   const { data, error } = await supabase
     .from('students')
     .select('*')
@@ -626,7 +629,19 @@ export async function getStudent(id: string): Promise<StudentItem | null> {
     console.error('Erro ao carregar aluno:', error);
     return null;
   }
-  return data;
+  if (!data) {
+    const { data: byUser, error: errUser } = await supabase
+      .from('students')
+      .select('*')
+      .eq('user_id', id)
+      .maybeSingle();
+    if (errUser) {
+      console.error('Erro ao carregar aluno por user_id:', errUser);
+      return null;
+    }
+    return enrichStudentWithCpf(byUser as StudentItem | null);
+  }
+  return enrichStudentWithCpf(data as StudentItem);
 }
 
 /** Alunos — fonte única: tabela students (listagem, Ver como aluno, portal). */
@@ -733,11 +748,13 @@ export async function getAllStudentUsers(): Promise<StudentUserItem[]> {
   if (userIds.length === 0) return mapped;
   const usersData = await getUsersByIdsInBatches(userIds);
   const userById = new Map((usersData || []).map((u: { id: string; cpf?: string | null; phone?: string | null }) => [u.id, u]));
+  const { loadStudentExtraCpfByUserId } = await import('./studentCpfLookup');
+  const extraCpfByUserId = await loadStudentExtraCpfByUserId();
   return mapped.map((m) => {
     const u = userById.get(m.id);
     return {
       ...m,
-      cpf: m.cpf ?? u?.cpf ?? null,
+      cpf: m.cpf ?? u?.cpf ?? extraCpfByUserId.get(m.id) ?? null,
       phone: m.phone ?? u?.phone ?? null,
     };
   });
