@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { markMercadoPagoBankChargePaid, markSantanderBankChargePaid } from './bankChargesDb.js';
+import { syncFinancePaymentToCashbox, type FinanceBaixaOrigem } from './financeCashbox.js';
 
 export type ChargeSettlementRow = {
   id: string;
@@ -37,7 +38,8 @@ export async function applyFinancePaymentBaixa(
   supabase: SupabaseClient,
   charge: Pick<ChargeSettlementRow, 'student_id' | 'enrollment_id' | 'parcela_numero' | 'valor' | 'data_vencimento'>,
   paidAtIso: string,
-  valorPago?: number
+  valorPago?: number,
+  opts?: { baixaOrigem?: FinanceBaixaOrigem; paymentMethod?: string }
 ): Promise<{ applied: boolean; alreadyPaid: boolean }> {
   let payQuery = supabase
     .from('student_finance_payments')
@@ -53,19 +55,41 @@ export async function applyFinancePaymentBaixa(
   if (existing) return { applied: false, alreadyPaid: true };
 
   const paidValue = valorPago != null && valorPago > 0 ? valorPago : Number(charge.valor);
-  const { error } = await supabase.from('student_finance_payments').insert({
-    student_id: charge.student_id,
-    enrollment_id: charge.enrollment_id ?? null,
-    parcela_numero: charge.parcela_numero,
-    valor_parcela: Number(charge.valor),
-    valor_pago: paidValue,
-    data_vencimento: String(charge.data_vencimento || '').slice(0, 10) || paidAtIso.slice(0, 10),
-    data_pagamento: paidAtIso.slice(0, 10),
-  });
+  const baixaOrigem = opts?.baixaOrigem ?? 'pix';
+  const paymentMethod = opts?.paymentMethod ?? (baixaOrigem === 'boleto' ? 'transferencia' : baixaOrigem);
+  const { data: inserted, error } = await supabase
+    .from('student_finance_payments')
+    .insert({
+      student_id: charge.student_id,
+      enrollment_id: charge.enrollment_id ?? null,
+      parcela_numero: charge.parcela_numero,
+      valor_parcela: Number(charge.valor),
+      valor_pago: paidValue,
+      data_vencimento: String(charge.data_vencimento || '').slice(0, 10) || paidAtIso.slice(0, 10),
+      data_pagamento: paidAtIso.slice(0, 10),
+      payment_method: paymentMethod,
+      baixa_origem: baixaOrigem,
+    })
+    .select('id, student_id, enrollment_id, parcela_numero, valor_pago, payment_method, data_pagamento')
+    .single();
   if (error) {
     console.error('[financeSettlement] insert payment:', error.message);
     return { applied: false, alreadyPaid: false };
   }
+
+  if (inserted?.id) {
+    await syncFinancePaymentToCashbox(supabase, {
+      paymentId: inserted.id,
+      studentId: inserted.student_id,
+      parcelaNumero: inserted.parcela_numero,
+      valorPago: Number(inserted.valor_pago),
+      paymentMethod: String(inserted.payment_method || paymentMethod),
+      baixaOrigem,
+      dataPagamento: String(inserted.data_pagamento || paidAtIso).slice(0, 10),
+      enrollmentId: inserted.enrollment_id ?? charge.enrollment_id ?? null,
+    });
+  }
+
   return { applied: true, alreadyPaid: false };
 }
 
@@ -86,11 +110,12 @@ export async function settleBoletoChargeRecord(
     else await markMercadoPagoBankChargePaid(supabase, charge.txid, now);
   }
 
-  const baixa = await applyFinancePaymentBaixa(supabase, charge, now, valorPago);
+  const baixa = await applyFinancePaymentBaixa(supabase, charge, now, valorPago, {
+    baixaOrigem: 'boleto',
+    paymentMethod: 'transferencia',
+  });
   return { ok: true, alreadyPaid: baixa.alreadyPaid };
 }
-
-export async function settlePixChargeRecord(
   supabase: SupabaseClient,
   charge: ChargeSettlementRow,
   paidAtIso: string,
@@ -103,11 +128,12 @@ export async function settlePixChargeRecord(
 
   if (charge.txid) await markSantanderBankChargePaid(supabase, charge.txid, now);
 
-  const baixa = await applyFinancePaymentBaixa(supabase, charge, now, valorPago);
+  const baixa = await applyFinancePaymentBaixa(supabase, charge, now, valorPago, {
+    baixaOrigem: 'pix',
+    paymentMethod: 'pix',
+  });
   return { ok: true, alreadyPaid: baixa.alreadyPaid };
 }
-
-async function findPendingBoletoByRef(
   supabase: SupabaseClient,
   ref: string
 ): Promise<ChargeSettlementRow | null> {

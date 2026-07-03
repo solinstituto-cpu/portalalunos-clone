@@ -51,7 +51,10 @@ import {
   DEFAULT_MODALIDADES,
   type StudentForDocument,
   type EnrollmentOption,
-  type DocumentContext
+  type DocumentContext,
+  getEnrollmentOptionKey,
+  formatEnrollmentOptionLabel,
+  findEnrollmentOption,
 } from '../services/documentService';
 
 import { 
@@ -243,7 +246,11 @@ export default function DocumentosPage() {
   });
 
   const docContext: DocumentContext | undefined = selectedEnrollment
-    ? { course_id: selectedEnrollment.course_id, turma_id: selectedEnrollment.turma_id }
+    ? {
+        course_id: selectedEnrollment.course_id,
+        turma_id: selectedEnrollment.turma_id,
+        enrollment_id: selectedEnrollment.enrollment_id,
+      }
     : undefined;
 
   async function handleGeneratePreview(docType: DocumentType) {
@@ -903,21 +910,18 @@ export default function DocumentosPage() {
                       Curso/Turma para o documento
                     </label>
                     <select
-                      value={selectedEnrollment ? `${selectedEnrollment.course_id}|${selectedEnrollment.turma_id}` : ''}
+                      value={selectedEnrollment ? getEnrollmentOptionKey(selectedEnrollment) : ''}
                       onChange={(e) => {
                         const v = e.target.value;
                         if (!v) return;
-                        const [course_id, turma_id] = v.split('|');
-                        const opt = selectedStudent.enrollments?.find(
-                          (e) => e.course_id === course_id && e.turma_id === turma_id
-                        );
+                        const opt = findEnrollmentOption(selectedStudent.enrollments || [], v);
                         if (opt) setSelectedEnrollment(opt);
                       }}
                       className="w-full max-w-md px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white text-gray-900"
                     >
                       {selectedStudent.enrollments.map((en) => (
-                        <option key={`${en.course_id}-${en.turma_id}`} value={`${en.course_id}|${en.turma_id}`}>
-                          {en.course_name} — {en.turma_name}
+                        <option key={getEnrollmentOptionKey(en)} value={getEnrollmentOptionKey(en)}>
+                          {formatEnrollmentOptionLabel(en)}
                         </option>
                       ))}
                     </select>

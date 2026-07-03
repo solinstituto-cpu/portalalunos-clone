@@ -541,10 +541,14 @@ export async function getGeneratedDocuments(studentId?: string): Promise<Generat
 // =============================================
 
 export interface EnrollmentOption {
+  /** ID em student_enrollments (quando há mais de uma matrícula no mesmo curso/turma). */
+  enrollment_id?: string;
   course_id: string;
   course_name: string;
   turma_id: string;
   turma_name: string;
+  /** Disciplinas ou matricula_curso — exibido no seletor para distinguir contratos. */
+  subtitle?: string;
 }
 
 export interface StudentForDocument {
@@ -628,7 +632,7 @@ export async function getStudentsForDocuments(): Promise<StudentForDocument[]> {
     const allDiscDoc = (disciplinasDoc as SupabaseDisciplina[] | null) || [];
     const { data: enrollments } = await supabase
       .from('student_enrollments')
-      .select('user_id, student_id, course_id, turma_id, matricula_curso, disciplina_ids');
+      .select('id, user_id, student_id, course_id, turma_id, matricula_curso, disciplina_ids');
     const coursesList = (courses as SupabaseCourse[] | null) || [];
     const turmasList = (turmas as SupabaseTurma[] | null) || [];
 
@@ -670,7 +674,8 @@ export async function getStudentsForDocuments(): Promise<StudentForDocument[]> {
         .filter((e: { user_id?: string | null; student_id?: string | null; course_id?: string | null; turma_id?: string | null }) =>
           e.course_id && e.turma_id && (e.user_id === uid || e.student_id === (s?.id || uid))
         )
-        .map((e: { course_id: string; turma_id: string; matricula_curso?: string | null; disciplina_ids?: unknown }) => ({
+        .map((e: { id: string; course_id: string; turma_id: string; matricula_curso?: string | null; disciplina_ids?: unknown }) => ({
+          enrollment_id: e.id,
           course_id: e.course_id,
           course_name: resolveDocumentCourseNameFromEnrollment({
             student: studentItem,
@@ -685,10 +690,13 @@ export async function getStudentsForDocuments(): Promise<StudentForDocument[]> {
           }),
           turma_id: e.turma_id,
           turma_name: turmasList.find((t: SupabaseTurma) => t.id === e.turma_id)?.name || '-',
+          subtitle: buildEnrollmentOptionSubtitle(e, allDiscDoc),
         }));
-      const mergedEnrollments = [...fromPrimary, ...fromArrays, ...fromEnrollments]
-        .filter((e) => e.course_id && e.turma_id)
-        .filter((e, index, arr) => arr.findIndex((x) => x.course_id === e.course_id && x.turma_id === e.turma_id) === index);
+      const mergedEnrollments = mergeEnrollmentOptionsForDocuments([
+        ...fromPrimary,
+        ...fromArrays,
+        ...fromEnrollments,
+      ]);
 
       const extra = (extraData as StudentExtraData[] | null)?.find((e: StudentExtraData) => e.user_id === uid);
       return {
@@ -867,11 +875,81 @@ export function resolveDocumentCourseNameFromEnrollment(args: {
   return course?.name || 'Não informado';
 }
 
+function buildEnrollmentOptionSubtitle(
+  enrollment: { matricula_curso?: string | null; disciplina_ids?: unknown },
+  allDisciplinas: SupabaseDisciplina[]
+): string | undefined {
+  const matriculaCurso = String(enrollment.matricula_curso ?? '').trim();
+  if (matriculaCurso) return matriculaCurso;
+  const ids = Array.isArray(enrollment.disciplina_ids)
+    ? (enrollment.disciplina_ids as string[]).filter(Boolean)
+    : [];
+  if (!ids.length) return undefined;
+  const names = ids
+    .map((id) => allDisciplinas.find((d) => d.id === id)?.name)
+    .filter((name): name is string => Boolean(name));
+  return names.length ? names.join(', ') : undefined;
+}
+
+/** Mantém todas as matrículas com enrollment_id; legado (arrays) só preenche lacunas. */
+export function mergeEnrollmentOptionsForDocuments(options: EnrollmentOption[]): EnrollmentOption[] {
+  const valid = options.filter((e) => e.course_id && e.turma_id);
+  const withEnrollmentId = valid.filter((e) => e.enrollment_id);
+  const withoutEnrollmentId = valid.filter((e) => !e.enrollment_id);
+
+  const keysCoveredByEnrollment = new Set(
+    withEnrollmentId.map((e) => `${e.course_id}|${e.turma_id}`)
+  );
+
+  const uniqueWithId = withEnrollmentId.filter(
+    (e, i, arr) => arr.findIndex((x) => x.enrollment_id === e.enrollment_id) === i
+  );
+
+  const legacy = withoutEnrollmentId.filter((e, i, arr) => {
+    if (keysCoveredByEnrollment.has(`${e.course_id}|${e.turma_id}`)) return false;
+    return arr.findIndex((x) => x.course_id === e.course_id && x.turma_id === e.turma_id) === i;
+  });
+
+  return [...uniqueWithId, ...legacy];
+}
+
+export function getEnrollmentOptionKey(enrollment: EnrollmentOption): string {
+  return enrollment.enrollment_id || `${enrollment.course_id}|${enrollment.turma_id}`;
+}
+
+export function formatEnrollmentOptionLabel(enrollment: EnrollmentOption): string {
+  const base = `${enrollment.course_name} — ${enrollment.turma_name}`;
+  return enrollment.subtitle ? `${base} (${enrollment.subtitle})` : base;
+}
+
+export function findEnrollmentOption(
+  enrollments: EnrollmentOption[],
+  key: string
+): EnrollmentOption | undefined {
+  return enrollments.find(
+    (e) => e.enrollment_id === key || `${e.course_id}|${e.turma_id}` === key
+  );
+}
+
 export async function fetchEnrollmentMiniForDocuments(
   studentId: string,
   courseId: string | undefined,
-  turmaId: string | undefined
+  turmaId: string | undefined,
+  enrollmentId?: string
 ): Promise<EnrollmentMiniDoc | null> {
+  if (enrollmentId) {
+    const { data } = await supabase
+      .from('student_enrollments')
+      .select('matricula_curso, disciplina_ids')
+      .eq('id', enrollmentId)
+      .maybeSingle();
+    if (!data) return null;
+    const row = data as { matricula_curso?: string | null; disciplina_ids?: unknown };
+    return {
+      matricula_curso: row.matricula_curso ?? null,
+      disciplina_ids: Array.isArray(row.disciplina_ids) ? (row.disciplina_ids as string[]) : [],
+    };
+  }
   if (!courseId || !turmaId) return null;
   const { data } = await supabase
     .from('student_enrollments')
@@ -953,7 +1031,7 @@ function buildStudentFullAddress(extraData: StudentExtraData | null, user: Recor
 // MONTAR DADOS PARA CADA TIPO DE DOCUMENTO
 // =============================================
 
-export type DocumentContext = { course_id?: string; turma_id?: string } | null;
+export type DocumentContext = { course_id?: string; turma_id?: string; enrollment_id?: string } | null;
 
 export async function buildCarteirinhaData(studentId: string, context?: DocumentContext): Promise<CarteirinhaData | null> {
   const { data: user } = await supabase
@@ -975,7 +1053,7 @@ export async function buildCarteirinhaData(studentId: string, context?: Document
   const turmaId = context?.turma_id ?? user.turma_id;
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
-  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -1025,7 +1103,7 @@ export async function buildBoletimData(studentId: string, period?: string, conte
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
 
   const student = await getStudent(studentId);
-  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -1203,7 +1281,7 @@ export async function buildHistoricoData(studentId: string, context?: DocumentCo
   const turmaId = context?.turma_id ?? user.turma_id;
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
   const student = await getStudent(studentId);
-  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -1386,7 +1464,7 @@ export async function buildDeclaracaoMatriculaPosData(
   }
 
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
-  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -1472,7 +1550,7 @@ export async function buildDeclaracaoData(studentId: string, context?: DocumentC
   const school = await getSchoolSettings();
   const student = await getStudent(studentId);
   const { data: allDiscDecl } = await supabase.from('disciplinas').select('*');
-  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -1524,7 +1602,7 @@ export async function buildAtestadoData(studentId: string, context?: DocumentCon
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
   const student = await getStudent(studentId);
   const { data: allDiscAtest } = await supabase.from('disciplinas').select('*');
-  const enrollmentMiniAtest = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniAtest = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayNameAtest = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -1730,7 +1808,18 @@ export async function buildContratoData(studentId: string, modalidade: string, c
     disciplina_ids?: string[];
   } | null = null;
   
-  if (courseId && turmaId) {
+  if (context?.enrollment_id) {
+    const { data: enrollmentData } = await supabase
+      .from('student_enrollments')
+      .select(
+        'num_parcelas, data_inicio_prevista, data_vencimento, dia_vencimento_parcelas, enrollment_program_type, enrollment_attendance_type, valor_sem_desconto, valor_com_desconto, valor_matricula, duracao_meses, numero_semestres, quantidade_aulas, vendido_por, matricula_curso, disciplina_ids'
+      )
+      .eq('id', context.enrollment_id)
+      .maybeSingle();
+    if (enrollmentData) {
+      enrollment = enrollmentData;
+    }
+  } else if (courseId && turmaId) {
     const { data: enrollmentData } = await supabase
       .from('student_enrollments')
       .select(
@@ -2059,7 +2148,7 @@ export async function buildTermoQuitacaoData(studentId: string, context?: Docume
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
 
   const { data: allDiscTermo } = await supabase.from('disciplinas').select('*');
-  const enrollmentMiniTermo = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniTermo = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayNameTermo = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -2174,7 +2263,7 @@ async function buildRequerimentoCancelamentoCore(
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
 
   const { data: allDiscReq } = await supabase.from('disciplinas').select('*');
-  const enrollmentMiniReq = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniReq = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -2285,7 +2374,7 @@ export async function buildTermoTrancamentoData(
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
 
   const { data: allDisc } = await supabase.from('disciplinas').select('*');
-  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMini = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({
     student,
     courseId,
@@ -2346,7 +2435,7 @@ export async function buildAutorizacaoImagemData(studentId: string, context?: Do
   const turmaId = context?.turma_id ?? user.turma_id;
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
   const studentAut = await getStudent(studentId);
-  const enrollmentMiniAut = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniAut = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayNameAut = resolveDocumentCourseNameFromEnrollment({
     student: studentAut,
     courseId,
@@ -2398,7 +2487,7 @@ export async function buildDeclaracaoConclusaoData(studentId: string, context?: 
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
   const studentDc = await getStudent(studentId);
-  const enrollmentMiniDc = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniDc = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
 
   // Calcular carga horária total do curso
   let courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
@@ -2484,7 +2573,7 @@ export async function buildCertificadoConclusaoData(studentId: string, context?:
   const course = (courses as SupabaseCourse[] | null)?.find((c: SupabaseCourse) => c.id === courseId);
   const turma = (turmas as SupabaseTurma[] | null)?.find((t: SupabaseTurma) => t.id === turmaId);
   const studentCert = await getStudent(studentId);
-  const enrollmentMiniCert = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniCert = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
 
   let courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
     (d: SupabaseDisciplina) => d.course_id === courseId
@@ -2643,7 +2732,7 @@ export async function buildPlanoEstudosData(studentId: string, context?: Documen
     .or(`student_id.eq.${studentIdForAttendance},user_id.eq.${studentId}`);
 
   const studentPlano = await getStudent(studentId);
-  const enrollmentMiniPlano = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniPlano = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   let courseDisciplinas = (allDisciplinas as SupabaseDisciplina[] | null)?.filter(
     (d: SupabaseDisciplina) => d.course_id === courseId
   ) || [];
@@ -2798,7 +2887,7 @@ export async function buildFichaCadastralData(studentId: string, context?: Docum
 
   const studentFc = await getStudent(studentId);
   const { data: allDiscFc } = await supabase.from('disciplinas').select('*');
-  const enrollmentMiniFc = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId);
+  const enrollmentMiniFc = await fetchEnrollmentMiniForDocuments(studentId, courseId, turmaId, context?.enrollment_id);
   const courseDisplayNameFc = resolveDocumentCourseNameFromEnrollment({
     student: studentFc,
     courseId,

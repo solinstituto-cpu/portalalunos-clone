@@ -922,7 +922,7 @@ export default function CashboxPage() {
                   </td>
                   {canDeleteMovements && (
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                      {(movement.category === 'Consultas' || movement.category === 'Venda de produtos') ? (
+                      {(movement.category === 'Consultas' || movement.category === 'Venda de produtos' || movement.category === 'Mensalidades') ? (
                         <span className="text-gray-400 text-xs" title="Gerada automaticamente pelo sistema">Via Sistema</span>
                       ) : (
                         <button
@@ -993,7 +993,7 @@ export default function CashboxPage() {
                 
                 {canDeleteMovements && (
                   <div className="flex justify-end pt-2">
-                    {(movement.category === 'Consultas' || movement.category === 'Venda de produtos') ? (
+                    {(movement.category === 'Consultas' || movement.category === 'Venda de produtos' || movement.category === 'Mensalidades') ? (
                       <span className="text-gray-400 text-xs">Via Sistema</span>
                     ) : (
                       <button

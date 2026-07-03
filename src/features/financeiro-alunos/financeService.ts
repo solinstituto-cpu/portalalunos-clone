@@ -1076,7 +1076,8 @@ export async function extornarBaixaEnrollmentViaApi(
   enrollmentId: string,
   studentId: string,
   parcelaNumero: number,
-  paymentId?: string | null
+  paymentId?: string | null,
+  studentName?: string
 ): Promise<ExtornarBaixaApiResult> {
   const payload = {
     action: 'extornar-baixa',
@@ -1084,6 +1085,7 @@ export async function extornarBaixaEnrollmentViaApi(
     studentId,
     parcelaNumero,
     paymentId: paymentId || null,
+    studentName: studentName || null,
     requesterUserId: getCurrentUser()?.id || null,
   };
 
@@ -1136,7 +1138,8 @@ export async function extornarBaixaEnrollment(params: {
     params.enrollmentId,
     params.studentId,
     params.parcelaNumero,
-    params.paymentId
+    params.paymentId,
+    params.studentName
   );
   if (!apiResult.ok) {
     return {
@@ -1569,7 +1572,8 @@ export async function darBaixaEnrollmentViaApi(
   valorPago: number,
   dataPagamento: string,
   valorParcela: number,
-  dataVencimentoParcela?: string
+  dataVencimentoParcela?: string,
+  paymentMethod?: string
 ): Promise<DarBaixaApiResult> {
   const payload = {
     enrollmentId,
@@ -1579,6 +1583,7 @@ export async function darBaixaEnrollmentViaApi(
     dataPagamento: dataPagamento.slice(0, 10),
     valorParcela,
     dataVencimento: dataVencimentoParcela?.slice(0, 10) || undefined,
+    paymentMethod: paymentMethod || 'dinheiro',
     requesterUserId: getCurrentUser()?.id || null,
   };
 

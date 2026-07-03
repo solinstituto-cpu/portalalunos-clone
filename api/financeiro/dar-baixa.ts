@@ -11,6 +11,11 @@ import { syncBoletoChargesAfterManualBaixa } from '../../server/lib/financeSettl
 import { loadSantanderConfig } from '../../server/lib/santander/config.js';
 import { syncPendingBoletoPaymentsWithBank } from '../../server/lib/santander/syncBoletoPayments.js';
 import { resolveParcelaDataVencimento } from '../../server/lib/parcelaChargeAdjust.js';
+import {
+  normalizeFinancePaymentMethod,
+  syncFinanceEstornoToCashbox,
+  syncFinancePaymentToCashbox,
+} from '../../server/lib/financeCashbox.js';
 
 export const config = { maxDuration: 60 };
 
@@ -152,6 +157,7 @@ async function handleExtornarBaixa(
     parcelaNumero?: number;
     paymentId?: string | null;
     requesterUserId?: string | null;
+    studentName?: string | null;
   }
 ): Promise<Response> {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -183,6 +189,13 @@ async function handleExtornarBaixa(
     return withCors(req, { error: 'Pagamento não encontrado para esta matrícula/parcela.' }, 404);
   }
 
+  const targetId = targets[0].id;
+  const { data: paymentRow } = await supabase
+    .from('student_finance_payments')
+    .select('id, valor_pago, payment_method, data_pagamento')
+    .eq('id', targetId)
+    .maybeSingle();
+
   const ids = targets.map((t) => t.id);
   const { data: deleted, error: deleteErr } = await supabase
     .from('student_finance_payments')
@@ -195,6 +208,20 @@ async function handleExtornarBaixa(
   }
   if (!deleted?.length) {
     return withCors(req, { error: 'Nenhum registro foi removido (verifique permissões da API).' }, 404);
+  }
+
+  if (paymentRow) {
+    await syncFinanceEstornoToCashbox(supabase, {
+      paymentId: targetId,
+      studentId,
+      studentName: body.studentName || undefined,
+      parcelaNumero: Math.trunc(Number(parcelaNumero)),
+      valorPago: Number((paymentRow as { valor_pago?: number }).valor_pago),
+      paymentMethod: (paymentRow as { payment_method?: string }).payment_method,
+      dataPagamentoOriginal: (paymentRow as { data_pagamento?: string }).data_pagamento,
+      requesterUserId: body.requesterUserId,
+      enrollmentId,
+    });
   }
 
   return withCors(req, { ok: true, deletedIds: deleted.map((d) => d.id) });
@@ -254,8 +281,10 @@ export async function POST(req: Request): Promise<Response> {
     dataPagamento?: string;
     valorParcela?: number;
     dataVencimento?: string;
+    paymentMethod?: string;
     paymentId?: string | null;
     requesterUserId?: string | null;
+    studentName?: string | null;
   };
   try {
     body = await req.json();
@@ -290,12 +319,24 @@ export async function POST(req: Request): Promise<Response> {
     return handleExtornarBaixa(req, supabaseUrl, supabaseKey, body);
   }
 
-  const { enrollmentId, studentId, parcelaNumero, valorPago, dataPagamento, valorParcela, dataVencimento: dataVencimentoInformada } = body;
+  const {
+    enrollmentId,
+    studentId,
+    parcelaNumero,
+    valorPago,
+    dataPagamento,
+    valorParcela,
+    dataVencimento: dataVencimentoInformada,
+    paymentMethod,
+    requesterUserId,
+  } = body;
   if (!studentId || parcelaNumero == null || valorPago == null || !dataPagamento || valorParcela == null) {
     return withCors(req, {
       error: 'Campos obrigatórios: studentId, parcelaNumero, valorPago, dataPagamento, valorParcela',
     }, 400);
   }
+
+  const normalizedPaymentMethod = normalizeFinancePaymentMethod(paymentMethod);
 
   const supabase = createClient(supabaseUrl, supabaseKey);
   const fromClient = String(dataVencimentoInformada || '').slice(0, 10);
@@ -336,18 +377,42 @@ export async function POST(req: Request): Promise<Response> {
     valor_pago: Number(valorPago),
     data_vencimento: dataVencimento,
     data_pagamento: String(dataPagamento).slice(0, 10),
+    payment_method: normalizedPaymentMethod,
+    baixa_origem: 'manual',
   };
   if (enrollmentId) insertPayload.enrollment_id = enrollmentId;
 
   const { data, error } = await supabase
     .from('student_finance_payments')
     .upsert(insertPayload, { onConflict: 'student_id,enrollment_id,parcela_numero' })
-    .select()
+    .select('id, student_id, enrollment_id, parcela_numero, valor_pago, payment_method, data_pagamento')
     .single();
 
   if (error) {
     return withCors(req, { error: error.message || 'Erro ao registrar baixa' }, 500);
   }
+
+  const payment = data as {
+    id: string;
+    student_id: string;
+    enrollment_id?: string | null;
+    parcela_numero: number;
+    valor_pago: number;
+    payment_method?: string;
+    data_pagamento: string;
+  };
+
+  await syncFinancePaymentToCashbox(supabase, {
+    paymentId: payment.id,
+    studentId: payment.student_id,
+    parcelaNumero: payment.parcela_numero,
+    valorPago: Number(valorPago),
+    paymentMethod: String(payment.payment_method || normalizedPaymentMethod),
+    baixaOrigem: 'manual',
+    dataPagamento: String(dataPagamento).slice(0, 10),
+    requesterUserId: requesterUserId || null,
+    enrollmentId: payment.enrollment_id || enrollmentId || null,
+  });
 
   await syncBoletoChargesAfterManualBaixa(
     supabase,

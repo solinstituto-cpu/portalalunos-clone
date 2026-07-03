@@ -139,7 +139,8 @@ export async function buildDocumentMergeVariables(
   const enrollmentMini = await fetchEnrollmentMiniForDocuments(
     studentId,
     resolvedCourseId,
-    resolvedTurmaId
+    resolvedTurmaId,
+    context?.enrollment_id
   );
 
   const courseDisplayName = resolveDocumentCourseNameFromEnrollment({

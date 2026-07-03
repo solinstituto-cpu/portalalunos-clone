@@ -27,8 +27,13 @@ import {
 } from '../services/documentMergeService';
 import { fillWordTemplate, downloadBlob } from '../services/wordTemplateService';
 import type { DocumentContext, StudentForDocument, EnrollmentOption } from '../services/documentService';
+import {
+  getEnrollmentOptionKey,
+  formatEnrollmentOptionLabel,
+  findEnrollmentOption,
+  saveGeneratedDocument,
+} from '../services/documentService';
 import { GenericCategoryDocumentTemplate } from '../templates';
-import { saveGeneratedDocument } from '../services/documentService';
 import { getCurrentUser } from '../../../lib/storage';
 
 type Step = 'category' | 'context' | 'fields' | 'preview';
@@ -141,7 +146,11 @@ export default function AdicionarDocumentoModal({
 
   function getDocContext(): DocumentContext | undefined {
     if (selectedEnrollment) {
-      return { course_id: selectedEnrollment.course_id, turma_id: selectedEnrollment.turma_id };
+      return {
+        course_id: selectedEnrollment.course_id,
+        turma_id: selectedEnrollment.turma_id,
+        enrollment_id: selectedEnrollment.enrollment_id,
+      };
     }
     if (selectedStudent?.course_id || selectedStudent?.turma_id) {
       return { course_id: selectedStudent.course_id, turma_id: selectedStudent.turma_id };
@@ -405,25 +414,20 @@ export default function AdicionarDocumentoModal({
                       </label>
                       <select
                         value={
-                          selectedEnrollment
-                            ? `${selectedEnrollment.course_id}|${selectedEnrollment.turma_id}`
-                            : ''
+                          selectedEnrollment ? getEnrollmentOptionKey(selectedEnrollment) : ''
                         }
                         onChange={(e) => {
-                          const [course_id, turma_id] = e.target.value.split('|');
-                          const opt = selectedStudent.enrollments?.find(
-                            (en) => en.course_id === course_id && en.turma_id === turma_id
+                          const opt = findEnrollmentOption(
+                            selectedStudent.enrollments || [],
+                            e.target.value
                           );
                           if (opt) setSelectedEnrollment(opt);
                         }}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-gray-900"
                       >
                         {selectedStudent.enrollments.map((en) => (
-                          <option
-                            key={`${en.course_id}-${en.turma_id}`}
-                            value={`${en.course_id}|${en.turma_id}`}
-                          >
-                            {en.course_name} — {en.turma_name}
+                          <option key={getEnrollmentOptionKey(en)} value={getEnrollmentOptionKey(en)}>
+                            {formatEnrollmentOptionLabel(en)}
                           </option>
                         ))}
                       </select>

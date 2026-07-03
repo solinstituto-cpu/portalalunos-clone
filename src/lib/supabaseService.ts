@@ -817,6 +817,8 @@ export interface StudentFinancePaymentRow {
   valor_pago: number;
   data_vencimento: string;
   data_pagamento: string;
+  payment_method?: string | null;
+  baixa_origem?: string | null;
   created_at?: string;
 }
 

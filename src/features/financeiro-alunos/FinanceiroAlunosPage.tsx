@@ -76,6 +76,16 @@ interface BoletoChargeLite {
 function formatCurrency(value: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 }
+function formatPaymentMethodLabel(method: string): string {
+  const map: Record<string, string> = {
+    pix: 'PIX',
+    cartao_credito: 'Cartão crédito',
+    cartao_debito: 'Cartão débito',
+    dinheiro: 'Dinheiro',
+    transferencia: 'Transferência',
+  };
+  return map[method] || method.replace(/_/g, ' ');
+}
 function formatDate(s: string): string {
   if (!s) return '—';
   return new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
@@ -144,6 +154,7 @@ export default function FinanceiroAlunosPage() {
   const [enviandoRecibo, setEnviandoRecibo] = useState<string | null>(null);
   const [valorPago, setValorPago] = useState('');
   const [dataPagamento, setDataPagamento] = useState(new Date().toISOString().slice(0, 10));
+  const [formaPagamentoBaixa, setFormaPagamentoBaixa] = useState<'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro'>('pix');
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importResult, setImportResult] = useState<{ ok: number; errors: string[] } | null>(null);
   const [reportAtraso, setReportAtraso] = useState<StudentItem[]>([]);
@@ -603,7 +614,8 @@ export default function FinanceiroAlunosPage() {
       valor,
       dataPagamento,
       baixaModal.parcela.valor_parcela,
-      baixaModal.parcela.data_vencimento
+      baixaModal.parcela.data_vencimento,
+      formaPagamentoBaixa
     );
     ok = apiResult.ok;
     if (!ok) {
@@ -619,7 +631,7 @@ export default function FinanceiroAlunosPage() {
       logGestaoAuditoria(
         'Edição',
         'Financeiro alunos',
-        `Deu baixa: ${selectedStudent.name} · parcela ${baixaModal.parcela.numero} · ${formatCurrency(valor)} · pag. ${dataPagamento}`
+        `Deu baixa: ${selectedStudent.name} · parcela ${baixaModal.parcela.numero} · ${formatCurrency(valor)} · ${formatPaymentMethodLabel(formaPagamentoBaixa)} · pag. ${dataPagamento}`
       );
       void logFinanceHistory({
         studentId: selectedStudent.id,
@@ -627,7 +639,7 @@ export default function FinanceiroAlunosPage() {
         eventType: 'baixa_manual',
         parcelaNumero: baixaModal.parcela.numero,
         valor,
-        detalhes: `Baixa manual ${formatParcelaLabel(baixaModal.parcela.numero)} · ${formatCurrency(valor)} · pag. ${dataPagamento} · ${enrollmentFinanceLabel(selectedEnrollment)}`,
+        detalhes: `Baixa manual · ${formatParcelaLabel(baixaModal.parcela.numero)} · ${formatCurrency(valor)} · ${formatPaymentMethodLabel(formaPagamentoBaixa)} · pag. ${dataPagamento} · ${enrollmentFinanceLabel(selectedEnrollment)}`,
       });
       setBaixaModal(null);
       setValorPago('');
@@ -639,6 +651,8 @@ export default function FinanceiroAlunosPage() {
   const openBaixaModal = (p: ParcelaItem) => {
     setBaixaModal({ parcela: p });
     setValorPago(toInputMoney(getValorParcelaCorrigido(p)));
+    setFormaPagamentoBaixa('pix');
+    setDataPagamento(new Date().toISOString().slice(0, 10));
   };
 
   const handleExtornar = async () => {
@@ -1886,6 +1900,19 @@ export default function FinanceiroAlunosPage() {
                 )}
               </p>
               <div className="space-y-3 mb-4">
+                <label className="block text-sm font-medium text-gray-700">
+                  Forma de pagamento
+                  <select
+                    value={formaPagamentoBaixa}
+                    onChange={(e) => setFormaPagamentoBaixa(e.target.value as typeof formaPagamentoBaixa)}
+                    className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 bg-white"
+                  >
+                    <option value="pix">PIX</option>
+                    <option value="cartao_credito">Cartão crédito</option>
+                    <option value="cartao_debito">Cartão débito</option>
+                    <option value="dinheiro">Dinheiro</option>
+                  </select>
+                </label>
                 <label className="block text-sm font-medium text-gray-700">
                   Valor pago (R$)
                   <input
