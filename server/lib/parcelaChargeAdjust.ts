@@ -214,8 +214,19 @@ export async function resolveChargeForPayment(
   const diasAtraso = diffDaysLate(vencOriginal, today);
   const dataVencimentoEfetiva = vencOriginal < today ? today : vencOriginal;
 
-  if (diasAtraso > 0 && config.habilitado && valorDesconto > 0) {
-    const valorBase = valorCheio > valorDesconto + 0.001 ? valorCheio : valorDesconto;
+  // Se o valor informado foi passado explicitamente e é diferente do valor padrão do DB,
+  // damos preferência a ele como o valor base de cobrança.
+  const valorBaseUso = (input.valorInformado && input.valorInformado > 0 && Math.abs(input.valorInformado - valorDesconto) > 0.01) 
+    ? round2(input.valorInformado) 
+    : valorDesconto;
+
+  if (diasAtraso > 0 && config.habilitado && valorBaseUso > 0) {
+    // Se o valor base de uso for explicitamente o valor com desconto (ou valor informado),
+    // calculamos o atraso em cima dele. Caso contrário, usamos o valor cheio padrão.
+    const valorBase = (valorBaseUso === valorDesconto && valorCheio > valorDesconto + 0.001) 
+      ? valorCheio 
+      : valorBaseUso;
+
     const { valorCorrigido, juros, multa } = calculateOverdueChargeFromBase(valorBase, diasAtraso, config);
     return {
       valorCobranca: valorCorrigido,
