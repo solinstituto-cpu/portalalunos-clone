@@ -56,7 +56,7 @@ function isIsoDate(value: string): boolean {
 const STAFF_ROLES = ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 const ALLOWED_ORIGINS = (
   process.env.ALLOWED_ORIGINS ||
-  'https://drmschool.com.br,https://portalalunos.vercel.app,https://solinstituto.com.br,https://www.solinstituto.com.br,http://localhost:5173,http://localhost:3000'
+  'https://portal.solinstituto.com.br,https://drmschool.com.br,https://portal.drmschool.com.br,https://portalalunos.vercel.app,https://solinstituto.com.br,https://www.solinstituto.com.br,http://localhost:5173,http://localhost:3000'
 )
   .split(',')
   .map((o) => o.trim())
