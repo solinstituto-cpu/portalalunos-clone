@@ -4,7 +4,7 @@
  */
 import { verifyJwt, type JwtPayload } from './jwt.js';
 
-const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
+const STAFF_ROLES = ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
 export function getAuthPayload(req: Request): JwtPayload | null {
   const auth = req.headers.get('authorization');

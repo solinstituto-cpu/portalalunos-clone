@@ -116,6 +116,8 @@ export async function settleBoletoChargeRecord(
   });
   return { ok: true, alreadyPaid: baixa.alreadyPaid };
 }
+
+export async function settlePixChargeRecord(
   supabase: SupabaseClient,
   charge: ChargeSettlementRow,
   paidAtIso: string,
@@ -126,7 +128,10 @@ export async function settleBoletoChargeRecord(
   const now = paidAtIso || new Date().toISOString();
   await supabase.from('pix_charges').update({ status: 'paid', paid_at: now }).eq('id', charge.id);
 
-  if (charge.txid) await markSantanderBankChargePaid(supabase, charge.txid, now);
+  if (charge.txid) {
+    await markSantanderBankChargePaid(supabase, charge.txid, now);
+    await markMercadoPagoBankChargePaid(supabase, charge.txid, now);
+  }
 
   const baixa = await applyFinancePaymentBaixa(supabase, charge, now, valorPago, {
     baixaOrigem: 'pix',
@@ -134,6 +139,8 @@ export async function settleBoletoChargeRecord(
   });
   return { ok: true, alreadyPaid: baixa.alreadyPaid };
 }
+
+export async function findPendingBoletoByRef(
   supabase: SupabaseClient,
   ref: string
 ): Promise<ChargeSettlementRow | null> {
@@ -181,6 +188,41 @@ export async function settlePixChargeByTxid(
 
   const res = await settlePixChargeRecord(supabase, charge as ChargeSettlementRow, paidAtIso, valorPago);
   return { ok: res.ok, alreadyPaid: res.alreadyPaid };
+}
+
+/** Marca cobranças PIX pendentes da parcela como pagas após baixa manual. */
+export async function syncPixChargesAfterManualBaixa(
+  supabase: SupabaseClient,
+  studentId: string,
+  enrollmentId: string | null | undefined,
+  parcelaNumero: number,
+  paidAtIso: string,
+  valorPago?: number
+): Promise<void> {
+  let query = supabase
+    .from('pix_charges')
+    .select('id, student_id, enrollment_id, parcela_numero, valor, data_vencimento, status, txid')
+    .eq('student_id', studentId)
+    .eq('parcela_numero', parcelaNumero)
+    .eq('status', 'pending');
+  if (enrollmentId) query = query.eq('enrollment_id', enrollmentId);
+  else query = query.is('enrollment_id', null);
+
+  const { data: rows } = await query;
+  for (const row of rows || []) {
+    const charge = row as ChargeSettlementRow;
+    if (charge.status === 'paid') continue;
+    const now = paidAtIso || new Date().toISOString();
+    await supabase.from('pix_charges').update({ status: 'paid', paid_at: now }).eq('id', charge.id);
+    if (charge.txid) {
+      await markSantanderBankChargePaid(supabase, charge.txid, now);
+      await markMercadoPagoBankChargePaid(supabase, charge.txid, now);
+    }
+    await applyFinancePaymentBaixa(supabase, charge, now, valorPago, {
+      baixaOrigem: 'pix',
+      paymentMethod: 'pix',
+    });
+  }
 }
 
 /** Marca boletos pendentes da parcela como pagos após baixa manual. */

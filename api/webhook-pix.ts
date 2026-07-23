@@ -4,7 +4,7 @@
  * Configurar no painel MP: https://drmschool.com.br/api/webhook-pix (ou sua URL)
  */
 import { createClient } from '@supabase/supabase-js';
-import { markMercadoPagoBankChargePaid } from '../server/lib/bankChargesDb.js';
+import { settleBoletoChargeRecord, settlePixChargeRecord } from '../server/lib/financeSettlement.js';
 
 export const config = {
   maxDuration: 30,
@@ -54,7 +54,7 @@ export async function POST(req: Request): Promise<Response> {
   const table = paymentMethod.includes('bol') || paymentMethod === 'boleto' ? 'boleto_charges' : 'pix_charges';
   const { data: charge, error: fetchError } = await supabase
     .from(table)
-    .select('id, student_id, enrollment_id, parcela_numero, valor, data_vencimento')
+    .select('id, student_id, enrollment_id, parcela_numero, valor, data_vencimento, status, txid')
     .eq('txid', String(paymentId))
     .eq('status', 'pending')
     .maybeSingle();
@@ -64,38 +64,11 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const now = new Date().toISOString();
-  await supabase
-    .from(table)
-    .update({ status: 'paid', paid_at: now })
-    .eq('id', charge.id);
-
-  await markMercadoPagoBankChargePaid(supabase, String(paymentId), now);
-
-  const dataVencimento = charge.data_vencimento || '';
-  const paymentRow = {
-    student_id: charge.student_id,
-    enrollment_id: charge.enrollment_id || undefined,
-    parcela_numero: charge.parcela_numero,
-    valor_parcela: Number(charge.valor),
-    valor_pago: Number(charge.valor),
-    data_vencimento: dataVencimento.slice(0, 10),
-    data_pagamento: now.slice(0, 10),
-  };
-
-  await supabase
-    .from('student_finance_payments')
-    .upsert(
-      {
-        student_id: paymentRow.student_id,
-        enrollment_id: paymentRow.enrollment_id ?? null,
-        parcela_numero: paymentRow.parcela_numero,
-        valor_parcela: paymentRow.valor_parcela,
-        valor_pago: paymentRow.valor_pago,
-        data_vencimento: paymentRow.data_vencimento,
-        data_pagamento: paymentRow.data_pagamento,
-      },
-      { onConflict: 'student_id,enrollment_id,parcela_numero' }
-    );
+  if (table === 'boleto_charges') {
+    await settleBoletoChargeRecord(supabase, charge as any, now, Number(charge.valor), 'mercado_pago');
+  } else {
+    await settlePixChargeRecord(supabase, charge as any, now, Number(charge.valor));
+  }
 
   return new Response(JSON.stringify({ received: true }), {
     status: 200,

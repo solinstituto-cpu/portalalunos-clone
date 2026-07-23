@@ -14,7 +14,7 @@ import { isValidCpf } from '../server/lib/cpf.js';
 import { resolvePaymentLinkForCharge } from '../server/lib/paymentLink.js';
 import { resolveChargeForPayment } from '../server/lib/parcelaChargeAdjust.js';
 
-const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
+const STAFF_ROLES = ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
 const MP_API = 'https://api.mercadopago.com/v1/payments';
 

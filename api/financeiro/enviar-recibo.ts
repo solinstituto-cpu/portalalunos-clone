@@ -128,7 +128,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const auth = getAuthPayload(req);
   const isStaff = auth
-    ? ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'].includes(String(auth.role || '').toLowerCase())
+    ? ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'].includes(String(auth.role || '').toLowerCase())
     : false;
 
   if (emailType === 'payment_link_info') {
@@ -186,11 +186,31 @@ export async function POST(req: Request): Promise<Response> {
       expires_at: expiresAt,
     });
     if (error) return jsonResponse({ error: `Erro ao criar link: ${error.message}` }, 500);
-    const appUrl = (process.env.PORTAL_PUBLIC_URL || process.env.VITE_APP_URL || 'https://solinstituto.com.br').replace(/\/+$/, '');
-    const basePathRaw = (process.env.VITE_BASE_PATH || '/portalsolalunos/').trim();
-    const basePath = basePathRaw ? `/${basePathRaw.replace(/^\/+|\/+$/g, '')}` : '';
-    // Usa query param no index para evitar 404 de rota direta em hosts sem rewrite SPA.
-    const payUrl = `${appUrl}${basePath}/?pagar=${encodeURIComponent(token)}`;
+    let originAndBase = '';
+    const referer = req.headers.get('referer');
+    if (referer) {
+      try {
+        const refUrl = new URL(referer);
+        if (refUrl.hostname === 'solinstituto.com.br' || refUrl.hostname === 'www.solinstituto.com.br') {
+          if (refUrl.pathname.includes('/portalsolalunos')) {
+            originAndBase = `https://${refUrl.hostname}/portalsolalunos`;
+          } else {
+            originAndBase = `https://${refUrl.hostname}`;
+          }
+        } else {
+          originAndBase = refUrl.origin;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!originAndBase) {
+      const appUrl = (process.env.PORTAL_PUBLIC_URL || process.env.VITE_APP_URL || 'https://solinstituto.com.br').replace(/\/+$/, '');
+      const basePathRaw = (process.env.VITE_BASE_PATH || '/portalsolalunos/').trim();
+      const basePath = basePathRaw.replace(/^\/+|\/+$/g, '');
+      originAndBase = basePath ? `${appUrl}/${basePath}` : appUrl;
+    }
+    const payUrl = `${originAndBase}/?pagar=${encodeURIComponent(token)}`;
     return jsonResponse({ ok: true, token, url: payUrl, expiresAt }, 200);
   }
 

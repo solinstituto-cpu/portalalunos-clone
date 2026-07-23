@@ -13,7 +13,7 @@ import { resolveMatriculaEmailVars } from '../../server/lib/matriculaEmailVars.j
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
-const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
+const STAFF_ROLES = ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
 function escapeHtml(s: string): string {
   return String(s)

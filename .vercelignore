@@ -1,16 +1,39 @@
-# Ignorar arquivos desnecessários no deploy (acelera upload)
-node_modules
-.git
-*.md
-.env.local
-.env.*.local
+# Ignorar na hora do deploy no Vercel
+
+# Dependências (o Vercel instala durante o build)
+node_modules/
+
+# Builds anteriores
+dist/
+dist-staging/
+
+# Vídeos e arquivos grandes (ficam no CDN externo)
+public/videos/
+*.mp4
+*.mov
+*.avi
+*.exe
+*.zip
+*.csv
+
+# SQL de migração (muito grandes)
+*.sql
+
+# Dist alternativo
+dist-deploy/
+
+# Documentação markdown raiz
+ALTERACOES.md
+LISTA-SQL-SUPABASE.md
+MIGRATION-GUIDE.md
+PLANO_*.md
+TESTE-MATERIAIS.md
+
+# Arquivos de desenvolvimento e scripts
+scripts/
+.env*
+*.bak
+
+# Logs e temporários
 *.log
-.DS_Store
-coverage
-.nyc_output
-.cursor
-.vscode
-*.test.ts
-*.spec.ts
-__tests__
-docs
+.cache/

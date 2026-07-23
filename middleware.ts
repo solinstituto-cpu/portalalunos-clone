@@ -8,6 +8,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://drmschool.com.br',
   'https://www.drmschool.com.br',
   'https://portalalunos.vercel.app',
+  'https://portalsolinstituto.vercel.app',
   'http://localhost:5173',
   'http://localhost:3000',
 ]);

@@ -9,7 +9,9 @@ function buildAllowedOriginsList(): string[] {
     .filter(Boolean);
   const defaults = [
     'https://drmschool.com.br',
+    'https://portal.solinstituto.com.br',
     'https://portalalunos.vercel.app',
+    'https://portalsolinstituto.vercel.app',
     'https://solinstituto.com.br',
     'https://www.solinstituto.com.br',
     'http://localhost:5173',

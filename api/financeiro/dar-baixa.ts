@@ -7,7 +7,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { requireStaff } from '../../server/lib/requireAuth.js';
-import { syncBoletoChargesAfterManualBaixa } from '../../server/lib/financeSettlement.js';
+import { syncBoletoChargesAfterManualBaixa, syncPixChargesAfterManualBaixa } from '../../server/lib/financeSettlement.js';
 import { loadSantanderConfig } from '../../server/lib/santander/config.js';
 import { syncPendingBoletoPaymentsWithBank } from '../../server/lib/santander/syncBoletoPayments.js';
 import { resolveParcelaDataVencimento } from '../../server/lib/parcelaChargeAdjust.js';
@@ -53,7 +53,7 @@ function isIsoDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
-const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
+const STAFF_ROLES = ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 const ALLOWED_ORIGINS = (
   process.env.ALLOWED_ORIGINS ||
   'https://drmschool.com.br,https://portalalunos.vercel.app,https://solinstituto.com.br,https://www.solinstituto.com.br,http://localhost:5173,http://localhost:3000'
@@ -382,11 +382,42 @@ export async function POST(req: Request): Promise<Response> {
   };
   if (enrollmentId) insertPayload.enrollment_id = enrollmentId;
 
-  const { data, error } = await supabase
+  // Buscar se o pagamento já existe para a mesma combinação
+  let query = supabase
     .from('student_finance_payments')
-    .upsert(insertPayload, { onConflict: 'student_id,enrollment_id,parcela_numero' })
-    .select('id, student_id, enrollment_id, parcela_numero, valor_pago, payment_method, data_pagamento')
-    .single();
+    .select('id')
+    .eq('student_id', studentId)
+    .eq('parcela_numero', parcelaNumero);
+
+  if (enrollmentId) {
+    query = query.eq('enrollment_id', enrollmentId);
+  } else {
+    query = query.is('enrollment_id', null);
+  }
+
+  const { data: existingPayment } = await query.maybeSingle();
+
+  let data, error;
+  if (existingPayment?.id) {
+    // Atualizar
+    const res = await supabase
+      .from('student_finance_payments')
+      .update(insertPayload)
+      .eq('id', existingPayment.id)
+      .select('id, student_id, enrollment_id, parcela_numero, valor_pago, payment_method, data_pagamento')
+      .single();
+    data = res.data;
+    error = res.error;
+  } else {
+    // Inserir novo
+    const res = await supabase
+      .from('student_finance_payments')
+      .insert(insertPayload)
+      .select('id, student_id, enrollment_id, parcela_numero, valor_pago, payment_method, data_pagamento')
+      .single();
+    data = res.data;
+    error = res.error;
+  }
 
   if (error) {
     return withCors(req, { error: error.message || 'Erro ao registrar baixa' }, 500);
@@ -415,6 +446,15 @@ export async function POST(req: Request): Promise<Response> {
   });
 
   await syncBoletoChargesAfterManualBaixa(
+    supabase,
+    studentId,
+    enrollmentId || null,
+    parcelaNumero,
+    String(dataPagamento).slice(0, 10) + 'T12:00:00.000Z',
+    Number(valorPago)
+  );
+
+  await syncPixChargesAfterManualBaixa(
     supabase,
     studentId,
     enrollmentId || null,

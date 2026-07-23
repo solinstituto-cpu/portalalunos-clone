@@ -11,7 +11,7 @@ import { getSantanderAccessToken } from '../server/lib/santander/auth.js';
 import { createSantanderWorkspace, listSantanderWorkspaces } from '../server/lib/santander/workspace.js';
 import { corsHeaders, isOriginAllowed, optionsResponse } from '../server/lib/cors.js';
 
-const STAFF_ROLES = ['admin', 'funcionario', 'coordenador', 'secretaria', 'professor'];
+const STAFF_ROLES = ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'];
 
 export const config = { maxDuration: 30 };
 
