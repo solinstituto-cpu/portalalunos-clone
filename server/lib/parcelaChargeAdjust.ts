@@ -220,12 +220,10 @@ export async function resolveChargeForPayment(
     ? round2(input.valorInformado) 
     : valorDesconto;
 
-  if (diasAtraso > 0 && config.habilitado && valorBaseUso > 0) {
-    // Se o valor base de uso for explicitamente o valor com desconto (ou valor informado),
-    // calculamos o atraso em cima dele. Caso contrário, usamos o valor cheio padrão.
-    const valorBase = (valorBaseUso === valorDesconto && valorCheio > valorDesconto + 0.001) 
-      ? valorCheio 
-      : valorBaseUso;
+  if (diasAtraso > 0 && config.habilitado && valorDesconto > 0) {
+    // Sempre calcular juros/multa sobre o valor CHEIO do DB (sem desconto),
+    // NUNCA sobre o valorInformado que pode já incluir juros/multa do frontend.
+    const valorBase = (valorCheio > valorDesconto + 0.001) ? valorCheio : valorDesconto;
 
     const { valorCorrigido, juros, multa } = calculateOverdueChargeFromBase(valorBase, diasAtraso, config);
     return {
