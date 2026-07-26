@@ -44,6 +44,12 @@ export type CreateWorkspaceInput = {
   webhookUrl?: string;
 };
 
+const DEFAULT_WEBHOOK_URL = 'https://portal.solinstituto.com.br/api/webhook-santander';
+
+function resolveWebhookUrl(input?: string): string {
+  return (input || process.env.SANTANDER_WEBHOOK_URL || '').trim() || DEFAULT_WEBHOOK_URL;
+}
+
 export async function createSantanderWorkspace(
   config: SantanderConfig,
   input: CreateWorkspaceInput
@@ -55,9 +61,7 @@ export async function createSantanderWorkspace(
 
   const token = await getSantanderAccessToken(config);
   const url = `${config.baseUrl}${workspacesBasePath(config)}`;
-  const webhookURL =
-    (input.webhookUrl || process.env.SANTANDER_WEBHOOK_URL || '').trim() ||
-    'https://portalalunos.vercel.app/api/webhook-santander';
+  const webhookURL = resolveWebhookUrl(input.webhookUrl);
 
   const body = {
     type: 'BILLING',
@@ -81,6 +85,53 @@ export async function createSantanderWorkspace(
     parsed = JSON.parse(res.body) as Record<string, unknown>;
   } catch {
     throw new Error(`Criar workspace: resposta inválida (HTTP ${res.status}). ${res.body.slice(0, 300)}`);
+  }
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(formatSantanderApiError(res.status, res.body, parsed));
+  }
+
+  return parsed;
+}
+
+export type UpdateWorkspaceInput = {
+  webhookUrl?: string;
+  description?: string;
+  bankSlipBillingWebhookActive?: boolean;
+  pixBillingWebhookActive?: boolean;
+};
+
+/** Atualiza um workspace existente (PATCH) — usado para corrigir webhookURL. */
+export async function updateSantanderWorkspace(
+  config: SantanderConfig,
+  workspaceId: string,
+  input: UpdateWorkspaceInput
+): Promise<Record<string, unknown>> {
+  const id = (workspaceId || '').trim();
+  if (!id) throw new Error('workspaceId é obrigatório para atualizar workspace.');
+
+  const token = await getSantanderAccessToken(config);
+  const url = `${config.baseUrl}${workspacesBasePath(config)}/${id}`;
+
+  const body: Record<string, unknown> = {};
+  if (input.webhookUrl) body.webhookURL = input.webhookUrl;
+  if (input.description) body.description = input.description.slice(0, 30);
+  if (input.bankSlipBillingWebhookActive != null) body.bankSlipBillingWebhookActive = input.bankSlipBillingWebhookActive;
+  if (input.pixBillingWebhookActive != null) body.pixBillingWebhookActive = input.pixBillingWebhookActive;
+
+  const res = await santanderHttpsRequest({
+    method: 'PATCH',
+    url,
+    headers: santanderJsonHeaders(config, token),
+    body: JSON.stringify(body),
+    tls: config.tls,
+  });
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(res.body) as Record<string, unknown>;
+  } catch {
+    throw new Error(`Atualizar workspace: resposta inválida (HTTP ${res.status}). ${res.body.slice(0, 300)}`);
   }
 
   if (res.status < 200 || res.status >= 300) {

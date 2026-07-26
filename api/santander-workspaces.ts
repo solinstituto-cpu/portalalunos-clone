@@ -8,7 +8,7 @@
 import { getAuthPayload } from '../server/lib/requireAuth.js';
 import { loadSantanderConfig } from '../server/lib/santander/config.js';
 import { getSantanderAccessToken } from '../server/lib/santander/auth.js';
-import { createSantanderWorkspace, listSantanderWorkspaces } from '../server/lib/santander/workspace.js';
+import { createSantanderWorkspace, listSantanderWorkspaces, updateSantanderWorkspace } from '../server/lib/santander/workspace.js';
 import { corsHeaders, isOriginAllowed, optionsResponse } from '../server/lib/cors.js';
 
 const STAFF_ROLES = ['admin', 'administrador', 'funcionario', 'coordenador', 'secretaria', 'professor'];
@@ -253,6 +253,50 @@ export async function POST(req: Request): Promise<Response> {
       covenantCode,
       hint: 'Defina no Vercel: SANTANDER_WORKSPACE_ID=' + workspaceId + ' e SANTANDER_COVENANT_CODE=' + covenantCode,
       workspace: created,
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return json(req, { error: msg }, 502);
+  }
+}
+
+/** PATCH /api/santander-workspaces — atualiza webhook URL do workspace existente. */
+export async function PATCH(req: Request): Promise<Response> {
+  if (!isOriginAllowed(req)) return json(req, { error: 'Origem não permitida' }, 403);
+  const denied = requireStaff(req);
+  if (denied) return denied;
+
+  const cfg = loadSantanderConfig({ requireChargeFields: false });
+  if (!cfg.ok) return json(req, { error: cfg.error }, 503);
+
+  let body: { webhookUrl?: string; workspaceId?: string } = {};
+  try {
+    body = await req.json();
+  } catch {
+    return json(req, { error: 'Body JSON inválido' }, 400);
+  }
+
+  const workspaceId = (body.workspaceId || cfg.config.workspaceId || '').trim();
+  if (!workspaceId) {
+    return json(req, { error: 'workspaceId não informado e SANTANDER_WORKSPACE_ID não configurado.' }, 400);
+  }
+
+  const webhookUrl = (body.webhookUrl || '').trim();
+  if (!webhookUrl) {
+    return json(req, { error: 'webhookUrl é obrigatório.' }, 400);
+  }
+
+  try {
+    const updated = await updateSantanderWorkspace(cfg.config, workspaceId, {
+      webhookUrl,
+      bankSlipBillingWebhookActive: true,
+      pixBillingWebhookActive: true,
+    });
+    return json(req, {
+      ok: true,
+      workspaceId,
+      webhookUrl,
+      workspace: updated,
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
